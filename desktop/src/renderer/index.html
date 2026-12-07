@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN" class="font-sans">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="哈喽画布 HaloCanvas · AI 多媒体无限画布商业工作站" />
+    <link rel="icon" href="/logo.svg" />
+    <title>哈喽画布 · HaloCanvas</title>
+    <script>
+      try {
+        var s = JSON.parse(localStorage.getItem('infinite-canvas:theme_store') || '{}');
+        var t = s.state && s.state.theme === 'light' ? 'light' : 'dark';
+        document.documentElement.classList.toggle('dark', t === 'dark');
+        document.documentElement.style.colorScheme = t;
+      } catch (e) {}
+    </script>
+  </head>
+  <body class="bg-background text-foreground antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

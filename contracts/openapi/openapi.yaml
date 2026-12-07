@@ -1,0 +1,197 @@
+openapi: 3.1.0
+info:
+  title: HaloCanvas Cloud Commercial API & Admin API
+  version: 1.1.0
+  description: >
+    哈喽画布（HaloCanvas）云端商业计费、手机号主键账户体系（密码 / 腾讯云短信验证码 / 微信开放平台 OAuth2）、
+    多云对象存储（local / 腾讯云 COS / 阿里云 OSS）、Ed25519 设备权益签发与运营管理后台统一 OpenAPI 3.1 契约。
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local Development Server
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      responses:
+        "200":
+          description: OK
+  /readyz:
+    get:
+      summary: Readiness probe (storage driver, COS/OSS/SMS/WeChat configuration status)
+      responses:
+        "200":
+          description: Ready
+  /api/v1/auth/public-config:
+    get:
+      summary: 获取公开认证与存储驱动配置（自助注册、短信登录、微信扫码开关）
+      responses:
+        "200":
+          description: Public auth capabilities
+  /api/v1/auth/bootstrap:
+    post:
+      summary: 首次启动引导初始化超级管理员与默认用户账号（全部采用手机号主键，已初始化后返回 409）
+      responses:
+        "200":
+          description: Bootstrapped super_admin & optional initial user
+        "409":
+          description: BOOTSTRAP_ALREADY_INITIALIZED
+  /api/v1/auth/login:
+    post:
+      summary: 手机号主键 + 密码登录
+      responses:
+        "200":
+          description: Access token & phone-keyed user profile
+  /api/v1/auth/register:
+    post:
+      summary: 手机号主键自助注册（支持携带短信验证码与微信绑定凭证）
+      responses:
+        "200":
+          description: Registered & signed in
+  /api/v1/auth/sms/send:
+    post:
+      summary: 发送腾讯云 6 位短信验证码（60 秒发送冷却，Fail-Closed 六要素校验）
+      responses:
+        "200":
+          description: Sent with cooldown_seconds
+  /api/v1/auth/login/sms:
+    post:
+      summary: 手机号 + 短信验证码登录（未注册手机号在开放注册时自动创建手机号主键账号）
+      responses:
+        "200":
+          description: Access token & phone-keyed user profile
+  /api/v1/auth/wechat/qrcode:
+    get:
+      summary: 生成微信开放平台网站/桌面端扫码授权地址与防 CSRF state
+      responses:
+        "200":
+          description: WeChat QR authorize URL
+  /api/v1/auth/wechat/callback:
+      post:
+        summary: 微信开放平台扫码 / App 授权回调（已绑定直接签发登录态，未绑定返回 bind_ticket）
+        responses:
+          "200":
+            description: Bound login or bind_ticket
+  /api/v1/auth/wechat/bind:
+    post:
+      summary: 将微信 OpenID / UnionID 绑定至手机号主键账号（支持短信验证码或密码核验）
+      responses:
+        "200":
+          description: Bound & signed in
+  /api/v1/me/entitlement:
+    post:
+      summary: 上报硬件指纹、触发当期惰性发分并签发 Ed25519 绑定权益票据（sub 为用户手机号主键）
+      responses:
+        "200":
+          description: Entitlement claims & wallet summary
+        "403":
+          description: DEVICE_LIMIT_REACHED
+  /api/v1/me/devices/rebind:
+    post:
+      summary: 自助解绑旧设备并激活当前设备
+      responses:
+        "200":
+          description: Rebound successfully
+  /api/v1/storage/presign:
+    post:
+      summary: 按当前 UPLOAD_MODE（local / cos / oss）签发 30 天临时媒体缓存限时直传 URL
+      responses:
+        "200":
+          description: Presigned upload URL & driver metadata
+  /api/v1/billing/catalog:
+    get:
+      summary: 获取可售套餐（含早鸟库存与永久版有限赠分说明）与积分加油包
+      responses:
+        "200":
+          description: Plans & credit packs localized by Accept-Language / X-Locale
+  /api/v1/billing/upgrade-quote:
+    post:
+      summary: 跨档升级分段公平补差价实时询价
+      responses:
+        "200":
+          description: Segmented proration upgrade quote
+  /api/v1/billing/orders:
+    post:
+      summary: 创建套餐/升级/加油包订单（15 分钟早鸟席位预占锁）
+      responses:
+        "200":
+          description: Created pending order
+  /api/v1/billing/redeem:
+    post:
+      summary: 核销兑换码 / 卡密
+      responses:
+        "200":
+          description: Redeemed
+  /api/v1/models:
+    get:
+      summary: 获取官方云端模型目录、能力矩阵与当前会员解锁态
+      responses:
+        "200":
+          description: Model catalog entries
+  /api/v1/generations:
+    post:
+      summary: 提交异步云端生成任务（同事务 Hold 冻结 FIFO 积分 + 入队）
+      responses:
+        "202":
+          description: Queued task & hold receipt
+  /admin/api/v1/auth/login:
+    post:
+      summary: 运营后台管理员手机号主键 + 密码登录
+      responses:
+        "200":
+          description: Admin token & profile
+  /admin/api/v1/auth/settings:
+    get:
+      summary: 查询注册、腾讯云短信与微信开放平台登录配置状态
+      responses:
+        "200":
+          description: Admin auth settings
+    put:
+      summary: 更新注册、短信与微信登录开关
+      responses:
+        "200":
+          description: Updated auth settings
+  /admin/api/v1/users:
+    get:
+      summary: 分页查询手机号主键用户列表
+      responses:
+        "200":
+          description: Paginated users
+    post:
+      summary: 后台初始化或新建手机号主键创作者账号
+      responses:
+        "200":
+          description: Created user
+  /admin/api/v1/users/{phone}/reset-password:
+    post:
+      summary: 按手机号主键重置用户密码
+      responses:
+        "200":
+          description: Password reset
+  /admin/api/v1/admins:
+    get:
+      summary: 分页查询手机号主键管理员列表
+      responses:
+        "200":
+          description: Paginated admins
+    post:
+      summary: 初始化或新建手机号主键管理员账号
+      responses:
+        "200":
+          description: Created admin
+  /admin/api/v1/dashboard/summary:
+    get:
+      summary: 运营后台数据看板核心指标
+      responses:
+        "200":
+          description: MRR, credits consumed, gross margin, provider health
+  /admin/api/v1/plans:
+    get:
+      summary: 分页查询订阅套餐配置
+      responses:
+        "200":
+          description: Paginated plans
+    post:
+      summary: 新建或更新套餐配置（强制校验 grant_cycles_limit 有限封顶）
+      responses:
+        "200":
+          description: Saved plan

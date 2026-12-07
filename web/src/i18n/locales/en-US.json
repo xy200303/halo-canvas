@@ -1,0 +1,52 @@
+{
+  "brand": {
+    "title": "HaloCanvas Admin",
+    "subtitle": "Commercial Console",
+    "envProd": "Production",
+    "switchLang": "EN / 中",
+    "logout": "Sign Out"
+  },
+  "menu": {
+    "dashboard": "Dashboard",
+    "billing": "Billing",
+    "billingPlans": "Plans",
+    "billingPacks": "Credit Packs",
+    "billingSubscriptions": "Subscriptions",
+    "billingOrders": "Orders & Tax",
+    "billingRedeems": "Redeem Codes",
+    "billingLedger": "Credit Ledger",
+    "models": "Models",
+    "modelsCatalog": "Model Catalog",
+    "modelsProviders": "Provider Keys",
+    "modelsTasks": "Task Monitor",
+    "content": "Content",
+    "contentPrompts": "Prompt Library",
+    "contentModeration": "Moderation",
+    "contentAnnouncements": "Announcements",
+    "contentReleases": "App Releases",
+    "system": "System",
+    "systemUsers": "Users",
+    "systemRoles": "RBAC Roles",
+    "systemAuditLogs": "Audit Logs",
+    "systemSettings": "Settings"
+  },
+  "dashboard": {
+    "revenue": "Total Paid Revenue",
+    "activePaid": "Active Paid Subscribers",
+    "creditsConsumed": "Credits Consumed",
+    "grossMargin": "Est. Gross Margin",
+    "providerHealth": "Upstream Provider Real-Time Health"
+  },
+  "billing": {
+    "finiteGrantNote": "Commercial Guardrail: Software entitlements support Lifetime licenses, while credit grant cycles (grant_cycles_limit) are strictly finite.",
+    "createPlan": "New Plan",
+    "colCode": "Code",
+    "colName": "Plan Name",
+    "colTier": "Tier",
+    "colDuration": "Entitlement Duration",
+    "colPrice": "Price & Early-Bird",
+    "colGrantRule": "Finite Credit Grant Rule",
+    "colDevices": "Devices / Rebinds",
+    "lifetimeLabel": "Lifetime"
+  }
+}

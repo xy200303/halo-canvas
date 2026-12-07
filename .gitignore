@@ -1,0 +1,34 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+out/
+release/
+bin/
+tmp/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.zip
+desktop/vendor/infinite-canvas/packages/workbench/public/plugins/
+
+# Environment & Secrets (NEVER commit real keys)
+.env
+.env.*
+!.env.example
+
+# Local SQLite & Runtime Discovery
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+.halocanvas/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

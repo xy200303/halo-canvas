@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "projectId": "proj_demo_storyboard_01",
+  "title": "都市科幻分镜样片 · 第一场",
+  "viewport": {
+    "x": 120,
+    "y": 80,
+    "zoom": 1.0
+  },
+  "nodes": [
+    {
+      "id": "node_script_1",
+      "type": "text",
+      "title": "第一镜口播台词",
+      "x": 80,
+      "y": 140,
+      "width": 280,
+      "height": 160,
+      "groupId": null,
+      "data": {
+        "content": "霓虹雨夜里，主角推开全息画室的玻璃门，镜头缓缓推进。",
+        "estimatedDurationMs": 5400
+      }
+    },
+    {
+      "id": "node_ref_1",
+      "type": "image",
+      "title": "主角定妆参考 Image 1",
+      "x": 80,
+      "y": 340,
+      "width": 280,
+      "height": 200,
+      "groupId": null,
+      "data": {
+        "mediaUrl": "local-asset://demo/hero_portrait.png",
+        "roleTag": "character"
+      }
+    },
+    {
+      "id": "node_gen_1",
+      "type": "generator",
+      "title": "Seedance 1.5 Pro 生成台",
+      "x": 440,
+      "y": 180,
+      "width": 320,
+      "height": 260,
+      "groupId": null,
+      "data": {
+        "track": "cloud",
+        "modelKey": "seedance-1.5-pro",
+        "mediaType": "video",
+        "resolution": "1080p",
+        "durationSec": 5,
+        "estimatedCredits": 35
+      }
+    },
+    {
+      "id": "node_video_1",
+      "type": "video",
+      "title": "第一镜成片",
+      "x": 840,
+      "y": 180,
+      "width": 340,
+      "height": 240,
+      "groupId": null,
+      "data": {
+        "mediaUrl": "local-asset://demo/shot_01.mp4",
+        "durationMs": 5000,
+        "resolution": "1080p"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge_1",
+      "sourceNodeId": "node_script_1",
+      "sourcePort": "text",
+      "targetNodeId": "node_gen_1",
+      "targetPort": "prompt",
+      "kind": "prompt",
+      "roleTag": null
+    },
+    {
+      "id": "edge_2",
+      "sourceNodeId": "node_ref_1",
+      "sourcePort": "reference",
+      "targetNodeId": "node_gen_1",
+      "targetPort": "reference",
+      "kind": "reference",
+      "roleTag": "character"
+    },
+    {
+      "id": "edge_3",
+      "sourceNodeId": "node_gen_1",
+      "sourcePort": "result",
+      "targetNodeId": "node_video_1",
+      "targetPort": "video",
+      "kind": "video",
+      "roleTag": null
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://halocanvas.com/schemas/canvas-graph.schema.json",
+  "title": "HaloCanvasInfiniteGraph",
+  "type": "object",
+  "required": ["schemaVersion", "projectId", "title", "viewport", "nodes", "edges"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "projectId": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "viewport": {
+      "type": "object",
+      "required": ["x", "y", "zoom"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "zoom": { "type": "number", "minimum": 0.1, "maximum": 4.0 }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "title", "x", "y", "width", "height", "data"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "type": {
+            "type": "string",
+            "enum": ["text", "prompt", "image", "video", "audio", "generator", "compose", "group", "sticky"]
+          },
+          "title": { "type": "string" },
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "width": { "type": "number", "minimum": 80 },
+          "height": { "type": "number", "minimum": 60 },
+          "groupId": { "type": ["string", "null"] },
+          "data": { "type": "object" }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "sourceNodeId", "sourcePort", "targetNodeId", "targetPort", "kind"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "sourceNodeId": { "type": "string", "minLength": 1 },
+          "sourcePort": { "type": "string", "minLength": 1 },
+          "targetNodeId": { "type": "string", "minLength": 1 },
+          "targetPort": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "enum": ["text", "prompt", "reference", "video", "audio"] },
+          "roleTag": { "type": ["string", "null"], "enum": ["character", "scene", "prop", null] }
+        }
+      }
+    }
+  }
+}

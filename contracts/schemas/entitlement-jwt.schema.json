@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://halocanvas.com/schemas/entitlement-jwt.schema.json",
+  "title": "HaloCanvasEntitlementClaims",
+  "type": "object",
+  "required": [
+    "sub",
+    "plan_code",
+    "tier_level",
+    "device_fingerprint",
+    "issued_at",
+    "token_expires_at",
+    "subscription_expires_at",
+    "entitlements"
+  ],
+  "properties": {
+    "sub": { "type": "string", "minLength": 1 },
+    "plan_code": { "type": "string", "enum": ["free", "trial_26h", "monthly", "quarterly", "yearly", "lifetime"] },
+    "tier_level": { "type": "integer", "minimum": 0 },
+    "device_fingerprint": { "type": "string", "minLength": 8 },
+    "issued_at": { "type": "integer" },
+    "token_expires_at": { "type": "integer" },
+    "subscription_expires_at": { "type": ["string", "null"] },
+    "entitlements": {
+      "type": "object",
+      "required": [
+        "byok_enabled",
+        "mcp_enabled",
+        "cli_enabled",
+        "watermark_free",
+        "max_byok_muse_slots",
+        "max_byok_doubao_slots",
+        "max_publish_per_platform",
+        "max_devices",
+        "max_device_rebinds",
+        "max_concurrency",
+        "cloud_sync_mb",
+        "model_discount_rate"
+      ],
+      "properties": {
+        "byok_enabled": { "type": "boolean" },
+        "mcp_enabled": { "type": "boolean" },
+        "cli_enabled": { "type": "boolean" },
+        "watermark_free": { "type": "boolean" },
+        "max_byok_muse_slots": { "type": "integer", "minimum": 0 },
+        "max_byok_doubao_slots": { "type": "integer", "minimum": 0 },
+        "max_publish_per_platform": { "type": "integer", "minimum": 0 },
+        "max_devices": { "type": "integer", "minimum": 1 },
+        "max_device_rebinds": { "type": "integer", "minimum": 0 },
+        "max_concurrency": { "type": "integer", "minimum": 1 },
+        "cloud_sync_mb": { "type": "integer", "minimum": 0 },
+        "model_discount_rate": { "type": "string", "pattern": "^[01](\\.[0-9]{1,4})?$" }
+      }
+    }
+  }
+}

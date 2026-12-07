@@ -1,0 +1,493 @@
+import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+export interface MediaLocator {
+  storageKey?: string;
+  collection?: 'media' | 'images';
+  filePath?: string;
+  url?: string;
+}
+
+export interface MediaProbeResult {
+  ffmpegAvailable: boolean;
+  durationMs: number;
+  width: number;
+  height: number;
+  hasAudio: boolean;
+  videoCodec: string;
+  audioCodec: string;
+  resolvedPath: string;
+}
+
+export interface ComposeSegmentInput {
+  video: MediaLocator;
+  voice?: MediaLocator;
+  trimStartSec?: number;
+  trimEndSec?: number;
+  mirror?: boolean;
+  fallbackVideoDurationMs?: number;
+  fallbackVoiceDurationMs?: number;
+}
+
+export interface ComposeSpeechLedRequest {
+  segments: ComposeSegmentInput[];
+  fit?: 'audio' | 'video';
+  music?: MediaLocator;
+  musicVolume?: number;
+}
+
+export interface ComposeSpeechLedResult {
+  storageKey: string;
+  durationMs: number;
+  fit: 'audio' | 'video';
+  musicVolume: number;
+  segmentCount: number;
+  warnings: string[];
+  ffmpegUsed: boolean;
+}
+
+function safeAssetFilenameBase(key: string): string {
+  return /^[a-z0-9_-]{1,100}$/.test(key)
+    ? key
+    : createHash('sha256').update(key).digest('hex');
+}
+
+export class FfmpegStudioService {
+  private readonly workspaceDir: string;
+  private readonly getGatewayUrl: () => string;
+  private cachedBins: { ffmpeg: string | null; ffprobe: string | null } | null = null;
+
+  constructor(workspaceDir: string, getGatewayUrl: () => string) {
+    this.workspaceDir = workspaceDir;
+    this.getGatewayUrl = getGatewayUrl;
+  }
+
+  async detectBinaries(): Promise<{ ffmpeg: string | null; ffprobe: string | null }> {
+    if (this.cachedBins) return this.cachedBins;
+    const ext = process.platform === 'win32' ? '.exe' : '';
+    const resBin = process.resourcesPath ? join(process.resourcesPath, 'bin') : '';
+
+    const findBin = async (envVar: string | undefined, name: string): Promise<string | null> => {
+      const candidates = [
+        envVar,
+        resBin ? join(resBin, `${name}${ext}`) : '',
+        `${name}${ext}`,
+      ].filter((v): v is string => Boolean(v && v.trim()));
+
+      for (const candidate of candidates) {
+        try {
+          await execFileAsync(candidate, ['-version'], { timeout: 4000, windowsHide: true });
+          return candidate;
+        } catch {
+          // try next candidate
+        }
+      }
+      return null;
+    };
+
+    const [ffmpeg, ffprobe] = await Promise.all([
+      findBin(process.env.FFMPEG_PATH, 'ffmpeg'),
+      findBin(process.env.FFPROBE_PATH, 'ffprobe'),
+    ]);
+    this.cachedBins = { ffmpeg, ffprobe };
+    return this.cachedBins;
+  }
+
+  resolveWorkspaceAssetPath(locator: MediaLocator): string | null {
+    if (locator.filePath && existsSync(locator.filePath)) {
+      return locator.filePath;
+    }
+    if (!locator.storageKey) return null;
+    const base = safeAssetFilenameBase(locator.storageKey);
+    const collections = locator.collection ? [locator.collection] : ['media', 'images'];
+    const exts = ['mp4', 'webm', 'mov', 'mp3', 'wav', 'm4a', 'ogg', 'png', 'jpg', 'webp'];
+    for (const col of collections) {
+      for (const ext of exts) {
+        const candidate = join(this.workspaceDir, 'assets', col, `${base}.${ext}`);
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+    return null;
+  }
+
+  private async saveBufferToWorkspace(
+    collection: 'media' | 'images',
+    mimeType: string,
+    bytes: Buffer,
+  ): Promise<string> {
+    const key = `halo_${collection}_${Date.now()}_${randomUUID().slice(0, 8)}`;
+    const resp = await fetch(`${this.getGatewayUrl()}/api/assets/${collection}/${key}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': mimeType,
+        'x-canvas-client-id': 'halo-media-engine',
+      },
+      body: new Uint8Array(bytes),
+    });
+    if (!resp.ok) {
+      throw new Error(`写入工作区媒体存储失败 (HTTP ${resp.status})`);
+    }
+    return key;
+  }
+
+  async probeMedia(locator: MediaLocator, fallbackDurationMs = 5000): Promise<MediaProbeResult> {
+    const resolvedPath = this.resolveWorkspaceAssetPath(locator) ?? '';
+    const bins = await this.detectBinaries();
+    if (!bins.ffprobe || !resolvedPath) {
+      return {
+        ffmpegAvailable: Boolean(bins.ffmpeg),
+        durationMs: fallbackDurationMs,
+        width: 1280,
+        height: 720,
+        hasAudio: true,
+        videoCodec: 'h264',
+        audioCodec: 'aac',
+        resolvedPath,
+      };
+    }
+
+    try {
+      const { stdout } = await execFileAsync(
+        bins.ffprobe,
+        ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', resolvedPath],
+        { timeout: 10000, windowsHide: true },
+      );
+      const parsed = JSON.parse(stdout) as {
+        format?: { duration?: string };
+        streams?: Array<{ codec_type?: string; codec_name?: string; width?: number; height?: number; duration?: string }>;
+      };
+      const vStream = parsed.streams?.find((s) => s.codec_type === 'video');
+      const aStream = parsed.streams?.find((s) => s.codec_type === 'audio');
+      const durSec = Number(parsed.format?.duration || vStream?.duration || aStream?.duration || 0);
+      return {
+        ffmpegAvailable: Boolean(bins.ffmpeg),
+        durationMs: durSec > 0 ? Math.round(durSec * 1000) : fallbackDurationMs,
+        width: vStream?.width ?? 1280,
+        height: vStream?.height ?? 720,
+        hasAudio: Boolean(aStream),
+        videoCodec: vStream?.codec_name ?? '',
+        audioCodec: aStream?.codec_name ?? '',
+        resolvedPath,
+      };
+    } catch {
+      return {
+        ffmpegAvailable: Boolean(bins.ffmpeg),
+        durationMs: fallbackDurationMs,
+        width: 1280,
+        height: 720,
+        hasAudio: true,
+        videoCodec: 'h264',
+        audioCodec: 'aac',
+        resolvedPath,
+      };
+    }
+  }
+
+  /**
+   * MuseCanvas `speech-led` natural narration video composition:
+   * - `fit: 'audio'` (default): trims each shot to `voiceDuration + 0.4s` breathing padding;
+   * - Replaces shot original audio with voiceover (played once), concatenates all shots,
+   *   and ducks optional BGM underneath at `musicVolume` (default 0.2).
+   */
+  async composeSpeechLedVideo(req: ComposeSpeechLedRequest): Promise<ComposeSpeechLedResult> {
+    if (!Array.isArray(req.segments) || req.segments.length === 0) {
+      throw new Error('至少需要提供 1 个分镜片段进行合成');
+    }
+    const fit = req.fit === 'video' ? 'video' : 'audio';
+    const musicVolume = typeof req.musicVolume === 'number' ? Math.min(1, Math.max(0, req.musicVolume)) : 0.2;
+    const warnings: string[] = [];
+    const bins = await this.detectBinaries();
+
+    const prepared: Array<{
+      videoPath: string;
+      voicePath: string;
+      clipDurationSec: number;
+      trimStartSec: number;
+      mirror: boolean;
+      hasAudio: boolean;
+    }> = [];
+
+    let totalDurationMs = 0;
+
+    for (let i = 0; i < req.segments.length; i++) {
+      const seg = req.segments[i];
+      const vProbe = await this.probeMedia(seg.video, seg.fallbackVideoDurationMs ?? 10000);
+      const startSec = Math.max(0, seg.trimStartSec ?? 0);
+      const rawEndSec = seg.trimEndSec && seg.trimEndSec > startSec ? seg.trimEndSec : vProbe.durationMs / 1000;
+      const availableVideoSec = Math.max(0.5, rawEndSec - startSec);
+
+      let voicePath = '';
+      let targetClipSec = availableVideoSec;
+
+      if (seg.voice && (seg.voice.storageKey || seg.voice.filePath)) {
+        const aProbe = await this.probeMedia(seg.voice, seg.fallbackVoiceDurationMs ?? 4500);
+        voicePath = aProbe.resolvedPath;
+        const voiceSec = aProbe.durationMs / 1000;
+        if (voiceSec > availableVideoSec + 0.05) {
+          warnings.push(
+            `镜头 #${i + 1} 配音时长 (${voiceSec.toFixed(1)}s) 超过可用视频时长 (${availableVideoSec.toFixed(1)}s)，建议精简旁白或拆分为两个 10 秒镜头`,
+          );
+        }
+        if (fit === 'audio') {
+          targetClipSec = Math.min(availableVideoSec, voiceSec + 0.4);
+        }
+      }
+
+      totalDurationMs += Math.round(targetClipSec * 1000);
+      prepared.push({
+        videoPath: vProbe.resolvedPath,
+        voicePath,
+        clipDurationSec: Number(targetClipSec.toFixed(3)),
+        trimStartSec: startSec,
+        mirror: Boolean(seg.mirror),
+        hasAudio: vProbe.hasAudio,
+      });
+    }
+
+    const allFilesExist = prepared.every((p) => p.videoPath && existsSync(p.videoPath));
+    if (!bins.ffmpeg || !allFilesExist) {
+      if (!bins.ffmpeg) {
+        warnings.push('本机未检测到 ffmpeg 可执行文件，已生成精确口播对轨元数据记录（安装 FFmpeg 后将输出物理合成 MP4）');
+      }
+      // If first segment exists on disk, preserve playable video bytes so downstream node preview stays valid
+      if (prepared[0]?.videoPath && existsSync(prepared[0].videoPath)) {
+        const fallbackKey = await this.saveBufferToWorkspace('media', 'video/mp4', readFileSync(prepared[0].videoPath));
+        return {
+          storageKey: fallbackKey,
+          durationMs: totalDurationMs,
+          fit,
+          musicVolume,
+          segmentCount: req.segments.length,
+          warnings,
+          ffmpegUsed: false,
+        };
+      }
+      return {
+        storageKey: `composed_plan_${Date.now()}`,
+        durationMs: totalDurationMs,
+        fit,
+        musicVolume,
+        segmentCount: req.segments.length,
+        warnings,
+        ffmpegUsed: false,
+      };
+    }
+
+    const workTmp = join(tmpdir(), `halocanvas-compose-${randomUUID()}`);
+    mkdirSync(workTmp, { recursive: true });
+
+    try {
+      const normalizedSegmentFiles: string[] = [];
+      for (let i = 0; i < prepared.length; i++) {
+        const seg = prepared[i];
+        const segOut = join(workTmp, `seg_${i}.mp4`);
+        const vfChain = [
+          seg.mirror ? 'hflip' : '',
+          'scale=1280:720:force_original_aspect_ratio=decrease',
+          'pad=1280:720:(ow-iw)/2:(oh-ih)/2',
+          'setsar=1',
+          'fps=30',
+        ]
+          .filter(Boolean)
+          .join(',');
+
+        const args: string[] = ['-y', '-ss', String(seg.trimStartSec), '-t', String(seg.clipDurationSec), '-i', seg.videoPath];
+        if (seg.voicePath && existsSync(seg.voicePath)) {
+          args.push(
+            '-i',
+            seg.voicePath,
+            '-filter_complex',
+            `[0:v]${vfChain}[v];[1:a]apad,atrim=0:${seg.clipDurationSec},asetpts=PTS-STARTPTS[a]`,
+            '-map',
+            '[v]',
+            '-map',
+            '[a]',
+          );
+        } else if (seg.hasAudio) {
+          args.push('-vf', vfChain, '-map', '0:v:0', '-map', '0:a:0');
+        } else {
+          args.push(
+            '-f',
+            'lavfi',
+            '-t',
+            String(seg.clipDurationSec),
+            '-i',
+            'anullsrc=channel_layout=stereo:sample_rate=44100',
+            '-vf',
+            vfChain,
+            '-map',
+            '0:v:0',
+            '-map',
+            '1:a:0',
+          );
+        }
+        args.push('-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '44100', '-ac', '2', segOut);
+        await execFileAsync(bins.ffmpeg, args, { timeout: 120000, windowsHide: true });
+        normalizedSegmentFiles.push(segOut);
+      }
+
+      const concatOut = join(workTmp, 'concat.mp4');
+      if (normalizedSegmentFiles.length === 1) {
+        await execFileAsync(bins.ffmpeg, ['-y', '-i', normalizedSegmentFiles[0], '-c', 'copy', concatOut], {
+          timeout: 60000,
+          windowsHide: true,
+        });
+      } else {
+        const inputs: string[] = ['-y'];
+        const filterInputs: string[] = [];
+        normalizedSegmentFiles.forEach((f, idx) => {
+          inputs.push('-i', f);
+          filterInputs.push(`[${idx}:v][${idx}:a]`);
+        });
+        inputs.push(
+          '-filter_complex',
+          `${filterInputs.join('')}concat=n=${normalizedSegmentFiles.length}:v=1:a=1[v][a]`,
+          '-map',
+          '[v]',
+          '-map',
+          '[a]',
+          '-c:v',
+          'libx264',
+          '-preset',
+          'veryfast',
+          '-c:a',
+          'aac',
+          concatOut,
+        );
+        await execFileAsync(bins.ffmpeg, inputs, { timeout: 180000, windowsHide: true });
+      }
+
+      let finalFile = concatOut;
+      const musicPath = req.music ? this.resolveWorkspaceAssetPath(req.music) : null;
+      if (musicPath && existsSync(musicPath) && musicVolume > 0) {
+        const mixedOut = join(workTmp, 'final_bgm.mp4');
+        await execFileAsync(
+          bins.ffmpeg,
+          [
+            '-y',
+            '-i',
+            concatOut,
+            '-stream_loop',
+            '-1',
+            '-i',
+            musicPath,
+            '-filter_complex',
+            `[1:a]volume=${musicVolume.toFixed(3)}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]`,
+            '-map',
+            '0:v:0',
+            '-map',
+            '[aout]',
+            '-c:v',
+            'copy',
+            '-c:a',
+            'aac',
+            '-shortest',
+            mixedOut,
+          ],
+          { timeout: 120000, windowsHide: true },
+        );
+        finalFile = mixedOut;
+      }
+
+      const storageKey = await this.saveBufferToWorkspace('media', 'video/mp4', readFileSync(finalFile));
+      return {
+        storageKey,
+        durationMs: totalDurationMs,
+        fit,
+        musicVolume,
+        segmentCount: req.segments.length,
+        warnings,
+        ffmpegUsed: true,
+      };
+    } finally {
+      rmSync(workTmp, { recursive: true, force: true });
+    }
+  }
+
+  async trimVideo(locator: MediaLocator, startSec: number, endSec: number): Promise<{ storageKey: string; durationMs: number; ffmpegUsed: boolean }> {
+    const src = this.resolveWorkspaceAssetPath(locator);
+    const bins = await this.detectBinaries();
+    const safeStart = Math.max(0, startSec);
+    const clipSec = Math.max(0.5, endSec - safeStart);
+    if (!bins.ffmpeg || !src || !existsSync(src)) {
+      if (src && existsSync(src)) {
+        const copyKey = await this.saveBufferToWorkspace('media', 'video/mp4', readFileSync(src));
+        return { storageKey: copyKey, durationMs: Math.round(clipSec * 1000), ffmpegUsed: false };
+      }
+      return { storageKey: `trim_plan_${Date.now()}`, durationMs: Math.round(clipSec * 1000), ffmpegUsed: false };
+    }
+
+    const tmpOut = join(tmpdir(), `halocanvas-trim-${randomUUID()}.mp4`);
+    try {
+      await execFileAsync(
+        bins.ffmpeg,
+        ['-y', '-ss', String(safeStart), '-t', String(clipSec), '-i', src, '-c:v', 'libx264', '-preset', 'veryfast', '-c:a', 'aac', tmpOut],
+        { timeout: 90000, windowsHide: true },
+      );
+      const storageKey = await this.saveBufferToWorkspace('media', 'video/mp4', readFileSync(tmpOut));
+      return { storageKey, durationMs: Math.round(clipSec * 1000), ffmpegUsed: true };
+    } finally {
+      rmSync(tmpOut, { force: true });
+    }
+  }
+
+  async setVideoVolume(locator: MediaLocator, volume: number): Promise<{ storageKey: string; ffmpegUsed: boolean }> {
+    const src = this.resolveWorkspaceAssetPath(locator);
+    const bins = await this.detectBinaries();
+    const safeVol = Math.max(0, Math.min(3, volume));
+    if (!bins.ffmpeg || !src || !existsSync(src)) {
+      return { storageKey: locator.storageKey || `vol_plan_${Date.now()}`, ffmpegUsed: false };
+    }
+    const tmpOut = join(tmpdir(), `halocanvas-vol-${randomUUID()}.mp4`);
+    try {
+      await execFileAsync(
+        bins.ffmpeg,
+        ['-y', '-i', src, '-af', `volume=${safeVol.toFixed(3)}`, '-c:v', 'copy', '-c:a', 'aac', tmpOut],
+        { timeout: 60000, windowsHide: true },
+      );
+      const storageKey = await this.saveBufferToWorkspace('media', 'video/mp4', readFileSync(tmpOut));
+      return { storageKey, ffmpegUsed: true };
+    } finally {
+      rmSync(tmpOut, { force: true });
+    }
+  }
+
+  async extractVideoFrame(
+    locator: MediaLocator,
+    options: { mode: 'tail' | 'timestamp'; timestampSec?: number } = { mode: 'tail' },
+  ): Promise<{ storageKey: string; ffmpegUsed: boolean }> {
+    const src = this.resolveWorkspaceAssetPath(locator);
+    const bins = await this.detectBinaries();
+    if (!bins.ffmpeg || !src || !existsSync(src)) {
+      // 1x1 transparent PNG fallback so downstream tail-continue node always has a valid storageKey
+      const minimalPng = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64',
+      );
+      const storageKey = await this.saveBufferToWorkspace('images', 'image/png', minimalPng);
+      return { storageKey, ffmpegUsed: false };
+    }
+
+    const tmpPng = join(tmpdir(), `halocanvas-frame-${randomUUID()}.png`);
+    try {
+      const seekArgs =
+        options.mode === 'tail'
+          ? ['-sseof', '-0.15', '-i', src]
+          : ['-ss', String(Math.max(0, options.timestampSec ?? 0)), '-i', src];
+      await execFileAsync(bins.ffmpeg, ['-y', ...seekArgs, '-frames:v', '1', tmpPng], {
+        timeout: 30000,
+        windowsHide: true,
+      });
+      const storageKey = await this.saveBufferToWorkspace('images', 'image/png', readFileSync(tmpPng));
+      return { storageKey, ffmpegUsed: true };
+    } finally {
+      rmSync(tmpPng, { force: true });
+    }
+  }
+}

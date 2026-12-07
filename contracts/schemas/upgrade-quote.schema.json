@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://halocanvas.com/schemas/upgrade-quote.schema.json",
+  "title": "HaloCanvasUpgradeQuote",
+  "type": "object",
+  "required": [
+    "from_plan_code",
+    "to_plan_code",
+    "original_fen",
+    "prorated_credit_fen",
+    "payable_fen",
+    "unissued_full_cycles",
+    "current_cycle_ratio",
+    "new_expires_at",
+    "immediate_grant_credits",
+    "max_grant_cycles"
+  ],
+  "properties": {
+    "from_plan_code": { "type": "string" },
+    "to_plan_code": { "type": "string" },
+    "original_fen": { "type": "integer", "minimum": 0 },
+    "prorated_credit_fen": { "type": "integer", "minimum": 0 },
+    "payable_fen": { "type": "integer", "minimum": 0 },
+    "unissued_full_cycles": { "type": "integer", "minimum": 0 },
+    "current_cycle_ratio": { "type": "string" },
+    "new_expires_at": { "type": ["string", "null"] },
+    "immediate_grant_credits": { "type": "integer", "minimum": 0 },
+    "max_grant_cycles": { "type": "integer", "minimum": 0 }
+  }
+}

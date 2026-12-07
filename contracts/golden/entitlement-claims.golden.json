@@ -1,0 +1,23 @@
+{
+  "sub": "13800138000",
+  "plan_code": "lifetime",
+  "tier_level": 99,
+  "device_fingerprint": "fp_win32_demo_workstation_01",
+  "issued_at": 1796620000,
+  "token_expires_at": 1796792800,
+  "subscription_expires_at": null,
+  "entitlements": {
+    "byok_enabled": true,
+    "mcp_enabled": true,
+    "cli_enabled": true,
+    "watermark_free": true,
+    "max_byok_muse_slots": 20,
+    "max_byok_doubao_slots": 20,
+    "max_publish_per_platform": 10,
+    "max_devices": 3,
+    "max_device_rebinds": 3,
+    "max_concurrency": 8,
+    "cloud_sync_mb": 2048,
+    "model_discount_rate": "0.85"
+  }
+}

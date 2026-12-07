@@ -1,0 +1,34 @@
+{
+  "brand": {
+    "name": "哈喽画布",
+    "subtitle": "HaloCanvas"
+  },
+  "status": {
+    "fullscreen": "切换全屏 (F11)",
+    "switchLang": "EN",
+    "freeTier": "免费版",
+    "trialTier": "26h 体验卡",
+    "monthlyTier": "Pro 月卡",
+    "quarterlyTier": "Pro 季卡",
+    "yearlyTier": "Studio 年卡",
+    "lifetimeTier": "永久授权",
+    "creditsUnit": "积分",
+    "upgradeOrTopup": "会员 / 充值"
+  },
+  "modal": {
+    "title": "哈喽画布 · 会员权益与算力中心",
+    "tabPlans": "开通 / 升级会员",
+    "tabPacks": "积分包与卡密兑换",
+    "tabMcp": "账号设备与 MCP 接入",
+    "lifetimeRule": "永久权益说明：软件侧能力（BYOK 0积分自定义渠道 / 本地 MCP / Go 原生 halo CLI / 去品牌水印 / 3台设备 / 会员模型与8.5折算力折扣）终身有效；开卡一次性附赠有限积分，后续调用官方云端 API 按需购买永久积分包。",
+    "sameTierBtn": "当前生效中（到期后可续费）",
+    "lowerTierBtn": "已拥有更高权益",
+    "upgradeBtn": "补差价立即升级",
+    "buyBtn": "立即开通",
+    "redeemPlaceholder": "输入兑换码或卡密",
+    "redeemBtn": "立即核销",
+    "installCursor": "一键写入 Cursor MCP",
+    "installClaude": "一键写入 Claude Code MCP",
+    "installSkill": "一键安装 halo Agent Skill"
+  }
+}

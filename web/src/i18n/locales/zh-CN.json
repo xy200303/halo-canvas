@@ -1,0 +1,52 @@
+{
+  "brand": {
+    "title": "哈喽画布后台",
+    "subtitle": "HaloCanvas Admin",
+    "envProd": "生产基线",
+    "switchLang": "中 / EN",
+    "logout": "退出登录"
+  },
+  "menu": {
+    "dashboard": "数据看板",
+    "billing": "商业计费",
+    "billingPlans": "套餐配置",
+    "billingPacks": "积分套餐",
+    "billingSubscriptions": "订阅记录",
+    "billingOrders": "订单发票",
+    "billingRedeems": "兑换卡密",
+    "billingLedger": "积分账本",
+    "models": "模型管理",
+    "modelsCatalog": "模型目录",
+    "modelsProviders": "渠道密钥",
+    "modelsTasks": "任务监控",
+    "content": "内容运营",
+    "contentPrompts": "词库模板",
+    "contentModeration": "审核记录",
+    "contentAnnouncements": "公告管理",
+    "contentReleases": "版本发布",
+    "system": "系统管理",
+    "systemUsers": "用户管理",
+    "systemRoles": "角色权限",
+    "systemAuditLogs": "审计日志",
+    "systemSettings": "系统配置"
+  },
+  "dashboard": {
+    "revenue": "累计实收总额",
+    "activePaid": "有效付费订阅用户",
+    "creditsConsumed": "累计消耗积分",
+    "grossMargin": "估算平台毛利率",
+    "providerHealth": "上游商业通道实时健康度"
+  },
+  "billing": {
+    "finiteGrantNote": "商业红线：会员软件权益支持永久买断（lifetime），但周期赠分期数（grant_cycles_limit）强制有限封顶，绝不永续无限送分。",
+    "createPlan": "新建套餐",
+    "colCode": "套餐编码",
+    "colName": "套餐名称",
+    "colTier": "等级权重",
+    "colDuration": "权益时长",
+    "colPrice": "价格与早鸟",
+    "colGrantRule": "有限赠分规则",
+    "colDevices": "设备与换绑",
+    "lifetimeLabel": "永久权益"
+  }
+}

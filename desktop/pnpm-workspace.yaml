@@ -1,0 +1,11 @@
+packages:
+  - .
+  - vendor/infinite-canvas/packages/*
+  - vendor/infinite-canvas/plugins/*
+
+allowBuilds:
+  pnpm: false
+  esbuild: true
+  sharp: true
+  electron: true
+  fs-native-extensions: true
