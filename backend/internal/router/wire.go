@@ -1,7 +1,9 @@
 package router
 
 import (
+	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -9,10 +11,12 @@ import (
 	"github.com/halocanvas/halo-canvas/backend/internal/module/admin"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/billing"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/content"
+	"github.com/halocanvas/halo-canvas/backend/internal/module/file"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/generation"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/iam"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/modelgw"
 	gosync "github.com/halocanvas/halo-canvas/backend/internal/module/sync"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/async"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/config"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/crypto"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/ratelimit"
@@ -31,6 +35,7 @@ type Container struct {
 	Billing       billing.Contract
 	ModelGW       modelgw.Contract
 	Content       content.Contract
+	File          file.Contract
 	Sync          gosync.Contract
 	Generation    generation.Contract
 	Admin         admin.Contract
@@ -53,13 +58,30 @@ func BuildEngine(cfg config.Config) (*gin.Engine, *Container, error) {
 	mediaBaseURL := cfg.AppBaseURL + "/api/v1/files"
 	modelSvc := modelgw.NewService(vault, mediaBaseURL)
 	contentSvc := content.NewService()
+	fileSvc := file.NewService(storageReg, cfg.Upload.LinkSecret)
 	syncSvc := gosync.NewService(storageReg, cfg.Upload.SignedURLTTL)
 	genSvc := generation.NewService(billingSvc, modelSvc, contentSvc)
 	adminSvc := admin.NewService(billingSvc, genSvc)
 
+	for _, seededPhone := range []string{strings.TrimSpace(cfg.InitUserPhone), strings.TrimSpace(cfg.AdminPhone)} {
+		if iam.IsValidPhone(seededPhone) {
+			_, _ = billingSvc.GrantWelcomeBalanceOnce(context.Background(), seededPhone, adminSvc.GetSystemSettings(context.Background()).NewUserWelcomeYuan)
+		}
+	}
+	async.Go("content.initial_prompt_sources_sync", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		sources, _ := contentSvc.ListPromptSources(ctx)
+		for _, src := range sources {
+			if src.IsEnabled {
+				_, _ = contentSvc.SyncPromptSource(ctx, src.ID)
+			}
+		}
+	})
+
 	ct := &Container{
 		Cfg:           cfg,
-		Access:        middleware.NewAccess(cfg.JWTSecret),
+		Access:        middleware.NewAccess(cfg.JWTSecret, iamSvc),
 		RedeemLimiter: ratelimit.New(10, time.Minute),
 		SMSLimiter:    ratelimit.New(5, time.Minute),
 		Storage:       storageReg,
@@ -68,6 +90,7 @@ func BuildEngine(cfg config.Config) (*gin.Engine, *Container, error) {
 		Billing:       billingSvc,
 		ModelGW:       modelSvc,
 		Content:       contentSvc,
+		File:          fileSvc,
 		Sync:          syncSvc,
 		Generation:    genSvc,
 		Admin:         adminSvc,

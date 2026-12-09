@@ -14,7 +14,7 @@ test('Standard Electron 4-segment directory + vendor/infinite-canvas isolation c
     assert.equal(existsSync(join(desktopRoot, seg)), true, `missing expected segment: ${seg}`);
   }
   const chrome = readFileSync(join(desktopRoot, 'src/main/window-chrome.ts'), 'utf8');
-  assert.match(chrome, /defaultFullscreen\s*=\s*true/);
+  assert.match(chrome, /defaultFullscreen\s*=\s*false/);
   assert.match(chrome, /sandbox:\s*true/);
   assert.match(chrome, /contextIsolation:\s*true/);
   assert.match(chrome, /nodeIntegration:\s*false/);
@@ -60,6 +60,12 @@ test('Built-in node:sqlite WAL persistence and Ed25519 golden entitlement verifi
     const claims = JSON.parse(readFileSync(join(contractsDir, 'entitlement-claims.golden.json'), 'utf8'));
     assert.equal(claims.plan_code, 'lifetime');
     assert.equal(claims.subscription_expires_at, null);
+
+    const quote = JSON.parse(readFileSync(join(contractsDir, 'upgrade-quote.golden.json'), 'utf8'));
+    assert.equal(quote.original_yuan, '499.00');
+    assert.equal(quote.prorated_credit_yuan, '86.00');
+    assert.equal(quote.payable_yuan, '413.00');
+    assert.equal(quote.immediate_grant_yuan, '25.00');
 
     const pkcs8Prefix = Buffer.from('302e020100300506032b657004220420', 'hex');
     const seed = Buffer.from('fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210', 'hex');

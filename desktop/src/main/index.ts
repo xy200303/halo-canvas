@@ -16,9 +16,11 @@ let closeServer: (() => Promise<void>) | null = null;
 let serverUrl = `http://127.0.0.1:${DEFAULT_PORT}`;
 
 function resolvePreloadPath(): string {
-  const mjsCandidate = join(import.meta.dirname, '../preload/index.mjs');
-  if (existsSync(mjsCandidate)) return mjsCandidate;
-  return join(import.meta.dirname, '../preload/index.js');
+  for (const name of ['index.cjs', 'index.js', 'index.mjs']) {
+    const candidate = join(import.meta.dirname, '../preload', name);
+    if (existsSync(candidate)) return candidate;
+  }
+  return join(import.meta.dirname, '../preload/index.cjs');
 }
 
 function writeHaloRuntimeFile(gatewayUrl: string): void {
@@ -89,8 +91,23 @@ function createWindow(originUrl: string, defaultFullscreen: boolean): void {
     }
   });
 
+  const emitWindowState = () => {
+    if (win.isDestroyed()) return;
+    win.webContents.send('halo:window:state-changed', {
+      isMaximized: win.isMaximized(),
+      isFullScreen: win.isFullScreen(),
+    });
+  };
+
+  win.on('maximize', emitWindowState);
+  win.on('unmaximize', emitWindowState);
+  win.on('enter-full-screen', emitWindowState);
+  win.on('leave-full-screen', emitWindowState);
+
   win.once('ready-to-show', () => {
+    win.maximize();
     win.show();
+    emitWindowState();
   });
 
   win.once('closed', () => {
@@ -131,11 +148,11 @@ void app
     writeHaloRuntimeFile(service.url);
 
     registerMainIpcHandlers(() => mainWindow, storeRef, () => serverUrl);
-    createWindow(devRendererUrl || service.url, storeRef.readState().fullscreenPref);
+    createWindow(devRendererUrl || service.url, false);
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        createWindow(devRendererUrl || serverUrl, true);
+        createWindow(devRendererUrl || serverUrl, false);
       }
     });
   })

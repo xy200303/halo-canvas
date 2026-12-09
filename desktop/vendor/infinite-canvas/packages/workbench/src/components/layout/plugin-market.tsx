@@ -29,6 +29,15 @@ export function PluginMarket() {
     return <div className="space-y-3">
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         {!index && !error ? <p className="py-6 text-center text-sm opacity-60">正在加载…</p> : null}
+        {index && index.plugins.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-current/15 px-6 py-12 text-center">
+                <Puzzle className="size-7 opacity-30" />
+                <p className="m-0 text-sm font-medium">当前暂无在线插件</p>
+                <p className="m-0 max-w-sm text-xs text-muted-foreground">
+                    在线插件列表由云端统一维护；你也可以在上方输入插件包地址或上传本地 .tgz 插件包安装。
+                </p>
+            </div>
+        ) : null}
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-4">
             {index?.plugins.map((entry) => {
                 const latest = selectPluginVersion(entry, "latest", APP_VERSION);

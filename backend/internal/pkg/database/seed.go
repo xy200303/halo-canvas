@@ -5,18 +5,49 @@ import (
 	"strings"
 
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/config"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/opregistry"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
-// SeedBaseline idempotently initializes essential bootstrap accounts (using phone as primary key)
-// and security switches in PostgreSQL (`ON CONFLICT DO NOTHING`, zero destructive overwrites).
+// SeedBaseline idempotently initializes essential bootstrap accounts (using phone as primary key),
+// the two core Casbin RBAC roles (`admin` & `user` — completely decoupled from membership plans),
+// and baseline credit wallets in PostgreSQL (`ON CONFLICT DO NOTHING`, zero destructive overwrites).
 func SeedBaseline(ctx context.Context, db *gorm.DB, cfg config.Config) error {
 	if db == nil {
 		return nil
 	}
 	tx := db.WithContext(ctx)
 
+	// 1. Seed the two core Casbin RBAC roles: `admin` (管理员) and `user` (普通用户)
+	if err := tx.Exec(`
+		INSERT INTO sys_roles (code, name, description, is_builtin, status)
+		VALUES
+			('admin', '管理员', '拥有运营管理后台与系统配置全部权限', TRUE, 'active'),
+			('user',  '普通用户', '拥有客户端工作台与创作使用权限（不含运营后台权限；会员权益由订阅独立判定）', TRUE, 'active')
+		ON CONFLICT (code) DO NOTHING
+	`).Error; err != nil {
+		return err
+	}
+
+	for _, code := range opregistry.Default.AllCodes() {
+		if err := tx.Exec(`
+			INSERT INTO sys_role_perms (role_code, perm_code)
+			VALUES ('admin', $1)
+			ON CONFLICT (role_code, perm_code) DO NOTHING
+		`, code).Error; err != nil {
+			return err
+		}
+	}
+	if err := tx.Exec(`
+		INSERT INTO sys_role_perms (role_code, perm_code)
+		VALUES ('user', 'client:workspace')
+		ON CONFLICT (role_code, perm_code) DO NOTHING
+	`).Error; err != nil {
+		return err
+	}
+
+	// 2. Seed initial admin account
 	if adminPhone := strings.TrimSpace(cfg.AdminPhone); adminPhone != "" && strings.TrimSpace(cfg.AdminPassword) != "" {
 		adminHash, err := bcrypt.GenerateFromPassword([]byte(cfg.AdminPassword), bcrypt.DefaultCost)
 		if err != nil {
@@ -28,13 +59,21 @@ func SeedBaseline(ctx context.Context, db *gorm.DB, cfg config.Config) error {
 		}
 		if err := tx.Exec(`
 			INSERT INTO admin_users (phone, name, password_hash, role, is_active)
-			VALUES ($1, $2, $3, 'super_admin', TRUE)
+			VALUES ($1, $2, $3, 'admin', TRUE)
 			ON CONFLICT (phone) DO NOTHING
 		`, adminPhone, adminName, string(adminHash)).Error; err != nil {
 			return err
 		}
+		if err := tx.Exec(`
+			INSERT INTO sys_user_roles (user_phone, role_code)
+			VALUES ($1, 'admin')
+			ON CONFLICT (user_phone, role_code) DO NOTHING
+		`, adminPhone).Error; err != nil {
+			return err
+		}
 	}
 
+	// 3. Seed initial creator user account
 	if userPhone := strings.TrimSpace(cfg.InitUserPhone); userPhone != "" && strings.TrimSpace(cfg.InitUserPassword) != "" {
 		userHash, err := bcrypt.GenerateFromPassword([]byte(cfg.InitUserPassword), bcrypt.DefaultCost)
 		if err != nil {
@@ -52,8 +91,15 @@ func SeedBaseline(ctx context.Context, db *gorm.DB, cfg config.Config) error {
 			return err
 		}
 		if err := tx.Exec(`
-			INSERT INTO credit_wallets (user_phone, grant_available, grant_frozen, topup_available, topup_frozen, debt_credits)
-			VALUES ($1, 0, 0, 0, 0, 0)
+			INSERT INTO sys_user_roles (user_phone, role_code)
+			VALUES ($1, 'user')
+			ON CONFLICT (user_phone, role_code) DO NOTHING
+		`, userPhone).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(`
+			INSERT INTO credit_wallets (user_phone, available_yuan, frozen_yuan, debt_yuan)
+			VALUES ($1, 0, 0, 0)
 			ON CONFLICT (user_phone) DO NOTHING
 		`, userPhone).Error; err != nil {
 			return err

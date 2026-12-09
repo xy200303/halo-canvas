@@ -1,13 +1,39 @@
 import { network } from "@workbench/services/network/runtime";
-import { uploadPublicMedia } from "@infinite-canvas/model-runtime/object-storage";
-import { useWorkspaceConfigStore, workspaceConfigWrites } from "@workbench/stores/use-workspace-config-store";
+import { isPublicMediaUrl } from "@infinite-canvas/model-runtime/object-storage";
 
-export async function toPublicMediaUrl(source: string | Blob, signal?: AbortSignal) {
-    await workspaceConfigWrites.flush();
-    return uploadPublicMedia(source, useWorkspaceConfigStore.getState().objectStorage, async (source) => {
-        if (source instanceof Blob) return source;
+export async function toPublicMediaUrl(source: string | Blob, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
+    if (typeof source === "string" && isPublicMediaUrl(source)) {
+        return source;
+    }
+
+    let blob: Blob;
+    if (source instanceof Blob) {
+        blob = source;
+    } else {
         const response = await fetch(network.url(source), { signal });
         if (!response.ok) throw new Error("SCRIPT_REFERENCE_READ_FAILED");
-        return response.blob();
-    }, network.url, signal);
+        blob = await response.blob();
+    }
+
+    const uploadResp = await fetch("/api/halo/media/upload-public", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/octet-stream",
+            "X-Media-Content-Type": blob.type || "image/png",
+        },
+        body: blob,
+        signal,
+    });
+
+    const json = (await uploadResp.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: string;
+        data?: { url?: string };
+    } | null;
+
+    if (!uploadResp.ok || !json?.ok || !json.data?.url) {
+        throw new Error(json?.message || "SCRIPT_STORAGE_UPLOAD_FAILED");
+    }
+    return json.data.url;
 }

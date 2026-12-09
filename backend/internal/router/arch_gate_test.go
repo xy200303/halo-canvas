@@ -61,7 +61,7 @@ func TestArchitectureBoundaries(t *testing.T) {
 			ast.Inspect(fileAST, func(n ast.Node) bool {
 				if ident, ok := n.(*ast.Ident); ok && (ident.Name == "float32" || ident.Name == "float64") {
 					pos := fset.Position(ident.Pos())
-					t.Errorf("arch gate violation at %s:%d: %s forbidden in module/billing; use integer fen/credits and shopspring/decimal", slashRel, pos.Line, ident.Name)
+					t.Errorf("arch gate violation at %s:%d: %s forbidden in module/billing; use shopspring/decimal", slashRel, pos.Line, ident.Name)
 				}
 				return true
 			})

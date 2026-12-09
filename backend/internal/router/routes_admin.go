@@ -1,16 +1,22 @@
 package router
 
 import (
+	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/halocanvas/halo-canvas/backend/internal/middleware"
+	"github.com/halocanvas/halo-canvas/backend/internal/module/admin"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/billing"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/content"
+	"github.com/halocanvas/halo-canvas/backend/internal/module/generation"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/iam"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/modelgw"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/opregistry"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/response"
+	"github.com/shopspring/decimal"
 )
 
 func paginateSlice[T any](c *gin.Context, all []T) {
@@ -50,6 +56,15 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 			return
 		}
 		response.OK(c, res)
+	})
+
+	adm.GET("/auth/me", ct.Access.RequireUser(), func(c *gin.Context) {
+		profile, err := ct.IAM.GetAdminProfile(c.Request.Context(), c.GetString(middleware.CtxKeyUserID))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, profile)
 	})
 
 	// 1. 数据看板
@@ -141,23 +156,22 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 
 	adm.POST("/redeem-batches", ct.Access.Require("billing:write"), func(c *gin.Context) {
 		var body struct {
-			BatchNo      string `json:"batch_no"`
-			RewardType   string `json:"reward_type"`
-			PlanCode     string `json:"plan_code"`
-			GrantCredits int64  `json:"grant_credits"`
-			ValidDays    int    `json:"valid_days"`
-			Count        int    `json:"count"`
+			BatchNo    string          `json:"batch_no"`
+			RewardType string          `json:"reward_type"`
+			PlanCode   string          `json:"plan_code"`
+			GrantYuan  decimal.Decimal `json:"grant_yuan"`
+			Count      int             `json:"count"`
 		}
 		if err := c.ShouldBindJSON(&body); err != nil {
 			response.Fail(c, errs.BadRequest())
 			return
 		}
-		codes, err := ct.Billing.CreateRedeemBatch(c.Request.Context(), body.BatchNo, body.RewardType, body.PlanCode, body.GrantCredits, body.ValidDays, body.Count)
+		codes, err := ct.Billing.CreateRedeemBatch(c.Request.Context(), body.BatchNo, body.RewardType, body.PlanCode, body.GrantYuan, body.Count)
 		if err != nil {
 			response.Fail(c, err)
 			return
 		}
-		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "create_redeem_batch", "redeem_batch", body.BatchNo, c.ClientIP(), map[string]any{"count": len(codes)})
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "create_redeem_batch", "redeem_batch", body.BatchNo, c.ClientIP(), map[string]any{"count": len(codes), "grant_yuan": body.GrantYuan.String()})
 		response.OK(c, gin.H{"codes": codes})
 	})
 
@@ -185,9 +199,90 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		response.OK(c, inv)
 	})
 
-	// 3. 模型管理
+	// 3. 模型管理（多渠道智能负载均衡 + 公开成本库自动同步 + 全模态调用明细）
+	adm.GET("/models/presets", ct.Access.Require("models:read"), func(c *gin.Context) {
+		response.OK(c, ct.ModelGW.GetPresets(c.Query("modality")))
+	})
+
+	adm.GET("/models/public-benchmarks", ct.Access.Require("models:read"), func(c *gin.Context) {
+		response.OK(c, ct.ModelGW.ListPublicBenchmarks(c.Query("modality")))
+	})
+
+	adm.GET("/models/pricing-config", ct.Access.Require("models:read"), func(c *gin.Context) {
+		response.OK(c, ct.ModelGW.GetPricingSyncConfig())
+	})
+
+	adm.PUT("/models/pricing-config", ct.Access.Require("models:write"), func(c *gin.Context) {
+		var body struct {
+			Config               modelgw.PricingSyncConfig `json:"config"`
+			RecalculateFollowing bool                      `json:"recalculate_following"`
+		}
+		if err := c.ShouldBindJSON(&body); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		saved, updatedModels, err := ct.ModelGW.UpdatePricingSyncConfig(c.Request.Context(), body.Config, body.RecalculateFollowing)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(
+			c.GetString(middleware.CtxKeyUserID),
+			"update_pricing_sync_config",
+			"pricing_config",
+			saved.PriceSource,
+			c.ClientIP(),
+			map[string]any{"updated_models": updatedModels},
+		)
+		response.OK(c, gin.H{"config": saved, "updated_models": updatedModels})
+	})
+
+	adm.POST("/models/sync-preview", ct.Access.Require("models:write"), func(c *gin.Context) {
+		refreshRemote := c.Query("refresh_remote") == "1" || strings.EqualFold(c.Query("refresh_remote"), "true")
+		preview, err := ct.ModelGW.PreviewPublicPriceSync(c.Request.Context(), refreshRemote)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, preview)
+	})
+
+	adm.POST("/models/sync-apply", ct.Access.Require("models:write"), func(c *gin.Context) {
+		var body struct {
+			ModelKeys []string `json:"model_keys"`
+		}
+		if err := c.ShouldBindJSON(&body); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		res, err := ct.ModelGW.ApplyPublicPriceSync(c.Request.Context(), body.ModelKeys)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(
+			c.GetString(middleware.CtxKeyUserID),
+			"apply_public_model_prices",
+			"pricing_config",
+			res.SourceUsed,
+			c.ClientIP(),
+			map[string]any{"updated_models": res.UpdatedModels, "model_keys": body.ModelKeys},
+		)
+		response.OK(c, res)
+	})
+
 	adm.GET("/models", ct.Access.Require("models:read"), func(c *gin.Context) {
 		list, _ := ct.ModelGW.ListAllModelsAdmin(c.Request.Context())
+		if mod := strings.TrimSpace(c.Query("modality")); mod != "" {
+			norm := modelgw.NormalizeModality(mod)
+			filtered := make([]modelgw.ModelCatalogItem, 0, len(list))
+			for _, it := range list {
+				if modelgw.NormalizeModality(it.MediaType) == norm {
+					filtered = append(filtered, it)
+				}
+			}
+			list = filtered
+		}
 		paginateSlice(c, list)
 	})
 
@@ -206,8 +301,28 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		response.OK(c, saved)
 	})
 
+	adm.DELETE("/models/:modelKey", ct.Access.Require("models:write"), func(c *gin.Context) {
+		mk := c.Param("modelKey")
+		if err := ct.ModelGW.DeleteModel(c.Request.Context(), mk); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_model", "model", mk, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "model_key": mk})
+	})
+
 	adm.GET("/providers", ct.Access.Require("models:read"), func(c *gin.Context) {
 		list, _ := ct.ModelGW.ListProvidersAdmin(c.Request.Context())
+		if mod := strings.TrimSpace(c.Query("modality")); mod != "" {
+			norm := modelgw.NormalizeModality(mod)
+			filtered := make([]modelgw.ProviderAccount, 0, len(list))
+			for _, it := range list {
+				if modelgw.NormalizeModality(it.Modality) == norm {
+					filtered = append(filtered, it)
+				}
+			}
+			list = filtered
+		}
 		paginateSlice(c, list)
 	})
 
@@ -225,12 +340,41 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, err)
 			return
 		}
-		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "upsert_provider", "provider", saved.ID, c.ClientIP(), nil)
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "upsert_provider", "provider", saved.ID, c.ClientIP(), map[string]any{"name": saved.Name, "protocol": saved.ProviderCode})
 		response.OK(c, saved)
+	})
+
+	adm.DELETE("/providers/:id", ct.Access.Require("models:write"), func(c *gin.Context) {
+		id := c.Param("id")
+		if err := ct.ModelGW.DeleteProvider(c.Request.Context(), id); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_provider", "provider", id, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "id": id})
+	})
+
+	adm.POST("/providers/:id/test", ct.Access.Require("models:write"), func(c *gin.Context) {
+		probe, err := ct.ModelGW.ProbeProvider(c.Request.Context(), c.Param("id"))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, probe)
 	})
 
 	adm.GET("/tasks", ct.Access.Require("models:read"), func(c *gin.Context) {
 		list, _ := ct.Generation.ListAllTasksAdmin(c.Request.Context(), c.Query("status"))
+		if mod := strings.TrimSpace(c.Query("modality")); mod != "" {
+			norm := modelgw.NormalizeModality(mod)
+			filtered := make([]generation.Task, 0, len(list))
+			for _, it := range list {
+				if modelgw.NormalizeModality(it.MediaType) == norm {
+					filtered = append(filtered, it)
+				}
+			}
+			list = filtered
+		}
 		paginateSlice(c, list)
 	})
 
@@ -265,6 +409,45 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		}
 		saved, _ := ct.Content.UpsertPrompt(c.Request.Context(), tpl)
 		response.OK(c, saved)
+	})
+
+	adm.GET("/prompt-sources", ct.Access.Require("content:read"), func(c *gin.Context) {
+		list, _ := ct.Content.ListPromptSources(c.Request.Context())
+		paginateSlice(c, list)
+	})
+
+	adm.POST("/prompt-sources", ct.Access.Require("content:write"), func(c *gin.Context) {
+		var src content.PromptSource
+		if err := c.ShouldBindJSON(&src); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		saved, err := ct.Content.UpsertPromptSource(c.Request.Context(), src)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "upsert_prompt_source", "prompt_source", saved.ID, c.ClientIP(), map[string]any{"name": saved.Name})
+		response.OK(c, saved)
+	})
+
+	adm.DELETE("/prompt-sources/:id", ct.Access.Require("content:write"), func(c *gin.Context) {
+		id := c.Param("id")
+		if err := ct.Content.DeletePromptSource(c.Request.Context(), id); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_prompt_source", "prompt_source", id, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "id": id})
+	})
+
+	adm.POST("/prompt-sources/:id/sync", ct.Access.Require("content:write"), func(c *gin.Context) {
+		synced, err := ct.Content.SyncPromptSource(c.Request.Context(), c.Param("id"))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, synced)
 	})
 
 	adm.GET("/moderation", ct.Access.Require("content:read"), func(c *gin.Context) {
@@ -335,6 +518,35 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		response.OK(c, updated)
 	})
 
+	adm.GET("/system/settings", ct.Access.Require("system:read"), func(c *gin.Context) {
+		response.OK(c, ct.Admin.GetSystemSettings(c.Request.Context()))
+	})
+
+	adm.PUT("/system/settings", ct.Access.Require("system:write"), func(c *gin.Context) {
+		var in admin.SystemSettings
+		if err := c.ShouldBindJSON(&in); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		if reg := strings.TrimSpace(in.PluginRegistryURL); reg != "" {
+			parsed, pErr := url.Parse(reg)
+			if pErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || !strings.HasSuffix(strings.ToLower(parsed.Path), ".json") {
+				response.Fail(c, errs.New(errs.CodePluginRegistryInvalid, http.StatusBadRequest, nil))
+				return
+			}
+		}
+		if docURL := strings.TrimSpace(in.DocsURL); docURL != "" {
+			parsed, pErr := url.Parse(docURL)
+			if pErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Host) == "" {
+				response.Fail(c, errs.New(errs.CodeDocsURLInvalid, http.StatusBadRequest, nil))
+				return
+			}
+		}
+		saved := ct.Admin.UpdateSystemSettings(c.Request.Context(), in)
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "update_system_settings", "sys_config", saved.UploadMode, c.ClientIP(), nil)
+		response.OK(c, saved)
+	})
+
 	adm.GET("/users", ct.Access.Require("system:read"), func(c *gin.Context) {
 		list, _ := ct.IAM.ListUsers(c.Request.Context(), c.Query("q"))
 		paginateSlice(c, list)
@@ -375,21 +587,20 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 
 	adm.POST("/users/:phone/adjust-credits", ct.Access.Require("system:write"), func(c *gin.Context) {
 		var body struct {
-			Bucket string `json:"bucket"`
-			Delta  int64  `json:"delta"`
-			Remark string `json:"remark"`
+			DeltaYuan decimal.Decimal `json:"delta_yuan"`
+			Remark    string          `json:"remark"`
 		}
 		if err := c.ShouldBindJSON(&body); err != nil {
 			response.Fail(c, errs.BadRequest())
 			return
 		}
 		targetPhone := c.Param("phone")
-		wallet, err := ct.Billing.AdminAdjustCredits(c.Request.Context(), targetPhone, body.Bucket, body.Delta, body.Remark)
+		wallet, err := ct.Billing.AdminAdjustBalance(c.Request.Context(), targetPhone, body.DeltaYuan, body.Remark)
 		if err != nil {
 			response.Fail(c, err)
 			return
 		}
-		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "adjust_user_credits", "user", targetPhone, c.ClientIP(), map[string]any{"bucket": body.Bucket, "delta": body.Delta, "remark": body.Remark})
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "adjust_user_balance", "user", targetPhone, c.ClientIP(), map[string]any{"delta_yuan": body.DeltaYuan.String(), "remark": body.Remark})
 		response.OK(c, wallet)
 	})
 
@@ -416,6 +627,215 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		}
 		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "create_admin", "admin_user", admUser.Phone, c.ClientIP(), map[string]any{"role": admUser.Role})
 		response.OK(c, admUser)
+	})
+
+	// Casbin RBAC 角色与权限树管理（仅管控 admin / user 等系统角色，与会员商业订阅彻底解耦）
+	adm.GET("/permissions", ct.Access.Require("system:read"), func(c *gin.Context) {
+		response.OK(c, opregistry.Default.All())
+	})
+
+	adm.GET("/roles", ct.Access.Require("system:read"), func(c *gin.Context) {
+		roles, err := ct.IAM.ListRoles(c.Request.Context())
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, roles)
+	})
+
+	adm.POST("/roles", ct.Access.Require("system:write"), func(c *gin.Context) {
+		var in iam.UpsertRoleInput
+		if err := c.ShouldBindJSON(&in); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		if err := ct.IAM.ValidateRoleGrant(
+			c.GetString(middleware.CtxKeyUserID),
+			c.GetString(middleware.CtxKeyRole),
+			in.Code,
+			in.Permissions,
+			"",
+		); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		saved, err := ct.IAM.UpsertRole(c.Request.Context(), in)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "upsert_role", "sys_role", saved.Code, c.ClientIP(), map[string]any{"name": saved.Name})
+		response.OK(c, saved)
+	})
+
+	adm.PUT("/roles/:code/permissions", ct.Access.Require("system:write"), func(c *gin.Context) {
+		var body struct {
+			Permissions []string `json:"permissions"`
+		}
+		if err := c.ShouldBindJSON(&body); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		if err := ct.IAM.ValidateRoleGrant(
+			c.GetString(middleware.CtxKeyUserID),
+			c.GetString(middleware.CtxKeyRole),
+			c.Param("code"),
+			body.Permissions,
+			"",
+		); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		updated, err := ct.IAM.UpdateRolePermissions(c.Request.Context(), c.Param("code"), body.Permissions)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "update_role_permissions", "sys_role", updated.Code, c.ClientIP(), map[string]any{"perm_count": len(updated.Permissions)})
+		response.OK(c, updated)
+	})
+
+	adm.DELETE("/roles/:code", ct.Access.Require("system:write"), func(c *gin.Context) {
+		roleCode := c.Param("code")
+		if err := ct.IAM.ValidateRoleGrant(
+			c.GetString(middleware.CtxKeyUserID),
+			c.GetString(middleware.CtxKeyRole),
+			roleCode,
+			nil,
+			"",
+		); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		if err := ct.IAM.DeleteRole(c.Request.Context(), roleCode); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_role", "sys_role", roleCode, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "code": roleCode})
+	})
+
+	adm.PUT("/users/:phone/role", ct.Access.Require("system:write"), func(c *gin.Context) {
+		var body struct {
+			Role string `json:"role"`
+		}
+		if err := c.ShouldBindJSON(&body); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		if err := ct.IAM.ValidateRoleGrant(
+			c.GetString(middleware.CtxKeyUserID),
+			c.GetString(middleware.CtxKeyRole),
+			body.Role,
+			nil,
+			c.Param("phone"),
+		); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		updated, err := ct.IAM.SetUserRole(c.Request.Context(), c.Param("phone"), body.Role)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "set_user_role", "user", updated.Phone, c.ClientIP(), map[string]any{"role": updated.Role})
+		response.OK(c, updated)
+	})
+
+	// 统一文件树巡检与治理（只落库 file_id 与纯 ASCII object_key，下发整点对齐 HMAC 签名链接）
+	adm.GET("/files/tree", ct.Access.Require("system:read"), func(c *gin.Context) {
+		tree, err := ct.File.BuildFileTree(c.Request.Context(), c.Query("phone"))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, tree)
+	})
+
+	adm.GET("/files", ct.Access.Require("system:read"), func(c *gin.Context) {
+		list, err := ct.File.ListFiles(c.Request.Context(), c.Query("phone"), c.Query("scene"), c.Query("folder"))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		paginateSlice(c, list)
+	})
+
+	adm.DELETE("/files/:fileId", ct.Access.Require("system:write"), func(c *gin.Context) {
+		fileID := c.Param("fileId")
+		if err := ct.File.DeleteFile(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), true, fileID); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_unified_file", "upload_file", fileID, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "file_id": fileID})
+	})
+
+	// 数据字典管理（任何已登录后台成员均可拉取激活字典项供下拉选择器使用；增删改受 system:read / system:write 管控）
+	adm.GET("/dicts/options", ct.Access.RequireUser(), func(c *gin.Context) {
+		response.OK(c, ct.Admin.GetActiveDictOptionsMap(c.Request.Context()))
+	})
+
+	adm.GET("/dicts", ct.Access.Require("system:read"), func(c *gin.Context) {
+		list, _ := ct.Admin.ListDictTypes(c.Request.Context())
+		paginateSlice(c, list)
+	})
+
+	adm.POST("/dicts", ct.Access.Require("system:write"), func(c *gin.Context) {
+		var in admin.DictType
+		if err := c.ShouldBindJSON(&in); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		saved, err := ct.Admin.UpsertDictType(c.Request.Context(), in)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "upsert_dict_type", "sys_dict_type", saved.Code, c.ClientIP(), map[string]any{"name": saved.Name})
+		response.OK(c, saved)
+	})
+
+	adm.DELETE("/dicts/:code", ct.Access.Require("system:write"), func(c *gin.Context) {
+		code := c.Param("code")
+		if err := ct.Admin.DeleteDictType(c.Request.Context(), code); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_dict_type", "sys_dict_type", code, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "code": code})
+	})
+
+	adm.GET("/dicts/:code/items", ct.Access.Require("system:read"), func(c *gin.Context) {
+		list, _ := ct.Admin.ListDictItems(c.Request.Context(), c.Param("code"), false)
+		paginateSlice(c, list)
+	})
+
+	adm.POST("/dicts/:code/items", ct.Access.Require("system:write"), func(c *gin.Context) {
+		var in admin.DictItem
+		if err := c.ShouldBindJSON(&in); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		in.DictCode = c.Param("code")
+		saved, err := ct.Admin.UpsertDictItem(c.Request.Context(), in)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "upsert_dict_item", "sys_dict_item", saved.DictCode+":"+saved.ItemValue, c.ClientIP(), map[string]any{"label": saved.ItemLabel})
+		response.OK(c, saved)
+	})
+
+	adm.DELETE("/dicts/:code/items/:itemId", ct.Access.Require("system:write"), func(c *gin.Context) {
+		code := c.Param("code")
+		itemID := c.Param("itemId")
+		if err := ct.Admin.DeleteDictItem(c.Request.Context(), code, itemID); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_dict_item", "sys_dict_item", code+":"+itemID, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "id": itemID})
 	})
 
 	adm.GET("/audit-logs", ct.Access.Require("system:read"), func(c *gin.Context) {

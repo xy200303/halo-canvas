@@ -2,19 +2,54 @@ package router
 
 import (
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/halocanvas/halo-canvas/backend/internal/middleware"
+	"github.com/halocanvas/halo-canvas/backend/internal/module/content"
+	"github.com/halocanvas/halo-canvas/backend/internal/module/file"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/iam"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/modelgw"
 	gosync "github.com/halocanvas/halo-canvas/backend/internal/module/sync"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/response"
 )
+
+func resolveRequestBaseURL(c *gin.Context, fallback string) string {
+	if c != nil && c.Request != nil && strings.TrimSpace(c.Request.Host) != "" {
+		proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto"))
+		if idx := strings.IndexByte(proto, ','); idx > 0 {
+			proto = strings.TrimSpace(proto[:idx])
+		}
+		if proto == "" {
+			if c.Request.TLS != nil {
+				proto = "https"
+			} else {
+				proto = "http"
+			}
+		}
+		return proto + "://" + strings.TrimSpace(c.Request.Host)
+	}
+	return strings.TrimRight(fallback, "/")
+}
+
+func rewriteLocalStorageOrigin(rawURL, baseOrigin string) string {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Path == "" {
+		return rawURL
+	}
+	q := ""
+	if parsed.RawQuery != "" {
+		q = "?" + parsed.RawQuery
+	}
+	return strings.TrimRight(baseOrigin, "/") + parsed.Path + q
+}
 
 func registerClientRoutes(r *gin.Engine, ct *Container) {
 	v1 := r.Group("/api/v1")
@@ -23,6 +58,7 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 
 	v1.GET("/auth/public-config", func(c *gin.Context) {
 		pub := ct.IAM.GetPublicAuthConfig(c.Request.Context())
+		sys := ct.Admin.GetSystemSettings(c.Request.Context())
 		response.OK(c, gin.H{
 			"register_enabled":      pub.RegisterEnabled,
 			"sms_login_enabled":     pub.SMSLoginEnabled,
@@ -33,6 +69,10 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			"wechat_redirect_uri":   pub.WeChatRedirectURI,
 			"admin_initialized":     pub.AdminInitialized,
 			"storage_driver":        ct.Storage.DefaultDriverName(),
+			"docs_url":              sys.DocsURL,
+			"support_contact":       sys.SupportContact,
+			"billing_display_mode":  sys.BillingDisplayMode,
+			"credits_per_yuan":      sys.CreditsPerYuan.String(),
 		})
 	})
 
@@ -86,6 +126,7 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, err)
 			return
 		}
+		grantWelcomeIfNewUser(c.Request.Context(), ct, res)
 		response.OK(c, res)
 	})
 
@@ -123,6 +164,7 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, err)
 			return
 		}
+		grantWelcomeIfNewUser(c.Request.Context(), ct, res)
 		response.OK(c, res)
 	})
 
@@ -133,6 +175,51 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			return
 		}
 		response.OK(c, qr)
+	})
+
+	v1.GET("/auth/wechat/status", func(c *gin.Context) {
+		st, err := ct.IAM.CheckWeChatScanStatus(c.Request.Context(), c.Query("state"))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		if st != nil && st.Result != nil && st.Result.Login != nil {
+			grantWelcomeIfNewUser(c.Request.Context(), ct, st.Result.Login)
+		}
+		response.OK(c, st)
+	})
+
+	v1.GET("/auth/wechat/callback", func(c *gin.Context) {
+		_, err := ct.IAM.HandleWeChatCallback(
+			c.Request.Context(),
+			c.Query("code"),
+			c.Query("state"),
+			"web",
+			response.Locale(c),
+		)
+		c.Header("Content-Type", "text/html; charset=utf-8")
+		if err != nil {
+			c.String(http.StatusBadRequest, `<!doctype html><html><body style="margin:0;display:grid;place-items:center;height:100vh;font:13px system-ui;color:#ef4444;background:#fff">授权已过期，请刷新二维码</body></html>`)
+			return
+		}
+		c.String(http.StatusOK, `<!doctype html><html><body style="margin:0;display:grid;place-items:center;height:100vh;font:13px system-ui;color:#16a34a;background:#fff">微信扫码确认成功，正在进入哈喽画布…</body></html>`)
+	})
+
+	v1.POST("/auth/wechat/dev-simulate", func(c *gin.Context) {
+		var body struct {
+			State string `json:"state"`
+			Mode  string `json:"mode"` // "bound" | "unbound"
+		}
+		if err := c.ShouldBindJSON(&body); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		res, err := ct.IAM.SimulateWeChatScanDev(c.Request.Context(), body.State, body.Mode, response.Locale(c))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, res)
 	})
 
 	v1.POST("/auth/wechat/callback", func(c *gin.Context) {
@@ -167,6 +254,7 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, err)
 			return
 		}
+		grantWelcomeIfNewUser(c.Request.Context(), ct, res)
 		response.OK(c, res)
 	})
 
@@ -215,13 +303,55 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, errs.NotFound())
 			return
 		}
-		c.Data(http.StatusOK, "application/octet-stream", data)
+		contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(key)))
+		if contentType == "" {
+			contentType = http.DetectContentType(data)
+		}
+		c.Data(http.StatusOK, contentType, data)
+	})
+
+	v1.GET("/files/demo-asset/:name", serveOfficialDemoMedia)
+
+	// Unified File Layer HMAC-Signed Preview/Download (DB stores only file_id; JWT never enters URL)
+	v1.GET("/files/:fileId", func(c *gin.Context) {
+		fileID := c.Param("fileId")
+		if !ct.File.VerifySignedAccess(fileID, c.Query("exp"), c.Query("sig")) {
+			response.Fail(c, errs.Forbidden(errs.CodeForbidden))
+			return
+		}
+		meta, raw, redirectURL, err := ct.File.ReadFileContent(c.Request.Context(), fileID)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		if redirectURL != "" {
+			c.Redirect(http.StatusFound, redirectURL)
+			return
+		}
+		c.Data(http.StatusOK, meta.ContentType, raw)
 	})
 
 	v1.GET("/app/check-update", func(c *gin.Context) {
 		anns, _ := ct.Content.ListAnnouncements(c.Request.Context(), response.Locale(c), true)
 		rels, _ := ct.Content.ListReleases(c.Request.Context())
+		plat := strings.ToLower(strings.TrimSpace(c.Query("platform")))
+		if plat != "" && len(rels) > 0 {
+			matched := make([]content.AppRelease, 0, len(rels))
+			for _, r := range rels {
+				rp := strings.ToLower(strings.TrimSpace(r.Platform))
+				if rp == plat || rp == "all" || rp == "" {
+					matched = append(matched, r)
+				}
+			}
+			if len(matched) > 0 {
+				rels = matched
+			}
+		}
 		response.OK(c, gin.H{"announcements": anns, "releases": rels})
+	})
+
+	v1.GET("/plugins/index.json", func(c *gin.Context) {
+		handlePluginRegistryIndex(c, ct)
 	})
 
 	v1.GET("/billing/catalog", func(c *gin.Context) {
@@ -230,7 +360,13 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, err)
 			return
 		}
-		response.OK(c, gin.H{"plans": plans, "credit_packs": packs})
+		sys := ct.Admin.GetSystemSettings(c.Request.Context())
+		response.OK(c, gin.H{
+			"plans":                plans,
+			"credit_packs":         packs,
+			"billing_display_mode": sys.BillingDisplayMode,
+			"credits_per_yuan":     sys.CreditsPerYuan.String(),
+		})
 	})
 
 	v1.GET("/prompts", func(c *gin.Context) {
@@ -242,9 +378,9 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 		response.OK(c, list)
 	})
 
-	// ---- Authenticated User Routes (Keyed by Phone Primary Key) ----
+	// ---- Authenticated User Routes (Keyed by Phone Primary Key & Casbin `client:workspace`) ----
 
-	authed := v1.Group("", ct.Access.RequireUser())
+	authed := v1.Group("", ct.Access.Require("client:workspace"))
 
 	authed.POST("/me/entitlement", func(c *gin.Context) {
 		var body struct {
@@ -390,6 +526,11 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 	})
 
 	authed.GET("/models", func(c *gin.Context) {
+		sys := ct.Admin.GetSystemSettings(c.Request.Context())
+		if !sys.OfficialChannelEnabled {
+			response.OK(c, []modelgw.ModelCatalogItem{})
+			return
+		}
 		sub, _, _, _ := ct.Billing.GetUserSnapshot(c.Request.Context(), c.GetString(middleware.CtxKeyUserID))
 		tier, code := 0, "free"
 		if sub != nil {
@@ -401,6 +542,14 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			return
 		}
 		response.OK(c, models)
+	})
+
+	authed.GET("/prompts/feed", func(c *gin.Context) {
+		handlePromptFeed(c, ct)
+	})
+
+	authed.POST("/chat/completions", func(c *gin.Context) {
+		handleOfficialChatCompletion(c, ct)
 	})
 
 	authed.POST("/generations", func(c *gin.Context) {
@@ -423,6 +572,19 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, err)
 			return
 		}
+		if task != nil && task.ResultPayload != nil {
+			reqBase := resolveRequestBaseURL(c, ct.Cfg.AppBaseURL)
+			if strings.Contains(task.ResultPayload.MediaURL, "/api/v1/files/demo-asset/") {
+				cp := *task
+				payloadCopy := *task.ResultPayload
+				payloadCopy.MediaURL = rewriteLocalStorageOrigin(payloadCopy.MediaURL, reqBase)
+				if strings.Contains(payloadCopy.ThumbnailURL, "/api/v1/files/demo-asset/") {
+					payloadCopy.ThumbnailURL = rewriteLocalStorageOrigin(payloadCopy.ThumbnailURL, reqBase)
+				}
+				cp.ResultPayload = &payloadCopy
+				task = &cp
+			}
+		}
 		response.OK(c, task)
 	})
 
@@ -440,6 +602,11 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, err)
 			return
 		}
+		if res.StorageDriver == "local" {
+			reqBase := resolveRequestBaseURL(c, ct.Cfg.AppBaseURL)
+			res.UploadURL = rewriteLocalStorageOrigin(res.UploadURL, reqBase)
+			res.PublicReadURL = rewriteLocalStorageOrigin(res.PublicReadURL, reqBase)
+		}
 		response.OK(c, res)
 	})
 
@@ -449,7 +616,29 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, errs.BadRequest())
 			return
 		}
-		saved, err := ct.Sync.SaveProjectSnapshot(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), snap, 4096)
+		userPhone := c.GetString(middleware.CtxKeyUserID)
+		sys := ct.Admin.GetSystemSettings(c.Request.Context())
+		if sys.MaxCanvasSnapshotMB > 0 && snap.SizeBytes > int64(sys.MaxCanvasSnapshotMB)*1024*1024 {
+			response.Fail(c, errs.New(errs.CodeSnapshotQuotaExceeded, http.StatusBadRequest, map[string]string{
+				"max_mb": strconv.Itoa(sys.MaxCanvasSnapshotMB),
+			}))
+			return
+		}
+		cloudQuotaMB := 128
+		sub, _, _, _ := ct.Billing.GetUserSnapshot(c.Request.Context(), userPhone)
+		planCode := "free"
+		if sub != nil && sub.PlanCode != "" {
+			planCode = sub.PlanCode
+		}
+		if plans, _, pErr := ct.Billing.ListCatalog(c.Request.Context(), response.Locale(c), true); pErr == nil {
+			for _, pl := range plans {
+				if pl.Code == planCode {
+					cloudQuotaMB = pl.Entitlements.CloudSyncMB
+					break
+				}
+			}
+		}
+		saved, err := ct.Sync.SaveProjectSnapshot(c.Request.Context(), userPhone, snap, cloudQuotaMB)
 		if err != nil {
 			response.Fail(c, err)
 			return
@@ -510,5 +699,70 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			return
 		}
 		response.OK(c, inv)
+	})
+
+	// Unified File Tree (Personal Workspace Assets across local | cos | oss)
+	authed.GET("/me/files/tree", func(c *gin.Context) {
+		tree, err := ct.File.BuildFileTree(c.Request.Context(), c.GetString(middleware.CtxKeyUserID))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, tree)
+	})
+
+	authed.GET("/me/files", func(c *gin.Context) {
+		list, err := ct.File.ListFiles(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), c.Query("scene"), c.Query("folder"))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, list)
+	})
+
+	authed.POST("/me/files", func(c *gin.Context) {
+		var in file.RegisterObjectInput
+		if err := c.ShouldBindJSON(&in); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		in.UserPhone = c.GetString(middleware.CtxKeyUserID)
+		saved, err := ct.File.RegisterObject(c.Request.Context(), in)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		reqBase := resolveRequestBaseURL(c, ct.Cfg.AppBaseURL)
+		publicURL := reqBase + saved.SignedURL
+		if saved.Storage != "local" {
+			if drv, dErr := ct.Storage.For(saved.Storage); dErr == nil {
+				if directURL, ok := drv.SignedGetURL(saved.ObjectKey, 4*time.Hour); ok && directURL != "" {
+					publicURL = directURL
+				}
+			}
+		}
+		response.OK(c, gin.H{
+			"file_id":      saved.ID,
+			"user_phone":   saved.UserPhone,
+			"scene":        saved.Scene,
+			"folder_path":  saved.FolderPath,
+			"storage":      saved.Storage,
+			"object_key":   saved.ObjectKey,
+			"name":         saved.Name,
+			"content_type": saved.ContentType,
+			"size_bytes":   saved.SizeBytes,
+			"signed_url":   saved.SignedURL,
+			"public_url":   publicURL,
+			"expires_at":   saved.ExpiresAt,
+			"created_at":   saved.CreatedAt,
+		})
+	})
+
+	authed.DELETE("/me/files/:fileId", func(c *gin.Context) {
+		if err := ct.File.DeleteFile(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), false, c.Param("fileId")); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, gin.H{"deleted": true})
 	})
 }

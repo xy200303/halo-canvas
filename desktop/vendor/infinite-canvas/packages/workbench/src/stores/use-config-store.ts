@@ -289,6 +289,12 @@ export async function loadChannelConfig() {
     void importChannelFromUrl();
 }
 
+if (typeof window !== "undefined") {
+    window.addEventListener("halocanvas:channels-reload", () => {
+        void loadChannelConfig().catch(() => undefined);
+    });
+}
+
 /** 地址栏带 baseUrl 与 apiKey 时补齐渠道与分组，读取后立即从地址栏移除；模型由渠道设置面板自动拉取。 */
 async function importChannelFromUrl() {
     const params = new URLSearchParams(location.search);
@@ -343,7 +349,12 @@ function withChannels(config: AiConfig, channels: ModelChannel[]): AiConfig {
 
 function pickDefaultModel(config: AiConfig, capability: ModelCapability, current: string) {
     const options = selectableModelsByCapability(config, capability);
+    if (!current) return options[0] || "";
     const normalized = normalizeModelOptionValue(current, config.channels);
-    return current ? normalized : options[0] || "";
+    const resolved = findGroupModel(config, normalized);
+    if (resolved?.model && resolved.model.capability === capability) {
+        return normalized;
+    }
+    return options[0] || "";
 }
 

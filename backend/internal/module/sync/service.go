@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ type CloudProjectSnapshot struct {
 type PresignResponse struct {
 	StorageDriver      string            `json:"storage_driver"`
 	UploadURL          string            `json:"upload_url"`
+	PublicReadURL      string            `json:"public_read_url"`
 	Headers            map[string]string `json:"headers,omitempty"`
 	ObjectKey          string            `json:"object_key"`
 	ExpiresInSeconds   int               `json:"expires_in_seconds"`
@@ -75,8 +77,18 @@ func extForContentType(ct string) string {
 		return ".jpg"
 	case strings.Contains(ct, "webp"):
 		return ".webp"
+	case strings.Contains(ct, "gif"):
+		return ".gif"
+	case strings.Contains(ct, "webm"):
+		return ".webm"
+	case strings.Contains(ct, "quicktime"), strings.Contains(ct, "mov"):
+		return ".mov"
 	case strings.Contains(ct, "mp4"):
 		return ".mp4"
+	case strings.Contains(ct, "wav"):
+		return ".wav"
+	case strings.Contains(ct, "ogg"):
+		return ".ogg"
 	case strings.Contains(ct, "mpeg"), strings.Contains(ct, "mp3"):
 		return ".mp3"
 	default:
@@ -108,10 +120,12 @@ func (s *Service) IssuePresignedUpload(_ context.Context, userPhone, contentType
 	if !ok {
 		return nil, errs.New(errs.CodeInternal, 500, nil)
 	}
+	publicReadURL, _ := drv.SignedGetURL(objKey, 4*time.Hour)
 
 	return &PresignResponse{
 		StorageDriver:      drv.Name(),
 		UploadURL:          uploadURL,
+		PublicReadURL:      publicReadURL,
 		Headers:            headers,
 		ObjectKey:          objKey,
 		ExpiresInSeconds:   int(s.linkTTL.Seconds()),
@@ -121,22 +135,49 @@ func (s *Service) IssuePresignedUpload(_ context.Context, userPhone, contentType
 
 // SaveProjectSnapshot stores lightweight canvas topology JSON into the active storage driver (local | cos | oss).
 func (s *Service) SaveProjectSnapshot(_ context.Context, userPhone string, snap CloudProjectSnapshot, quotaMB int) (*CloudProjectSnapshot, error) {
-	if snap.ID == "" || snap.SizeBytes > int64(quotaMB)*1024*1024 {
+	if strings.TrimSpace(snap.ID) == "" {
 		return nil, errs.BadRequest()
 	}
-	drv := s.storage.Default()
-	objKey := storage.BuildASCIIObjectKey("canvas_json", userPhone, snap.ID, "snapshot.json")
+	if quotaMB <= 0 {
+		return nil, errs.New(errs.CodeSnapshotQuotaExceeded, http.StatusBadRequest, map[string]string{
+			"max_mb": "0",
+		})
+	}
+	var rawGraph []byte
 	if snap.GraphJSON != nil {
-		if raw, err := json.Marshal(snap.GraphJSON); err == nil {
-			// Best-effort write for local driver; cloud drivers write when network/credentials are live
-			if drv.Name() == "local" {
-				_ = drv.Put(objKey, "application/json", bytes.NewReader(raw))
+		if encoded, err := json.Marshal(snap.GraphJSON); err == nil {
+			rawGraph = encoded
+			if int64(len(encoded)) > snap.SizeBytes {
+				snap.SizeBytes = int64(len(encoded))
 			}
 		}
 	}
+	limitBytes := int64(quotaMB) * 1024 * 1024
+	if snap.SizeBytes > limitBytes {
+		return nil, errs.New(errs.CodeSnapshotQuotaExceeded, http.StatusBadRequest, map[string]string{
+			"max_mb": strconv.Itoa(quotaMB),
+		})
+	}
+	drv := s.storage.Default()
+	objKey := storage.BuildASCIIObjectKey("canvas_json", userPhone, snap.ID, "snapshot.json")
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var existingOtherBytes int64
+	for id, existing := range s.snapshots[userPhone] {
+		if id != snap.ID && existing != nil {
+			existingOtherBytes += existing.SizeBytes
+		}
+	}
+	if existingOtherBytes+snap.SizeBytes > limitBytes {
+		return nil, errs.New(errs.CodeSnapshotQuotaExceeded, http.StatusBadRequest, map[string]string{
+			"max_mb": strconv.Itoa(quotaMB),
+		})
+	}
+
+	if len(rawGraph) > 0 && drv.Name() == "local" {
+		_ = drv.Put(objKey, "application/json", bytes.NewReader(rawGraph))
+	}
 	if s.snapshots[userPhone] == nil {
 		s.snapshots[userPhone] = make(map[string]*CloudProjectSnapshot)
 	}

@@ -1,4 +1,4 @@
-import type { Express } from 'express';
+import express, { type Express } from 'express';
 import {
   deriveDeviceFingerprint,
   FREE_DEFAULT_ENTITLEMENTS,
@@ -43,7 +43,7 @@ export function mountHaloStudioRoutes(
   const ffmpegSvc = new FfmpegStudioService(workspaceDir, getGatewayUrl);
   const replicaSvc = new ReplicaService(ffmpegSvc, getGatewayUrl);
   const publisherSvc = new PublisherService(sqliteStore);
-  const voiceSvc = new VoiceCloneService(sqliteStore, getGatewayUrl);
+  const voiceSvc = new VoiceCloneService(sqliteStore, getGatewayUrl, ffmpegSvc);
   const poolBackupSvc = new PoolAndBackupService(sqliteStore, workspaceDir);
 
   // Trigger daily automatic canvas backup on startup (non-blocking)
@@ -191,9 +191,13 @@ export function mountHaloStudioRoutes(
     }
   });
 
-  // ---- 4. Voice Cloning ("我的声音") & Speech-to-Text (ASR) ----
-  app.get('/api/halo/voice/status', (_req, res) => {
-    res.json({ ok: true, data: voiceSvc.getStatus() });
+  // ---- 4. Voice Cloning ("我的声音") & Unified Channel TTS / ASR ----
+  app.get('/api/halo/voice/status', async (_req, res) => {
+    try {
+      res.json({ ok: true, data: await voiceSvc.getStatus() });
+    } catch (err) {
+      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.post('/api/halo/voice/profiles', (req, res) => {
@@ -205,23 +209,42 @@ export function mountHaloStudioRoutes(
     }
   });
 
-  app.post('/api/halo/voice/select', (req, res) => {
+  app.post(
+    '/api/halo/voice/upload-sample',
+    express.raw({ type: '*/*', limit: '26mb' }),
+    async (req, res) => {
+      try {
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        const mime = String(req.headers['x-media-content-type'] || req.headers['content-type'] || 'audio/wav');
+        const data = await voiceSvc.uploadReferenceSample(new Uint8Array(buf), mime);
+        res.json({ ok: true, data });
+      } catch (err) {
+        res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
+      }
+    },
+  );
+
+  app.post('/api/halo/voice/select', async (req, res) => {
     try {
       voiceSvc.selectVoice(String(req.body?.voiceId ?? ''));
-      res.json({ ok: true, data: voiceSvc.getStatus() });
+      res.json({ ok: true, data: await voiceSvc.getStatus() });
     } catch (err) {
       res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
     }
   });
 
-  app.delete('/api/halo/voice/profiles/:id', (req, res) => {
-    voiceSvc.deleteVoice(req.params.id);
-    res.json({ ok: true, data: voiceSvc.getStatus() });
+  app.post('/api/halo/voice/select-model', async (req, res) => {
+    try {
+      voiceSvc.selectAudioModel(String(req.body?.modelValue ?? ''));
+      res.json({ ok: true, data: await voiceSvc.getStatus() });
+    } catch (err) {
+      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
   });
 
-  app.post('/api/halo/voice/endpoints', (req, res) => {
-    voiceSvc.configureEndpoints(req.body ?? {});
-    res.json({ ok: true, data: voiceSvc.getStatus() });
+  app.delete('/api/halo/voice/profiles/:id', async (req, res) => {
+    voiceSvc.deleteVoice(req.params.id);
+    res.json({ ok: true, data: await voiceSvc.getStatus() });
   });
 
   app.post('/api/halo/voice/synthesize', async (req, res) => {
@@ -288,6 +311,33 @@ export function mountHaloStudioRoutes(
     try {
       const data = await poolBackupSvc.syncProjectsToCloud();
       res.json({ ok: true, data });
+    } catch (err) {
+      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/halo/backups/cloud-projects', async (_req, res) => {
+    try {
+      const data = await poolBackupSvc.listCloudProjects();
+      res.json({ ok: true, data });
+    } catch (err) {
+      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/halo/backups/cloud-pull', async (req, res) => {
+    try {
+      const data = await poolBackupSvc.pullCloudProject(String(req.body?.projectId ?? ''));
+      res.json({ ok: true, data });
+    } catch (err) {
+      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete('/api/halo/backups/cloud-projects/:id', async (req, res) => {
+    try {
+      await poolBackupSvc.deleteCloudProject(String(req.params.id ?? ''));
+      res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
     }

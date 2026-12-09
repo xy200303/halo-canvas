@@ -40,18 +40,41 @@ export function detectChannelModel(name: string) {
  */
 export function resolveModelIcon(model: string) {
     const name = model.toLowerCase();
+    if (name.includes("seedance") || name.includes("seedream") || name.includes("doubao") || name.includes("volc") || name.includes("豆包") || name.includes("即梦") || name.includes("火山")) {
+        return "/icons/doubao.svg";
+    }
+    if (name.includes("kling") || name.includes("可灵")) return "/icons/kling.svg";
+    if (name.includes("vidu") || name.includes("生数")) return "/icons/vidu.svg";
+    if (name.includes("hailuo") || name.includes("海螺")) return "/icons/hailuo.svg";
+    if (name.includes("minimax") || name.includes("speech-0")) return "/icons/minimax.svg";
+    if (name.includes("wan") || name.includes("万相")) return "/icons/wan.png";
+    if (name.includes("qwen") || name.includes("cosyvoice") || name.includes("sensevoice") || name.includes("paraformer") || name.includes("dashscope") || name.includes("千问") || name.includes("百炼")) {
+        return "/icons/qwen.svg";
+    }
+    if (name.includes("flux") || name.includes("kontext") || name.includes("bfl")) return "/icons/flux.svg";
+    if (name.includes("fish")) return "/icons/fishaudio.svg";
+    if (name.includes("eleven")) return "/icons/elevenlabs.svg";
     if (name.includes("claude") || name.includes("anthropic")) return "/icons/claude.svg";
-    if (name.includes("gemini") || name.includes("google") || name.includes("lyria")) return "/icons/gemini.svg";
-    if (name.includes("gpt") || name.includes("openai")) return "/icons/openai.svg";
+    if (name.includes("gemini") || name.includes("google") || name.includes("veo") || name.includes("imagen") || name.includes("lyria")) return "/icons/gemini.svg";
+    if (name.includes("gpt") || name.includes("openai") || name.includes("sora") || name.includes("whisper") || /(?:^|[-_/])o[134](?:[-_]|$)/.test(name)) {
+        return "/icons/openai.svg";
+    }
     if (name.includes("grok")) return "/icons/grok.svg";
-    if (name.includes("suno")) return "/icons/suno.svg";
+    if (name.includes("suno") || name.includes("udio")) return "/icons/suno.svg";
     if (name.includes("deepseek")) return "/icons/deepseek.svg";
-    if (name.includes("glm")) return "/icons/glm.svg";
+    if (name.includes("glm") || name.includes("cogview") || name.includes("cogvideo") || name.includes("智谱")) return "/icons/glm.svg";
     return "";
 }
 
-/** 只有 currentColor 的单色图标在暗色下反色；带品牌色的图标保持原色。 */
-const MONOCHROME_ICONS = new Set(["/icons/openai.svg", "/icons/grok.svg", "/icons/suno.svg"]);
+/** 只有 currentColor / 纯黑单色图标在暗色下反色；带品牌色的图标保持原色。 */
+const MONOCHROME_ICONS = new Set([
+    "/icons/openai.svg",
+    "/icons/grok.svg",
+    "/icons/suno.svg",
+    "/icons/flux.svg",
+    "/icons/fishaudio.svg",
+    "/icons/elevenlabs.svg",
+]);
 
 export function isMonochromeModelIcon(icon: string) {
     return MONOCHROME_ICONS.has(icon);

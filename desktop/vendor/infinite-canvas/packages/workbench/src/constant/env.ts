@@ -1,3 +1,14 @@
-export const APP_VERSION = __APP_VERSION__ || "dev";
+export const APP_VERSION = __APP_VERSION__ || "1.0.0";
 
-export const DOCS_URL = import.meta.env.VITE_DOC_URL || "https://docs.canvas.best";
+let runtimeDocsUrl = (import.meta.env.VITE_DOC_URL || "").trim();
+
+export function getDocsUrl(): string {
+    return runtimeDocsUrl;
+}
+
+export function setDocsUrl(next: string): boolean {
+    const normalized = next.trim();
+    if (normalized === runtimeDocsUrl) return false;
+    runtimeDocsUrl = normalized;
+    return true;
+}

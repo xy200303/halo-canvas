@@ -1,4 +1,5 @@
 import type { FfmpegStudioService, MediaLocator } from './FfmpegStudioService';
+import { invokeGatewayModelSse, listGatewayModelsByCapability } from '../studio/VoiceCloneService';
 
 export interface FaceCompositionAnchor {
   detector: 'yunet-2023mar-anchor';
@@ -134,7 +135,8 @@ export class ReplicaService {
     transcriptLines?: string[];
     styleHint?: string;
     shotCount?: number;
-  }): Promise<{ totalDurationMs: number; shots: ReplicaShotPlan[] }> {
+    textModelValue?: string;
+  }): Promise<{ totalDurationMs: number; shots: ReplicaShotPlan[]; usedModel?: string }> {
     const probe = options.video
       ? await this.ffmpegSvc.probeMedia(options.video, 18000)
       : { durationMs: 18000, width: 1280, height: 720 };
@@ -146,6 +148,50 @@ export class ReplicaService {
     );
     const segSec = Math.max(3, Number((probe.durationMs / 1000 / count).toFixed(2)));
     const scales: Array<FaceCompositionAnchor['shotScale']> = ['medium_close', 'close_up', 'medium', 'wide'];
+
+    // Optional AI director visual prompt enrichment via unified text model channel (official or BYOK)
+    let llmPrompts: string[] = [];
+    let usedModel: string | undefined;
+    if (options.textModelValue !== 'none') {
+      const textModels = await listGatewayModelsByCapability(this.getGatewayUrl(), 'text');
+      const target =
+        (options.textModelValue
+          ? textModels.find((m) => m.value === options.textModelValue || m.model === options.textModelValue)
+          : undefined) ?? textModels[0];
+      if (target) {
+        try {
+          const narrations = Array.from({ length: count }, (_, idx) => lines[idx] || `第 ${idx + 1} 镜画面`);
+          const promptReq = [
+            '你是一位资深影视分镜导演。请将以下每句旁白转化为一段高质感、无字幕水印、无人物张嘴说话口型的 10 秒视频画面描述。',
+            '严格只输出 JSON 字符串数组（例如 ["第一镜画面描述", "第二镜画面描述"]），长度与输入行数一致，不要输出任何额外解释。',
+            `输入旁白：\n${narrations.map((n, idx) => `${idx + 1}. ${n}`).join('\n')}`,
+          ].join('\n');
+          const rawText = await invokeGatewayModelSse<string>(
+            this.getGatewayUrl(),
+            {
+              action: 'text',
+              call: {
+                groupId: target.groupId,
+                model: target.model,
+                scriptId: target.scriptId,
+              },
+              messages: [{ role: 'user', content: promptReq }],
+            },
+            30000,
+          );
+          const arrMatch = String(rawText || '').match(/\[[\s\S]*\]/);
+          if (arrMatch) {
+            const parsed = JSON.parse(arrMatch[0]) as unknown;
+            if (Array.isArray(parsed)) {
+              llmPrompts = parsed.map((item) => (typeof item === 'string' ? item.trim() : ''));
+            }
+          }
+          usedModel = `${target.model} (${target.channelName})`;
+        } catch {
+          // Gracefully fall back to structured shot builder if LLM times out or returns non-JSON
+        }
+      }
+    }
 
     const shots: ReplicaShotPlan[] = [];
     for (let i = 0; i < count; i++) {
@@ -177,19 +223,22 @@ export class ReplicaService {
         `第 ${i + 1} 镜旁白（控制在 35 字 / 9 秒以内，确保自然口播配音短于 10 秒视频画面）`;
       const stylePrefix = options.styleHint?.trim() ? `${options.styleHint.trim()}，` : '电影级自然光影，高质感实拍肌理，';
 
+      const customVisual = llmPrompts[i];
       shots.push({
         shotIndex: i + 1,
         startSec,
         endSec,
         recommendedVideoSec: 10,
         narrationText: narration,
-        visualPrompt: `${stylePrefix}景别：${shotScale}，构图锚点：${faceAnchor.framingAdvice}；对应画面：${narration}；画面干净无任何文字水印、无人物张嘴说话口型。`,
+        visualPrompt:
+          customVisual ||
+          `${stylePrefix}景别：${shotScale}，构图锚点：${faceAnchor.framingAdvice}；对应画面：${narration}；画面干净无任何文字水印、无人物张嘴说话口型。`,
         keyframeStorageKey: frame.storageKey,
         faceAnchor,
       });
     }
 
-    return { totalDurationMs: probe.durationMs, shots };
+    return { totalDurationMs: probe.durationMs, shots, usedModel };
   }
 
   /**

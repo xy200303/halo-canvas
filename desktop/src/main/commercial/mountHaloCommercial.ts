@@ -1,29 +1,53 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
-import type { Express } from 'express';
+import express, { type Express } from 'express';
+import {
+  registerChannelProviderHooks,
+  registerPluginRegistryHook,
+  registerPublicMediaUploadHook,
+  type ServerModelChannel,
+} from '@infinite-canvas/server';
 import {
   deriveDeviceFingerprint,
   FREE_DEFAULT_ENTITLEMENTS,
   verifyEntitlementJwt,
   type HaloEntitlementClaims,
 } from './EntitlementGuard';
+import Decimal from 'decimal.js';
+import type { OfficialModelPricingRule } from '../../shared/billingDisplay';
 import type { SqliteCommercialStore } from './SqliteCommercialStore';
 
+export interface CloudOfficialModelItem {
+  model_key: string;
+  display_name: string;
+  media_type: 'video' | 'image' | 'audio' | 'tts' | 'music' | 'asr' | 'text';
+  provider_code: string;
+  min_tier_level: number;
+  locked_by_tier: boolean;
+  pricing_rule?: OfficialModelPricingRule;
+}
+
+class CloudHttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 const FALLBACK_PLANS = [
-  { code: 'monthly', tier_level: 20, name: 'Pro 月付版', duration_unit: 'day', duration_value: 30, price_fen: 4900, promo_price_fen: null, promo_limit: 0, promo_sold: 0, initial_grant_credits: 0, cycle_grant_credits: 1000, grant_cycles_limit: 1 },
-  { code: 'quarterly', tier_level: 30, name: 'Pro 季付版', duration_unit: 'day', duration_value: 90, price_fen: 12900, promo_price_fen: null, promo_limit: 0, promo_sold: 0, initial_grant_credits: 0, cycle_grant_credits: 1500, grant_cycles_limit: 3 },
-  { code: 'yearly', tier_level: 40, name: 'Studio 年付版', duration_unit: 'day', duration_value: 365, price_fen: 49900, promo_price_fen: null, promo_limit: 0, promo_sold: 0, initial_grant_credits: 0, cycle_grant_credits: 2500, grant_cycles_limit: 12 },
-  { code: 'lifetime', tier_level: 99, name: '永久权益授权版', duration_unit: 'lifetime', duration_value: 0, price_fen: 128800, promo_price_fen: 88800, promo_limit: 10, promo_sold: 3, initial_grant_credits: 5000, cycle_grant_credits: 0, grant_cycles_limit: 0 },
+  { code: 'monthly', tier_level: 20, name: 'Pro 月付版', duration_unit: 'day', duration_value: 30, price_yuan: '49.00', promo_price_yuan: null, promo_limit: 0, promo_sold: 0, initial_grant_yuan: '0.00', cycle_grant_yuan: '10.00', grant_cycles_limit: 1 },
+  { code: 'quarterly', tier_level: 30, name: 'Pro 季付版', duration_unit: 'day', duration_value: 90, price_yuan: '129.00', promo_price_yuan: null, promo_limit: 0, promo_sold: 0, initial_grant_yuan: '0.00', cycle_grant_yuan: '15.00', grant_cycles_limit: 3 },
+  { code: 'yearly', tier_level: 40, name: 'Studio 年付版', duration_unit: 'day', duration_value: 365, price_yuan: '499.00', promo_price_yuan: null, promo_limit: 0, promo_sold: 0, initial_grant_yuan: '0.00', cycle_grant_yuan: '25.00', grant_cycles_limit: 12 },
+  { code: 'lifetime', tier_level: 99, name: '永久权益授权版', duration_unit: 'lifetime', duration_value: 0, price_yuan: '1288.00', promo_price_yuan: '888.00', promo_limit: 10, promo_sold: 3, initial_grant_yuan: '50.00', cycle_grant_yuan: '0.00', grant_cycles_limit: 0 },
 ];
 
 const FALLBACK_PACKS = [
-  { code: 'pack_1000', name: '1,000 算力积分包', credits: 1000, bonus_credits: 0, price_fen: 2900, min_tier_level: 0 },
-  { code: 'pack_5000', name: '5,000 算力积分包', credits: 5000, bonus_credits: 500, price_fen: 12900, min_tier_level: 0 },
-  { code: 'pack_20000_vip', name: '20,000 会员专享巨量包', credits: 20000, bonus_credits: 3000, price_fen: 45900, min_tier_level: 20 },
+  { code: 'pack_1000', name: '标准算力充值包', amount_yuan: '10.00', bonus_yuan: '0.00', price_yuan: '29.00', min_tier_level: 0 },
+  { code: 'pack_5000', name: '进阶算力充值包', amount_yuan: '50.00', bonus_yuan: '5.00', price_yuan: '129.00', min_tier_level: 0 },
+  { code: 'pack_20000_vip', name: '会员专享巨量充值包', amount_yuan: '200.00', bonus_yuan: '30.00', price_yuan: '459.00', min_tier_level: 20 },
 ];
 
-function resolveVerifiedClaims(sqliteStore: SqliteCommercialStore): HaloEntitlementClaims {
+export function resolveVerifiedClaims(sqliteStore: SqliteCommercialStore): HaloEntitlementClaims {
   const fp = deriveDeviceFingerprint();
   const st = sqliteStore.readState();
   if (st.entitlementJwt && st.entitlementPublicKeyHex) {
@@ -45,26 +69,145 @@ function resolveVerifiedClaims(sqliteStore: SqliteCommercialStore): HaloEntitlem
   };
 }
 
-async function cloudFetchJson(
+export async function cloudFetchJson(
   baseUrl: string,
   endpoint: string,
-  options: { method?: string; token?: string; locale?: string; body?: unknown } = {},
+  options: { method?: string; token?: string; locale?: string; body?: unknown; timeoutMs?: number } = {},
 ) {
+  const locale = options.locale === 'en-US' ? 'en-US' : 'zh-CN';
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'X-Locale': options.locale || 'zh-CN',
+    'X-Locale': locale,
   };
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
-  const resp = await fetch(`${baseUrl.replace(/\/+$/, '')}${endpoint}`, {
-    method: options.method ?? 'GET',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
-  const json = (await resp.json()) as { ok: boolean; code: string; message: string; data?: unknown };
+  let resp: Response;
+  try {
+    resp = await fetch(`${baseUrl.replace(/\/+$/, '')}${endpoint}`, {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(options.timeoutMs ?? 10000),
+    });
+  } catch {
+    throw new CloudHttpError(
+      503,
+      locale === 'en-US'
+        ? 'Unable to reach HaloCanvas cloud service; please check your network connection'
+        : '无法连接哈喽画布云端服务，请检查网络或确认后端服务已启动',
+    );
+  }
+  const json = (await resp.json().catch(() => ({ ok: false, code: '', message: '' }))) as {
+    ok: boolean;
+    code: string;
+    message: string;
+    data?: unknown;
+  };
   if (!resp.ok || !json.ok) {
-    throw new Error(json.message || json.code || `Cloud API HTTP ${resp.status}`);
+    throw new CloudHttpError(resp.status, json.message || json.code || `Cloud API HTTP ${resp.status}`);
   }
   return json.data;
+}
+
+function sendCommercialError(
+  res: { status: (code: number) => { json: (payload: unknown) => void } },
+  error: unknown,
+  sqliteStore: SqliteCommercialStore,
+  clearSessionOn401 = false,
+): void {
+  if (error instanceof CloudHttpError) {
+    if (clearSessionOn401 && error.status === 401) {
+      sqliteStore.clearAuthSession();
+      res.status(401).json({ ok: false, code: 'UNAUTHORIZED', message: error.message });
+      return;
+    }
+    res.status(error.status >= 400 && error.status < 600 ? error.status : 400).json({
+      ok: false,
+      message: error.message,
+    });
+    return;
+  }
+  res.status(400).json({ ok: false, message: error instanceof Error ? error.message : String(error) });
+}
+
+export async function fetchActiveOfficialModels(
+  sqliteStore: SqliteCommercialStore,
+): Promise<CloudOfficialModelItem[]> {
+  const st = sqliteStore.readState();
+  if (!st.accessToken) return [];
+  try {
+    const list = (await cloudFetchJson(st.cloudApiBase, '/api/v1/models', {
+      token: st.accessToken,
+      locale: st.locale,
+      timeoutMs: 6000,
+    })) as CloudOfficialModelItem[];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+async function uploadReferenceMediaViaBackend(
+  sqliteStore: SqliteCommercialStore,
+  rawBytes: Uint8Array,
+  rawContentType: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const st = sqliteStore.readState();
+  if (!st.accessToken) {
+    throw new Error('请先登录哈喽画布账号后再上传参考素材');
+  }
+  const contentType = (rawContentType || 'image/png').split(';')[0].trim().toLowerCase() || 'image/png';
+  const presigned = (await cloudFetchJson(st.cloudApiBase, '/api/v1/storage/presign', {
+    method: 'POST',
+    token: st.accessToken,
+    locale: st.locale,
+    timeoutMs: 12000,
+    body: {
+      content_type: contentType,
+      size_bytes: rawBytes.byteLength,
+    },
+  })) as {
+    storage_driver: string;
+    upload_url: string;
+    public_read_url?: string;
+    headers?: Record<string, string>;
+    object_key: string;
+  };
+
+  const putHeaders: Record<string, string> = {
+    'Content-Type': contentType,
+    ...(presigned.headers ?? {}),
+  };
+  const putResp = await fetch(presigned.upload_url, {
+    method: 'PUT',
+    headers: putHeaders,
+    body: Buffer.from(rawBytes),
+    signal: signal ?? AbortSignal.timeout(60000),
+  });
+  if (!putResp.ok) {
+    throw new Error(`参考素材上传失败 (${putResp.status})`);
+  }
+
+  const ext = contentType.split('/')[1]?.replace(/[^a-z0-9]/g, '') || 'bin';
+  const registered = (await cloudFetchJson(st.cloudApiBase, '/api/v1/me/files', {
+    method: 'POST',
+    token: st.accessToken,
+    locale: st.locale,
+    timeoutMs: 10000,
+    body: {
+      scene: 'temp30d',
+      folder_path: '/references',
+      storage: presigned.storage_driver,
+      object_key: presigned.object_key,
+      file_name: `ref_${Date.now()}.${ext}`,
+      content_type: contentType,
+      size_bytes: rawBytes.byteLength,
+    },
+  })) as { public_url?: string; signed_url?: string };
+
+  if (registered.public_url) return registered.public_url;
+  if (presigned.public_read_url) return presigned.public_read_url;
+  return `${st.cloudApiBase.replace(/\/+$/, '')}${registered.signed_url ?? ''}`;
 }
 
 export function mountHaloCommercial(
@@ -74,36 +217,230 @@ export function mountHaloCommercial(
 ): void {
   const deviceFp = deriveDeviceFingerprint();
 
-  app.get('/api/halo/state', (_req, res) => {
+  registerPluginRegistryHook(() => {
+    const base = sqliteStore.readState().cloudApiBase.replace(/\/+$/, '');
+    return `${base}/api/v1/plugins/index.json`;
+  });
+
+  registerPublicMediaUploadHook(async (blob, signal) => {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return uploadReferenceMediaViaBackend(sqliteStore, bytes, blob.type, signal);
+  });
+
+  registerChannelProviderHooks({
+    isAuthenticated: () => Boolean(sqliteStore.readState().accessToken),
+    resolveVirtualChannels: async (): Promise<ServerModelChannel[]> => {
+      const st = sqliteStore.readState();
+      if (!st.accessToken) return [];
+      const officialModels = await fetchActiveOfficialModels(sqliteStore);
+      const supported = officialModels.filter((m) =>
+        ['image', 'video', 'audio', 'tts', 'music', 'text'].includes(m.media_type),
+      );
+      // If backend disabled official channel or configured 0 active models, expose NO official channel
+      if (supported.length === 0) return [];
+
+      const unlockedModels = supported
+        .filter((m) => !m.locked_by_tier)
+        .map((m) => {
+          const capability: 'image' | 'video' | 'audio' | 'text' =
+            m.media_type === 'tts' || m.media_type === 'music' || m.media_type === 'audio'
+              ? 'audio'
+              : (m.media_type as 'image' | 'video' | 'text');
+          const scriptId =
+            m.media_type === 'image'
+              ? 'halo-official-image'
+              : m.media_type === 'video'
+                ? 'halo-official-video'
+                : m.media_type === 'music'
+                  ? 'halo-official-music'
+                  : capability === 'audio'
+                    ? 'halo-official-tts'
+                    : 'openai-chat-text';
+          return {
+            name: m.model_key,
+            capability,
+            scriptId,
+          };
+        });
+
+      // If backend disabled official channel or configured 0 unlocked models, expose NO official channel
+      if (unlockedModels.length === 0) return [];
+
+      return [
+        {
+          id: 'halo-official',
+          name: '哈喽官方云端',
+          baseUrl: `${st.cloudApiBase}/api/v1`,
+          groups: [
+            {
+              id: 'halo-official-group',
+              name: '官方托管算力',
+              apiKey: st.accessToken,
+              hasApiKey: true,
+              models: unlockedModels,
+            },
+          ],
+        },
+      ];
+    },
+    resolveAllowedUserCapabilities: async (virtualChannels) => {
+      if (resolveVerifiedClaims(sqliteStore).entitlements.byok_enabled) {
+        return 'all';
+      }
+      const covered = new Set(
+        virtualChannels.flatMap((ch) => ch.groups.flatMap((g) => g.models.map((m) => m.capability))),
+      );
+      const missing = (['image', 'video', 'audio', 'text'] as const).filter((cap) => !covered.has(cap));
+      return new Set<string>(missing);
+    },
+    validateSaveChannels: async (userChannels, virtualChannels) => {
+      const nonEmpty = userChannels.filter(
+        (ch) => ch.baseUrl.trim() || ch.groups.some((g) => g.apiKey || g.hasApiKey || g.models.length > 0),
+      );
+      if (nonEmpty.length === 0 || virtualChannels.length === 0) return;
+      if (resolveVerifiedClaims(sqliteStore).entitlements.byok_enabled) return;
+
+      const covered = new Set(
+        virtualChannels.flatMap((ch) => ch.groups.flatMap((g) => g.models.map((m) => m.capability))),
+      );
+      const missing = (['image', 'video', 'audio', 'text'] as const).filter((cap) => !covered.has(cap));
+      if (missing.length === 0) {
+        throw new Error('当前会员等级尚未解锁自定义渠道，请升级会员后再保存本地渠道');
+      }
+      const capLabels: Record<string, string> = { image: '图像', video: '视频', audio: '语音与音频', text: '文本' };
+      const blockedCap = nonEmpty
+        .flatMap((ch) => ch.groups.flatMap((g) => g.models.map((m) => m.capability)))
+        .find((cap) => covered.has(cap));
+      if (blockedCap) {
+        const freeAllowedText = missing.map((c) => capLabels[c] || c).join(' / ');
+        throw new Error(
+          `「${capLabels[blockedCap] || blockedCap}」已提供官方云端模型，自定义该类 0 积分渠道需升级会员（当前可直接自定义未托管类别：${freeAllowedText}）`,
+        );
+      }
+    },
+  });
+
+  const issueAndPersistEntitlement = async (accessToken: string, userObj?: unknown) => {
     const st = sqliteStore.readState();
-    const claims = resolveVerifiedClaims(sqliteStore);
-    const wallet = st.walletJson
-      ? JSON.parse(st.walletJson)
-      : { grant_available: 0, topup_available: 0, grant_frozen: 0, topup_frozen: 0, debt_credits: 0 };
-    const user = st.userJson ? JSON.parse(st.userJson) : null;
+    const ent = (await cloudFetchJson(st.cloudApiBase, '/api/v1/me/entitlement', {
+      method: 'POST',
+      token: accessToken,
+      locale: st.locale,
+      timeoutMs: 8000,
+      body: { device_fingerprint: deviceFp, device_name: os.hostname(), platform: os.platform() },
+    })) as { entitlement_jwt: string; public_key_hex: string; wallet: unknown };
+
+    const verified = verifyEntitlementJwt(ent.entitlement_jwt, ent.public_key_hex, deviceFp);
+    sqliteStore.set('access_token', accessToken);
+    if (userObj !== undefined) {
+      sqliteStore.set('user_json', JSON.stringify(userObj));
+    }
+    sqliteStore.set('entitlement_jwt', ent.entitlement_jwt);
+    sqliteStore.set('entitlement_pubkey_hex', ent.public_key_hex);
+    sqliteStore.set('wallet_json', JSON.stringify(ent.wallet));
+    return { claims: verified, wallet: ent.wallet };
+  };
+
+  app.get('/api/halo/state', async (_req, res) => {
+    const st = sqliteStore.readState();
+    let cloudReachable = true;
+    let authConfig = {
+      register_enabled: true,
+      sms_login_enabled: false,
+      wechat_login_enabled: false,
+    };
+    let docsUrl = '';
+    let supportContact = '';
+    let billingDisplayMode: 'credits' | 'cny' = st.billingDisplayMode;
+    let creditsPerYuan = st.creditsPerYuan;
+
+    try {
+      const pub = (await cloudFetchJson(st.cloudApiBase, '/api/v1/auth/public-config', {
+        locale: st.locale,
+        timeoutMs: 5000,
+      })) as Partial<typeof authConfig> & {
+        docs_url?: string;
+        support_contact?: string;
+        billing_display_mode?: string;
+        credits_per_yuan?: string;
+      };
+      authConfig = {
+        register_enabled: Boolean(pub?.register_enabled ?? true),
+        sms_login_enabled: Boolean(pub?.sms_login_enabled ?? false),
+        wechat_login_enabled: Boolean(pub?.wechat_login_enabled ?? false),
+      };
+      docsUrl = typeof pub?.docs_url === 'string' ? pub.docs_url.trim() : '';
+      supportContact = typeof pub?.support_contact === 'string' ? pub.support_contact.trim() : '';
+      if (pub?.billing_display_mode === 'cny' || pub?.billing_display_mode === 'credits') {
+        billingDisplayMode = pub.billing_display_mode;
+        sqliteStore.set('billing_display_mode', billingDisplayMode);
+      }
+      if (typeof pub?.credits_per_yuan === 'string' && pub.credits_per_yuan.trim()) {
+        creditsPerYuan = pub.credits_per_yuan.trim();
+        sqliteStore.set('credits_per_yuan', creditsPerYuan);
+      }
+    } catch {
+      cloudReachable = false;
+    }
+
+    // Strict online session validation: every startup/hydration verifies token live against Go backend
+    let signedIn = false;
+    let user = st.userJson ? JSON.parse(st.userJson) : null;
+    let claims = resolveVerifiedClaims(sqliteStore);
+    let wallet = { available_yuan: '0.00', frozen_yuan: '0.00', debt_yuan: '0.00' };
+    let officialModels: CloudOfficialModelItem[] = [];
+
+    if (cloudReachable && st.accessToken && user) {
+      try {
+        const refreshed = await issueAndPersistEntitlement(st.accessToken);
+        claims = refreshed.claims;
+        wallet = refreshed.wallet as typeof wallet;
+        signedIn = true;
+        officialModels = await fetchActiveOfficialModels(sqliteStore);
+      } catch (err) {
+        if (err instanceof CloudHttpError && (err.status === 401 || err.status === 403)) {
+          sqliteStore.clearAuthSession();
+          user = null;
+        }
+        signedIn = false;
+      }
+    }
 
     res.json({
       ok: true,
       data: {
         locale: st.locale,
-        cloudApiBase: st.cloudApiBase,
+        cloudReachable,
+        authConfig,
+        docsUrl,
+        supportContact,
+        billingDisplay: {
+          mode: billingDisplayMode,
+          creditsPerYuan,
+        },
         localGatewayUrl: localServerUrl(),
         mcpEndpoint: `${localServerUrl()}/mcp`,
         deviceFingerprint: deviceFp,
-        signedIn: Boolean(st.accessToken && user),
-        user,
+        signedIn,
+        user: signedIn ? user : null,
         claims,
         wallet,
-        spendConfirmThreshold: st.spendConfirmThreshold,
+        officialModels,
+        officialChannelActive: officialModels.length > 0,
+        spendConfirmThresholdYuan: st.spendConfirmThresholdYuan,
       },
     });
   });
 
   app.post('/api/halo/preferences', (req, res) => {
     if (req.body?.locale) sqliteStore.set('locale', req.body.locale === 'en-US' ? 'en-US' : 'zh-CN');
-    if (req.body?.cloudApiBase) sqliteStore.set('cloud_api_base', String(req.body.cloudApiBase));
-    if (req.body?.spendConfirmThreshold !== undefined) {
-      sqliteStore.set('spend_confirm_threshold', String(Math.max(0, Number(req.body.spendConfirmThreshold))));
+    if (req.body?.spendConfirmThresholdYuan !== undefined) {
+      try {
+        const clean = Decimal.max(0, new Decimal(String(req.body.spendConfirmThresholdYuan))).toString();
+        sqliteStore.set('spend_confirm_threshold_yuan', clean);
+      } catch {
+        // Ignore malformed decimal input
+      }
     }
     res.json({ ok: true });
   });
@@ -114,7 +451,50 @@ export function mountHaloCommercial(
       const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/catalog', { locale: st.locale });
       res.json({ ok: true, data });
     } catch {
-      res.json({ ok: true, data: { plans: FALLBACK_PLANS, credit_packs: FALLBACK_PACKS } });
+      res.json({
+        ok: true,
+        data: {
+          plans: FALLBACK_PLANS,
+          credit_packs: FALLBACK_PACKS,
+          billing_display_mode: st.billingDisplayMode,
+          credits_per_yuan: st.creditsPerYuan,
+        },
+      });
+    }
+  });
+
+  app.get('/api/halo/check-update', async (_req, res) => {
+    const st = sqliteStore.readState();
+    try {
+      const data = await cloudFetchJson(
+        st.cloudApiBase,
+        `/api/v1/app/check-update?platform=${encodeURIComponent(os.platform())}`,
+        { locale: st.locale, timeoutMs: 6000 },
+      );
+      res.json({ ok: true, data });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, false);
+    }
+  });
+
+  app.get('/api/halo/prompts/feed', async (req, res) => {
+    try {
+      const st = sqliteStore.readState();
+      if (!st.accessToken) {
+        res.status(401).json({ ok: false, message: '请先登录哈喽画布账号' });
+        return;
+      }
+      const qs = new URLSearchParams();
+      if (typeof req.query.category === 'string' && req.query.category) qs.set('category', req.query.category);
+      if (typeof req.query.q === 'string' && req.query.q) qs.set('q', req.query.q);
+      const suffix = qs.size ? `?${qs.toString()}` : '';
+      const data = await cloudFetchJson(st.cloudApiBase, `/api/v1/prompts/feed${suffix}`, {
+        token: st.accessToken,
+        locale: st.locale,
+      });
+      res.json({ ok: true, data });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, true);
     }
   });
 
@@ -128,23 +508,38 @@ export function mountHaloCommercial(
         body: { phone, password: req.body?.password },
       })) as { access_token: string; user: unknown };
 
-      const ent = (await cloudFetchJson(st.cloudApiBase, '/api/v1/me/entitlement', {
-        method: 'POST',
-        token: auth.access_token,
-        locale: st.locale,
-        body: { device_fingerprint: deviceFp, device_name: os.hostname(), platform: os.platform() },
-      })) as { entitlement_jwt: string; public_key_hex: string; wallet: unknown };
-
-      const verified = verifyEntitlementJwt(ent.entitlement_jwt, ent.public_key_hex, deviceFp);
-      sqliteStore.set('access_token', auth.access_token);
-      sqliteStore.set('user_json', JSON.stringify(auth.user));
-      sqliteStore.set('entitlement_jwt', ent.entitlement_jwt);
-      sqliteStore.set('entitlement_pubkey_hex', ent.public_key_hex);
-      sqliteStore.set('wallet_json', JSON.stringify(ent.wallet));
-      res.json({ ok: true, data: { user: auth.user, claims: verified, wallet: ent.wallet } });
+      const { claims, wallet } = await issueAndPersistEntitlement(auth.access_token, auth.user);
+      res.json({ ok: true, data: { user: auth.user, claims, wallet } });
     } catch (error) {
-      res.status(400).json({ ok: false, message: error instanceof Error ? error.message : String(error) });
+      sendCommercialError(res, error, sqliteStore, false);
     }
+  });
+
+  app.post('/api/halo/auth/register', async (req, res) => {
+    try {
+      const st = sqliteStore.readState();
+      const auth = (await cloudFetchJson(st.cloudApiBase, '/api/v1/auth/register', {
+        method: 'POST',
+        locale: st.locale,
+        body: {
+          phone: req.body?.phone,
+          password: req.body?.password,
+          nickname: req.body?.nickname,
+          sms_code: req.body?.sms_code,
+          locale: st.locale,
+        },
+      })) as { access_token: string; user: unknown; is_new_user?: boolean };
+
+      const { claims, wallet } = await issueAndPersistEntitlement(auth.access_token, auth.user);
+      res.json({ ok: true, data: { user: auth.user, claims, wallet, is_new_user: true } });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, false);
+    }
+  });
+
+  app.post('/api/halo/auth/logout', (_req, res) => {
+    sqliteStore.clearAuthSession();
+    res.json({ ok: true });
   });
 
   app.post('/api/halo/auth/sms/send', async (req, res) => {
@@ -157,7 +552,7 @@ export function mountHaloCommercial(
       });
       res.json({ ok: true, data });
     } catch (error) {
-      res.status(400).json({ ok: false, message: error instanceof Error ? error.message : String(error) });
+      sendCommercialError(res, error, sqliteStore, false);
     }
   });
 
@@ -168,24 +563,12 @@ export function mountHaloCommercial(
         method: 'POST',
         locale: st.locale,
         body: { phone: req.body?.phone, code: req.body?.code },
-      })) as { access_token: string; user: unknown };
+      })) as { access_token: string; user: unknown; is_new_user?: boolean };
 
-      const ent = (await cloudFetchJson(st.cloudApiBase, '/api/v1/me/entitlement', {
-        method: 'POST',
-        token: auth.access_token,
-        locale: st.locale,
-        body: { device_fingerprint: deviceFp, device_name: os.hostname(), platform: os.platform() },
-      })) as { entitlement_jwt: string; public_key_hex: string; wallet: unknown };
-
-      const verified = verifyEntitlementJwt(ent.entitlement_jwt, ent.public_key_hex, deviceFp);
-      sqliteStore.set('access_token', auth.access_token);
-      sqliteStore.set('user_json', JSON.stringify(auth.user));
-      sqliteStore.set('entitlement_jwt', ent.entitlement_jwt);
-      sqliteStore.set('entitlement_pubkey_hex', ent.public_key_hex);
-      sqliteStore.set('wallet_json', JSON.stringify(ent.wallet));
-      res.json({ ok: true, data: { user: auth.user, claims: verified, wallet: ent.wallet } });
+      const { claims, wallet } = await issueAndPersistEntitlement(auth.access_token, auth.user);
+      res.json({ ok: true, data: { user: auth.user, claims, wallet, is_new_user: auth.is_new_user } });
     } catch (error) {
-      res.status(400).json({ ok: false, message: error instanceof Error ? error.message : String(error) });
+      sendCommercialError(res, error, sqliteStore, false);
     }
   });
 
@@ -197,7 +580,92 @@ export function mountHaloCommercial(
       });
       res.json({ ok: true, data });
     } catch (error) {
-      res.status(400).json({ ok: false, message: error instanceof Error ? error.message : String(error) });
+      sendCommercialError(res, error, sqliteStore, false);
+    }
+  });
+
+  app.get('/api/halo/auth/wechat/status', async (req, res) => {
+    try {
+      const st = sqliteStore.readState();
+      const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+      const poll = (await cloudFetchJson(
+        st.cloudApiBase,
+        `/api/v1/auth/wechat/status?state=${encodeURIComponent(state)}`,
+        { locale: st.locale },
+      )) as {
+        state: string;
+        status: 'pending' | 'authenticated' | 'bind_required' | 'expired';
+        result?: {
+          bound: boolean;
+          bind_ticket?: string;
+          nickname?: string;
+          login?: { access_token: string; user: unknown; is_new_user?: boolean };
+        };
+      };
+
+      if (poll.status === 'authenticated' && poll.result?.login?.access_token) {
+        const { claims, wallet } = await issueAndPersistEntitlement(
+          poll.result.login.access_token,
+          poll.result.login.user,
+        );
+        res.json({
+          ok: true,
+          data: {
+            status: 'authenticated',
+            user: poll.result.login.user,
+            claims,
+            wallet,
+          },
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        data: {
+          status: poll.status,
+          bind_ticket: poll.result?.bind_ticket,
+          nickname: poll.result?.nickname,
+        },
+      });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, false);
+    }
+  });
+
+  app.post('/api/halo/auth/wechat/bind', async (req, res) => {
+    try {
+      const st = sqliteStore.readState();
+      const auth = (await cloudFetchJson(st.cloudApiBase, '/api/v1/auth/wechat/bind', {
+        method: 'POST',
+        locale: st.locale,
+        body: {
+          bind_ticket: req.body?.bind_ticket,
+          phone: req.body?.phone,
+          password: req.body?.password,
+          nickname: req.body?.nickname,
+          locale: st.locale,
+        },
+      })) as { access_token: string; user: unknown; is_new_user?: boolean };
+
+      const { claims, wallet } = await issueAndPersistEntitlement(auth.access_token, auth.user);
+      res.json({ ok: true, data: { user: auth.user, claims, wallet, is_new_user: auth.is_new_user } });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, false);
+    }
+  });
+
+  app.post('/api/halo/auth/wechat/dev-simulate', async (req, res) => {
+    try {
+      const st = sqliteStore.readState();
+      const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/auth/wechat/dev-simulate', {
+        method: 'POST',
+        locale: st.locale,
+        body: { state: req.body?.state, mode: req.body?.mode ?? 'bound' },
+      });
+      res.json({ ok: true, data });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, false);
     }
   });
 
@@ -213,7 +681,7 @@ export function mountHaloCommercial(
       });
       res.json({ ok: true, data });
     } catch (error) {
-      res.status(400).json({ ok: false, message: error instanceof Error ? error.message : String(error) });
+      sendCommercialError(res, error, sqliteStore, true);
     }
   });
 
@@ -236,21 +704,31 @@ export function mountHaloCommercial(
         token: st.accessToken,
         locale: st.locale,
       });
-      const ent = (await cloudFetchJson(st.cloudApiBase, '/api/v1/me/entitlement', {
-        method: 'POST',
-        token: st.accessToken,
-        locale: st.locale,
-        body: { device_fingerprint: deviceFp, device_name: os.hostname(), platform: os.platform() },
-      })) as { entitlement_jwt: string; public_key_hex: string; wallet: unknown };
-      const verified = verifyEntitlementJwt(ent.entitlement_jwt, ent.public_key_hex, deviceFp);
-      sqliteStore.set('entitlement_jwt', ent.entitlement_jwt);
-      sqliteStore.set('entitlement_pubkey_hex', ent.public_key_hex);
-      sqliteStore.set('wallet_json', JSON.stringify(ent.wallet));
-      res.json({ ok: true, data: { claims: verified, wallet: ent.wallet } });
+      const { claims, wallet } = await issueAndPersistEntitlement(st.accessToken);
+      res.json({ ok: true, data: { claims, wallet } });
     } catch (error) {
-      res.status(400).json({ ok: false, message: error instanceof Error ? error.message : String(error) });
+      sendCommercialError(res, error, sqliteStore, true);
     }
   });
+
+  app.post(
+    '/api/halo/media/upload-public',
+    express.raw({ type: '*/*', limit: '105mb' }),
+    async (req, res) => {
+      try {
+        const bodyBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (bodyBuf.byteLength === 0) {
+          res.status(400).json({ ok: false, message: '上传素材内容不能为空' });
+          return;
+        }
+        const ct = String(req.headers['x-media-content-type'] || req.headers['content-type'] || 'image/png');
+        const url = await uploadReferenceMediaViaBackend(sqliteStore, new Uint8Array(bodyBuf), ct);
+        res.json({ ok: true, data: { url } });
+      } catch (error) {
+        sendCommercialError(res, error, sqliteStore, true);
+      }
+    },
+  );
 
   app.post('/api/halo/redeem', async (req, res) => {
     try {
@@ -262,53 +740,10 @@ export function mountHaloCommercial(
         locale: st.locale,
         body: { code: req.body?.code },
       });
-      const ent = (await cloudFetchJson(st.cloudApiBase, '/api/v1/me/entitlement', {
-        method: 'POST',
-        token: st.accessToken,
-        locale: st.locale,
-        body: { device_fingerprint: deviceFp, device_name: os.hostname(), platform: os.platform() },
-      })) as { entitlement_jwt: string; public_key_hex: string; wallet: unknown };
-      sqliteStore.set('entitlement_jwt', ent.entitlement_jwt);
-      sqliteStore.set('entitlement_pubkey_hex', ent.public_key_hex);
-      sqliteStore.set('wallet_json', JSON.stringify(ent.wallet));
+      await issueAndPersistEntitlement(st.accessToken);
       res.json({ ok: true, data: reward });
     } catch (error) {
-      res.status(400).json({ ok: false, message: error instanceof Error ? error.message : String(error) });
+      sendCommercialError(res, error, sqliteStore, true);
     }
-  });
-
-  app.post('/api/halo/integrations/install', (req, res) => {
-    const target = String(req.body?.target || 'halo_skill');
-    const mcpUrl = `${localServerUrl()}/mcp`;
-    if (target === 'cursor_mcp' || target === 'claude_mcp') {
-      const filePath =
-        target === 'cursor_mcp'
-          ? path.join(os.homedir(), '.cursor', 'mcp.json')
-          : path.join(os.homedir(), '.claude', 'mcp_servers.json');
-      mkdirSync(path.dirname(filePath), { recursive: true });
-      let current: Record<string, unknown> = {};
-      if (existsSync(filePath)) {
-        try {
-          current = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>;
-        } catch {
-          current = {};
-        }
-      }
-      const servers = (current.mcpServers as Record<string, unknown> | undefined) ?? {};
-      servers.halocanvas = { url: mcpUrl };
-      current.mcpServers = servers;
-      writeFileSync(filePath, JSON.stringify(current, null, 2), 'utf8');
-      res.json({ ok: true, data: { targetPath: filePath } });
-      return;
-    }
-
-    const skillPath = path.join(os.homedir(), '.agents', 'skills', 'halocanvas', 'SKILL.md');
-    mkdirSync(path.dirname(skillPath), { recursive: true });
-    writeFileSync(
-      skillPath,
-      `---\nname: halocanvas\ndescription: Drive HaloCanvas (哈喽画布) infinite canvas and local MCP tools via native Go halo CLI or ${mcpUrl}.\n---\n\n# HaloCanvas Skill\n\n- \`halo status\`\n- \`halo tool list\`\n- \`halo tool schema <name>\`\n- \`halo tool call <name> --input '{...}'\`\n`,
-      'utf8',
-    );
-    res.json({ ok: true, data: { targetPath: skillPath } });
   });
 }

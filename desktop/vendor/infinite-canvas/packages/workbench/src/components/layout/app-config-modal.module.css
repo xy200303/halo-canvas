@@ -1,19 +1,33 @@
 .settings {
-    --settings-hover: light-dark(rgb(23 23 23 / 6%), rgb(250 250 249 / 8%));
+    --settings-hover: light-dark(rgb(19 22 31 / 5.5%), rgb(237 240 247 / 7.5%));
+    --settings-active: light-dark(rgb(19 22 31 / 8%), rgb(237 240 247 / 11%));
 }
-:global(:root[data-workbench-palette]) .settings { --settings-hover: var(--muted); }
+:global(:root[data-workbench-palette]) .settings {
+    --settings-hover: var(--muted);
+    --settings-active: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
 .settingsTab {
     display: flex;
     min-width: 0;
     flex-shrink: 0;
     align-items: center;
-    gap: 12px;
-    padding: 11px 12px;
-    border-radius: 8px;
+    gap: 11px;
+    padding: 10px 12px;
+    border-radius: 9px;
     text-align: left;
+    color: var(--channel-secondary);
+    transition: background-color 140ms ease, color 140ms ease;
     cursor: pointer;
 }
-.settingsTab:hover, .settingsTab[data-state="active"] { background: var(--settings-hover); }
+.settingsTab:hover {
+    background: var(--settings-hover);
+    color: var(--foreground);
+}
+.settingsTab[data-state="active"] {
+    background: var(--settings-active);
+    color: var(--foreground);
+    font-weight: 500;
+}
 .settingsTab:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .settingsWarning {
     background: light-dark(#fffbe6, #2b2111);
@@ -29,9 +43,10 @@
     min-width: 0;
     width: 100%;
     padding: 2px 8px;
-    border-radius: 8px;
+    border-radius: 9px;
     text-align: left;
-    transition: background-color 150ms;
+    color: var(--channel-secondary);
+    transition: background-color 140ms ease, color 140ms ease;
 }
 
 .channelOption > .channelName {
@@ -42,11 +57,11 @@
 }
 
 .channels {
-    --channel-line: light-dark(#f0f0f0, #303030);
-    --channel-secondary: light-dark(rgb(0 0 0 / 65%), rgb(255 255 255 / 65%));
-    --channel-tertiary: light-dark(rgb(0 0 0 / 45%), rgb(255 255 255 / 45%));
-    --channel-segment: light-dark(#f5f5f5, #000);
-    --channel-warning: light-dark(#faad14, #d89614);
+    --channel-line: light-dark(#ebeef3, rgb(255 255 255 / 8.5%));
+    --channel-secondary: light-dark(rgb(19 22 31 / 66%), rgb(237 240 247 / 68%));
+    --channel-tertiary: light-dark(rgb(19 22 31 / 46%), rgb(237 240 247 / 46%));
+    --channel-segment: light-dark(#f4f5f8, #101218);
+    --channel-warning: light-dark(#d97706, #f59e0b);
 }
 :global(:root[data-workbench-palette]) .channels {
     --channel-line: var(--border);
@@ -62,7 +77,7 @@
 }
 .channels .channelDelete:global([data-variant="ghost"]):hover {
     color: var(--workbench-message-error);
-    background: color-mix(in srgb, var(--workbench-message-error) 8%, transparent);
+    background: color-mix(in srgb, var(--workbench-message-error) 10%, transparent);
 }
 .channelConfirmation :global([data-variant="destructive"]) {
     border: 1px solid transparent;
@@ -75,7 +90,12 @@
     background: light-dark(#fff2f0, #2c1618);
 }
 
-.channelOption:hover,
-.channelOption[data-active="true"] {
+.channelOption:hover {
     background: var(--settings-hover);
+    color: var(--foreground);
+}
+
+.channelOption[data-active="true"] {
+    background: var(--settings-active);
+    color: var(--foreground);
 }

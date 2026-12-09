@@ -1,27 +1,29 @@
 import { createBrowserRouter, Outlet } from 'react-router-dom';
 import { PluginPageView } from '@infinite-canvas/workbench/components/plugins/plugin-contributions';
-import UserLayout from '@infinite-canvas/workbench/layouts/user-layout';
 import AssetsPage from '@infinite-canvas/workbench/pages/assets';
 import CanvasPage from '@infinite-canvas/workbench/pages/canvas';
 import CanvasProjectPage from '@infinite-canvas/workbench/pages/canvas/project';
 import CreatePage from '@infinite-canvas/workbench/pages/create';
 import CreateHistoryPage from '@infinite-canvas/workbench/pages/create/history';
-import HomePage from '@infinite-canvas/workbench/pages/home';
 import NotFound from '@infinite-canvas/workbench/pages/not-found';
 import PromptsPage from '@infinite-canvas/workbench/pages/prompts';
 import { HaloCommercialModal } from './commercial/HaloCommercialModal';
+import { HaloLayout } from './layout/HaloLayout';
+import { HaloHomePage } from './pages/HaloHomePage';
+import { HaloStudioPage } from './studio/HaloStudioPage';
 
 export const router = createBrowserRouter([
   {
     element: (
-      <UserLayout>
+      <HaloLayout>
         <Outlet />
         <HaloCommercialModal />
-      </UserLayout>
+      </HaloLayout>
     ),
     children: [
       { path: '/extensions/:pageId', element: <PluginPageView /> },
-      { path: '/', element: <HomePage /> },
+      { path: '/', element: <HaloHomePage /> },
+      { path: '/studio', element: <HaloStudioPage /> },
       { path: '/create/history', element: <CreateHistoryPage /> },
       { path: '/create', element: <CreatePage /> },
       { path: '/assets', element: <AssetsPage /> },

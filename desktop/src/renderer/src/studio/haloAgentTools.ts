@@ -28,7 +28,7 @@ function extractStorageKey(metadata?: Record<string, unknown>): string {
 export function registerHaloAgentTools(): void {
   // 1. canvas_tidy_layout — Row-by-row storyboard topological auto-layout
   const tidyCmd = defineCommand({
-    id: 'halo:canvas_tidy_layout',
+    id: 'builtin:halo_canvas_tidy_layout',
     scope: 'project',
     input: z.object({ xGap: z.number().optional(), yGap: z.number().optional() }),
     output: z.unknown(),
@@ -105,7 +105,7 @@ export function registerHaloAgentTools(): void {
     },
   });
   builtinPlugin.extensions.contribute(agentTools, {
-    id: 'canvas_tidy_layout',
+    id: 'builtin:canvas_tidy_layout',
     value: {
       command: tidyCmd,
       description: '按分镜行整齐排版当前画布（每条分镜占一行：剧本 → 提示词/配音 → 参考图 → 视频从左到右排开，多段分镜上下排开，消除重叠）。',
@@ -114,7 +114,7 @@ export function registerHaloAgentTools(): void {
 
   // 2. canvas_compose_video — MuseCanvas speech-led natural narration FFmpeg composition
   const composeCmd = defineCommand({
-    id: 'halo:canvas_compose_video',
+    id: 'builtin:halo_canvas_compose_video',
     scope: 'project',
     input: z.object({
       segments: z
@@ -216,7 +216,7 @@ export function registerHaloAgentTools(): void {
     },
   });
   builtinPlugin.extensions.contribute(agentTools, {
-    id: 'canvas_compose_video',
+    id: 'builtin:canvas_compose_video',
     value: {
       command: composeCmd,
       description:
@@ -226,7 +226,7 @@ export function registerHaloAgentTools(): void {
 
   // 3. canvas_trim_video & canvas_set_video_volume & canvas_save_video_frame
   const trimCmd = defineCommand({
-    id: 'halo:canvas_trim_video',
+    id: 'builtin:halo_canvas_trim_video',
     scope: 'project',
     input: z.object({ videoNodeId: z.string(), startSec: z.number().min(0), endSec: z.number().positive() }),
     output: z.unknown(),
@@ -267,13 +267,13 @@ export function registerHaloAgentTools(): void {
     },
   });
   builtinPlugin.extensions.contribute(agentTools, {
-    id: 'canvas_trim_video',
+    id: 'builtin:canvas_trim_video',
     value: { command: trimCmd, description: '无损裁剪单个视频节点的起止秒数，输出为新视频节点，绝不修改原视频文件。' },
   });
 
   // 4. canvas_import_from_link & canvas_split_replica & canvas_tail_continue
   const importLinkCmd = defineCommand({
-    id: 'halo:canvas_import_from_link',
+    id: 'builtin:halo_canvas_import_from_link',
     scope: 'project',
     input: z.object({ url: z.string().min(4) }),
     output: z.unknown(),
@@ -340,12 +340,12 @@ export function registerHaloAgentTools(): void {
     },
   });
   builtinPlugin.extensions.contribute(agentTools, {
-    id: 'canvas_import_from_link',
+    id: 'builtin:canvas_import_from_link',
     value: { command: importLinkCmd, description: '解析抖音/小红书/B站/YouTube/X 分享文案或媒体直链并导入当前画布节点。' },
   });
 
   const splitReplicaCmd = defineCommand({
-    id: 'halo:canvas_split_replica',
+    id: 'builtin:halo_canvas_split_replica',
     scope: 'project',
     input: z.object({
       videoNodeId: z.string().optional(),
@@ -445,7 +445,7 @@ export function registerHaloAgentTools(): void {
     },
   });
   builtinPlugin.extensions.contribute(agentTools, {
-    id: 'canvas_split_replica',
+    id: 'builtin:canvas_split_replica',
     value: {
       command: splitReplicaCmd,
       description: '一键拆段复刻：按参考视频或台词拆分为多行分镜（旁白 → YuNet 人脸构图锚点抽帧 → 10 秒无字幕复刻视频配置节点），自动按行整齐排布并连线。',
@@ -453,7 +453,7 @@ export function registerHaloAgentTools(): void {
   });
 
   const tailContinueCmd = defineCommand({
-    id: 'halo:canvas_tail_continue',
+    id: 'builtin:halo_canvas_tail_continue',
     scope: 'project',
     input: z.object({
       videoNodeId: z.string(),
@@ -535,7 +535,7 @@ export function registerHaloAgentTools(): void {
     },
   });
   builtinPlugin.extensions.contribute(agentTools, {
-    id: 'canvas_tail_continue',
+    id: 'builtin:canvas_tail_continue',
     value: {
       command: tailContinueCmd,
       description: '自动抽取上一视频节点的精确尾帧，并关联最多 4 张角色/场景/道具一致性参考图生成续接视频配置节点，防止人物变脸跳戏。',
@@ -544,7 +544,7 @@ export function registerHaloAgentTools(): void {
 
   // 5. Voice Clone Audio Generation (`canvas_generate_audio`) & Outputs Inspection (`canvas_get_outputs`)
   const genAudioCmd = defineCommand({
-    id: 'halo:canvas_generate_audio',
+    id: 'builtin:halo_canvas_generate_audio',
     scope: 'project',
     input: z.object({
       prompt: z.string().min(1),
@@ -611,7 +611,7 @@ export function registerHaloAgentTools(): void {
     },
   });
   builtinPlugin.extensions.contribute(agentTools, {
-    id: 'canvas_generate_audio',
+    id: 'builtin:canvas_generate_audio',
     value: {
       command: genAudioCmd,
       description: '为单句旁白生成配音音频节点（不传 audioVoice 时自动使用用户在音频设置里选定的「我的声音」参考音色），返回精确 durationMs、actualModel 与 actualVoice。',
@@ -619,7 +619,7 @@ export function registerHaloAgentTools(): void {
   });
 
   const getOutputsCmd = defineCommand({
-    id: 'halo:canvas_get_outputs',
+    id: 'builtin:halo_canvas_get_outputs',
     scope: 'project',
     input: z.object({ nodeId: z.string() }),
     output: z.unknown(),
@@ -649,13 +649,13 @@ export function registerHaloAgentTools(): void {
     },
   });
   builtinPlugin.extensions.contribute(agentTools, {
-    id: 'canvas_get_outputs',
+    id: 'builtin:canvas_get_outputs',
     value: { command: getOutputsCmd, readOnly: true, description: '按源节点或配置节点编号读取下游产出的配音、图片或视频节点编号及真实 durationMs。' },
   });
 
   // 6. Multi-Platform Publisher Tools (`publisher_status` & `canvas_publish`)
   const pubStatusCmd = defineCommand({
-    id: 'halo:publisher_status',
+    id: 'builtin:halo_publisher_status',
     scope: 'workspace',
     input: z.object({}),
     output: z.unknown(),
@@ -669,7 +669,7 @@ export function registerHaloAgentTools(): void {
     },
   });
   builtinPlugin.extensions.contribute(agentTools, {
-    id: 'publisher_status',
+    id: 'builtin:publisher_status',
     value: {
       command: pubStatusCmd,
       readOnly: true,
@@ -678,7 +678,7 @@ export function registerHaloAgentTools(): void {
   });
 
   const publishCmd = defineCommand({
-    id: 'halo:canvas_publish',
+    id: 'builtin:halo_canvas_publish',
     scope: 'project',
     input: z.object({
       platform: z.enum(['douyin', 'xiaohongshu', 'bilibili', 'channels', 'kuaishou', 'youtube', 'x']),
@@ -713,7 +713,7 @@ export function registerHaloAgentTools(): void {
     },
   });
   builtinPlugin.extensions.contribute(agentTools, {
-    id: 'canvas_publish',
+    id: 'builtin:canvas_publish',
     value: {
       command: publishCmd,
       description:

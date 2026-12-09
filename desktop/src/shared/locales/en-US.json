@@ -16,19 +16,17 @@
     "upgradeOrTopup": "Upgrade / Top Up"
   },
   "modal": {
-    "title": "HaloCanvas · Membership & Credits Center",
-    "tabPlans": "Membership Plans",
-    "tabPacks": "Credit Packs & Redeem",
-    "tabMcp": "Account, Devices & MCP",
-    "lifetimeRule": "Lifetime License Policy: Software capabilities (0-credit BYOK channels, local MCP, native Go halo CLI, watermark-free export, 3 devices, VIP models & 15% credit discount) never expire; includes finite welcome credits, with permanent credit packs available for cloud API usage.",
+    "title": "Membership Center",
+    "tabPlans": "Plans",
+    "tabPacks": "Top Up",
+    "tabBenefits": "Benefits",
+    "tabAccount": "Account",
+    "lifetimeRule": "Lifetime License Policy: Software capabilities (free BYOK channels, local MCP, native Go halo CLI, watermark-free export, 3 devices, VIP models & 15% compute discount) never expire; includes finite non-expiring welcome balance, with top-up packs available for cloud API usage.",
     "sameTierBtn": "Active (Renew After Expiry)",
     "lowerTierBtn": "Higher Tier Active",
     "upgradeBtn": "Upgrade with Proration",
     "buyBtn": "Subscribe Now",
     "redeemPlaceholder": "Enter redeem or gift code",
-    "redeemBtn": "Redeem",
-    "installCursor": "Write Cursor MCP",
-    "installClaude": "Write Claude Code MCP",
-    "installSkill": "Install halo Agent Skill"
+    "redeemBtn": "Redeem"
   }
 }

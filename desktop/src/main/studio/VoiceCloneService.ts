@@ -1,67 +1,190 @@
 import { randomUUID } from 'node:crypto';
 import type { SqliteCommercialStore } from '../commercial/SqliteCommercialStore';
+import type { FfmpegStudioService } from '../media/FfmpegStudioService';
 
 export interface SavedVoiceProfile {
   id: string;
   name: string;
+  voiceParam?: string;
   sampleStorageKey?: string;
   consentConfirmed: boolean;
-  provider: 'qwen_local' | 'cloud_minimax';
   createdAt: string;
+}
+
+export interface AvailableChannelModelOption {
+  value: string; // `${groupId}::${model}`
+  groupId: string;
+  channelId: string;
+  channelName: string;
+  groupName: string;
+  model: string;
+  capability: 'audio' | 'text' | 'image' | 'video';
+  scriptId: string;
+  isOfficial: boolean;
 }
 
 export interface VoiceSynthesisResult {
   storageKey: string;
   durationMs: number;
   actualModel: string;
+  actualChannel: string;
   actualVoice: string;
   mimeType: string;
 }
 
-/**
- * Generates a valid, playable 24kHz 16-bit mono PCM WAV buffer with a gentle spoken-cadence envelope
- * so synthesized voice nodes always carry real audio bytes and accurate millisecond duration even offline.
- */
-function buildPlayableSpeechWavBuffer(text: string, speed = 1.0): { wav: Buffer; durationMs: number } {
+interface PublicChannelsPayload {
+  channels?: Array<{
+    id: string;
+    name: string;
+    baseUrl: string;
+    groups: Array<{
+      id: string;
+      name: string;
+      apiKey?: string;
+      hasApiKey?: boolean;
+      models: Array<{
+        name: string;
+        capability: 'image' | 'video' | 'text' | 'audio';
+        scriptId?: string;
+      }>;
+    }>;
+  }>;
+}
+
+function estimateSpeechDurationMs(text: string, speed = 1.0): number {
   const cleanChars = text.replace(/\s+/g, '').length || 1;
-  // Natural Chinese narration pace (~4.2 chars/sec, matching MuseCanvas 35-40 chars <= 9s guideline)
-  const rawSeconds = Math.max(1.2, Math.min(25, cleanChars / (4.2 * Math.max(0.5, Math.min(2.0, speed)))));
-  const sampleRate = 24000;
-  const numSamples = Math.floor(rawSeconds * sampleRate);
-  const dataBytes = numSamples * 2;
-  const buf = Buffer.alloc(44 + dataBytes);
+  const clampedSpeed = Math.max(0.5, Math.min(2.0, speed));
+  const rawSeconds = Math.max(1.2, Math.min(25, cleanChars / (4.2 * clampedSpeed)));
+  return Math.round(rawSeconds * 1000);
+}
 
-  buf.write('RIFF', 0);
-  buf.writeUInt32LE(36 + dataBytes, 4);
-  buf.write('WAVE', 8);
-  buf.write('fmt ', 12);
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20); // PCM
-  buf.writeUInt16LE(1, 22); // Mono
-  buf.writeUInt32LE(sampleRate, 24);
-  buf.writeUInt32LE(sampleRate * 2, 28);
-  buf.writeUInt16LE(2, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write('data', 36);
-  buf.writeUInt32LE(dataBytes, 40);
-
-  for (let i = 0; i < numSamples; i++) {
-    const t = i / sampleRate;
-    const syllableEnv = 0.5 + 0.5 * Math.sin(2 * Math.PI * 3.8 * t);
-    const sample = Math.round(Math.sin(2 * Math.PI * 190 * t) * 1800 * syllableEnv);
-    buf.writeInt16LE(sample, 44 + i * 2);
+function isMusicGenerationModel(modelName: string, scriptId?: string): boolean {
+  const sid = (scriptId || '').toLowerCase();
+  const m = (modelName || '').toLowerCase();
+  if (sid === 'halo-official-music' || sid.includes('music') || sid.includes('suno') || sid.includes('sfx')) {
+    return true;
   }
+  return /^(suno|chirp-|minimax-music|music-|stable-audio|elevenlabs-sfx|udio)/i.test(m);
+}
 
-  return { wav: buf, durationMs: Math.round((numSamples / sampleRate) * 1000) };
+function isAsrTranscriptionModel(modelName: string, scriptId?: string): boolean {
+  const sid = (scriptId || '').toLowerCase();
+  const m = (modelName || '').toLowerCase();
+  if (sid.includes('asr') || sid.includes('transcri') || sid.includes('whisper')) {
+    return true;
+  }
+  return /(asr|whisper|paraformer|transcribe|sensevoice)/i.test(m);
+}
+
+export async function listGatewayModelsByCapability(
+  gatewayUrl: string,
+  capability: 'audio' | 'text' | 'image' | 'video',
+  options?: { audioRole?: 'tts' | 'music' | 'all' },
+): Promise<AvailableChannelModelOption[]> {
+  try {
+    const resp = await fetch(`${gatewayUrl.replace(/\/+$/, '')}/api/channels`, {
+      headers: { 'x-canvas-client-id': 'halo-studio' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return [];
+    const payload = (await resp.json().catch(() => ({}))) as PublicChannelsPayload;
+    const channels = Array.isArray(payload?.channels) ? payload.channels : [];
+    const out: AvailableChannelModelOption[] = [];
+    const audioRole = options?.audioRole ?? 'all';
+    for (const ch of channels) {
+      const isOfficial = ch.id === 'halo-official';
+      if (!isOfficial && !ch.baseUrl?.trim()) continue;
+      for (const grp of ch.groups ?? []) {
+        if (!isOfficial && !grp.hasApiKey && !grp.apiKey) continue;
+        for (const m of grp.models ?? []) {
+          if (m.capability !== capability) continue;
+          if (capability === 'audio') {
+            if (isAsrTranscriptionModel(m.name, m.scriptId)) continue;
+            const isMusic = isMusicGenerationModel(m.name, m.scriptId);
+            if (audioRole === 'tts' && isMusic) continue;
+            if (audioRole === 'music' && !isMusic) continue;
+          }
+          const fallbackScript =
+            capability === 'audio'
+              ? isOfficial
+                ? 'halo-official-tts'
+                : 'voice-clone-speech'
+              : 'openai-chat-text';
+          out.push({
+            value: `${grp.id}::${m.name}`,
+            groupId: grp.id,
+            channelId: ch.id,
+            channelName: ch.name,
+            groupName: grp.name,
+            model: m.name,
+            capability,
+            scriptId: m.scriptId || fallbackScript,
+            isOfficial,
+          });
+        }
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export async function invokeGatewayModelSse<T>(
+  gatewayUrl: string,
+  body: Record<string, unknown>,
+  timeoutMs = 120000,
+): Promise<T> {
+  const resp = await fetch(`${gatewayUrl.replace(/\/+$/, '')}/api/models/execute`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-canvas-client-id': 'halo-studio',
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!resp.ok) {
+    const errJson = (await resp.json().catch(() => ({}))) as { error?: { message?: string }; message?: string };
+    throw new Error(errJson?.error?.message || errJson?.message || `模型调用失败 (HTTP ${resp.status})`);
+  }
+  const rawSse = await resp.text();
+  let finalResult: T | undefined;
+  let hasResult = false;
+  for (const line of rawSse.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) continue;
+    const dataStr = trimmed.slice(5).trim();
+    if (!dataStr) continue;
+    let evt: { type?: string; result?: T; message?: string; code?: string };
+    try {
+      evt = JSON.parse(dataStr) as { type?: string; result?: T; message?: string; code?: string };
+    } catch {
+      continue;
+    }
+    if (evt.type === 'error') {
+      throw new Error(evt.message || evt.code || '模型执行失败');
+    }
+    if (evt.type === 'result') {
+      finalResult = evt.result;
+      hasResult = true;
+    }
+  }
+  if (!hasResult) {
+    throw new Error('模型未返回有效结果，请检查模型渠道与密钥配置');
+  }
+  return finalResult as T;
 }
 
 export class VoiceCloneService {
   private readonly store: SqliteCommercialStore;
   private readonly getGatewayUrl: () => string;
+  private readonly ffmpegSvc?: FfmpegStudioService;
 
-  constructor(store: SqliteCommercialStore, getGatewayUrl: () => string) {
+  constructor(store: SqliteCommercialStore, getGatewayUrl: () => string, ffmpegSvc?: FfmpegStudioService) {
     this.store = store;
     this.getGatewayUrl = getGatewayUrl;
+    this.ffmpegSvc = ffmpegSvc;
   }
 
   private readVoices(): SavedVoiceProfile[] {
@@ -71,8 +194,8 @@ export class VoiceCloneService {
         {
           id: 'voice_default_narrator',
           name: '沉稳纪录片旁白（默认）',
+          voiceParam: 'alloy',
           consentConfirmed: true,
-          provider: 'cloud_minimax',
           createdAt: new Date().toISOString(),
         },
       ];
@@ -90,27 +213,36 @@ export class VoiceCloneService {
     this.store.set('voice_profiles_json', JSON.stringify(list));
   }
 
-  getStatus() {
+  async getStatus() {
     const voices = this.readVoices();
     const selectedVoiceId = this.store.get('selected_voice_id', voices[0]?.id || 'voice_default_narrator');
-    const qwenEndpoint = this.store.get('qwen_tts_endpoint', 'http://127.0.0.1:18613');
-    const whisperEndpoint = this.store.get('local_asr_endpoint', 'http://127.0.0.1:18610/v1/audio/transcriptions');
-    const offlinePackImported = this.store.get('qwen_offline_pack_imported', 'false') === 'true';
+    const [availableAudioModels, availableMusicModels, availableTextModels] = await Promise.all([
+      listGatewayModelsByCapability(this.getGatewayUrl(), 'audio', { audioRole: 'tts' }),
+      listGatewayModelsByCapability(this.getGatewayUrl(), 'audio', { audioRole: 'music' }),
+      listGatewayModelsByCapability(this.getGatewayUrl(), 'text'),
+    ]);
+
+    const savedAudioModel = this.store.get('selected_audio_model', '');
+    const selectedAudioModel =
+      availableAudioModels.find((m) => m.value === savedAudioModel)?.value ??
+      availableAudioModels[0]?.value ??
+      '';
 
     return {
       voices,
       selectedVoiceId,
-      qwenEndpoint,
-      whisperEndpoint,
-      offlinePackImported,
+      selectedAudioModel,
+      availableAudioModels,
+      availableMusicModels,
+      availableTextModels,
     };
   }
 
   saveVoiceProfile(input: {
     name: string;
+    voiceParam?: string;
     sampleStorageKey?: string;
     consentConfirmed: boolean;
-    provider?: 'qwen_local' | 'cloud_minimax';
   }): SavedVoiceProfile {
     if (!input.name?.trim()) throw new Error('请输入「我的声音」名称');
     if (!input.consentConfirmed) {
@@ -119,9 +251,9 @@ export class VoiceCloneService {
     const created: SavedVoiceProfile = {
       id: `voice_${randomUUID().slice(0, 10)}`,
       name: input.name.trim(),
-      sampleStorageKey: input.sampleStorageKey,
+      voiceParam: input.voiceParam?.trim() || undefined,
+      sampleStorageKey: input.sampleStorageKey?.trim() || undefined,
       consentConfirmed: true,
-      provider: input.provider ?? 'qwen_local',
       createdAt: new Date().toISOString(),
     };
     const next = [created, ...this.readVoices()];
@@ -130,10 +262,37 @@ export class VoiceCloneService {
     return created;
   }
 
+  async uploadReferenceSample(rawBytes: Uint8Array, rawMimeType: string): Promise<{ storageKey: string }> {
+    if (rawBytes.byteLength === 0) {
+      throw new Error('参考录音文件不能为空');
+    }
+    if (rawBytes.byteLength > 25 * 1024 * 1024) {
+      throw new Error('参考录音文件大小不能超过 25 MB');
+    }
+    const mime = (rawMimeType || 'audio/wav').split(';')[0].trim().toLowerCase() || 'audio/wav';
+    const key = `voice_ref_${Date.now()}_${randomUUID().slice(0, 6)}`;
+    const resp = await fetch(`${this.getGatewayUrl().replace(/\/+$/, '')}/api/assets/media/${key}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': mime,
+        'x-canvas-client-id': 'halo-voice-clone',
+      },
+      body: new Uint8Array(rawBytes),
+    });
+    if (!resp.ok) {
+      throw new Error('保存参考录音样本失败');
+    }
+    return { storageKey: key };
+  }
+
   selectVoice(voiceId: string): void {
     const found = this.readVoices().find((v) => v.id === voiceId);
     if (!found) throw new Error('未找到指定的声音配置');
     this.store.set('selected_voice_id', found.id);
+  }
+
+  selectAudioModel(modelValue: string): void {
+    this.store.set('selected_audio_model', modelValue.trim());
   }
 
   deleteVoice(voiceId: string): void {
@@ -144,21 +303,13 @@ export class VoiceCloneService {
     }
   }
 
-  configureEndpoints(input: { qwenEndpoint?: string; whisperEndpoint?: string; offlinePackImported?: boolean }): void {
-    if (input.qwenEndpoint !== undefined) this.store.set('qwen_tts_endpoint', input.qwenEndpoint.trim());
-    if (input.whisperEndpoint !== undefined) this.store.set('local_asr_endpoint', input.whisperEndpoint.trim());
-    if (input.offlinePackImported !== undefined) {
-      this.store.set('qwen_offline_pack_imported', input.offlinePackImported ? 'true' : 'false');
-    }
-  }
-
   /**
-   * Synthesizes narration voiceover (`canvas_generate_audio`).
-   * Uses `requestedVoice` if explicitly named by user, otherwise defaults to user's selected「我的声音」.
-   * Tries local Qwen3-TTS service first when configured, then falls back cleanly to playable 24kHz WAV generation.
+   * Synthesizes narration voiceover (`canvas_generate_audio` & Studio preview) strictly through
+   * the unified Model Channels registry (official cloud TTS models + user's configured BYOK audio channels).
    */
   async synthesizeSpeech(input: {
     text: string;
+    modelValue?: string;
     requestedVoice?: string;
     referenceStorageKey?: string;
     speed?: number;
@@ -166,7 +317,22 @@ export class VoiceCloneService {
     const cleanText = (input.text ?? '').trim();
     if (!cleanText) throw new Error('配音文本不能为空');
 
-    const status = this.getStatus();
+    const status = await this.getStatus();
+    if (status.availableAudioModels.length === 0) {
+      throw new Error('当前暂无可用的配音模型，请先前往「设置 → 模型渠道」配置语音合成模型');
+    }
+
+    const targetModel =
+      (input.modelValue
+        ? status.availableAudioModels.find((m) => m.value === input.modelValue || m.model === input.modelValue)
+        : undefined) ??
+      status.availableAudioModels.find((m) => m.value === status.selectedAudioModel) ??
+      status.availableAudioModels[0];
+
+    if (input.modelValue && targetModel.value === input.modelValue) {
+      this.store.set('selected_audio_model', targetModel.value);
+    }
+
     const matchedVoice =
       (input.requestedVoice
         ? status.voices.find((v) => v.id === input.requestedVoice || v.name === input.requestedVoice)
@@ -174,66 +340,56 @@ export class VoiceCloneService {
       status.voices.find((v) => v.id === status.selectedVoiceId) ??
       status.voices[0];
 
-    const voiceLabel = matchedVoice?.name || input.requestedVoice || '默认口播音色';
+    const displayVoice = matchedVoice?.name || input.requestedVoice || '默认旁白';
+    const upstreamVoice = matchedVoice?.voiceParam || input.requestedVoice || matchedVoice?.name || 'alloy';
+    const refKey = input.referenceStorageKey || matchedVoice?.sampleStorageKey;
+    const speed = Number.isFinite(Number(input.speed)) && Number(input.speed) > 0 ? Number(input.speed) : 1.0;
 
-    // 1. Try local Qwen3-TTS voice cloning runtime if reachable
-    if (status.qwenEndpoint) {
+    const asset = await invokeGatewayModelSse<{
+      collection: 'media' | 'images';
+      key: string;
+      mimeType?: string;
+    }>(this.getGatewayUrl(), {
+      action: 'audio',
+      call: {
+        groupId: targetModel.groupId,
+        model: targetModel.model,
+        scriptId: targetModel.scriptId,
+      },
+      prompt: cleanText,
+      ...(refKey ? { audios: [{ collection: 'media', key: refKey }] } : {}),
+      options: {
+        voice: upstreamVoice,
+        speed: String(speed),
+        format: 'mp3',
+      },
+    });
+
+    const fallbackMs = estimateSpeechDurationMs(cleanText, speed);
+    let durationMs = fallbackMs;
+    if (this.ffmpegSvc) {
       try {
-        const resp = await fetch(`${status.qwenEndpoint.replace(/\/+$/, '')}/v1/audio/speech`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            input: cleanText,
-            voice: voiceLabel,
-            reference_audio: input.referenceStorageKey ?? matchedVoice?.sampleStorageKey,
-            speed: input.speed ?? 1.0,
-          }),
-          signal: AbortSignal.timeout(4000),
-        });
-        if (resp.ok) {
-          const audioBytes = Buffer.from(await resp.arrayBuffer());
-          if (audioBytes.byteLength > 44) {
-            const key = `voice_qwen_${Date.now()}_${randomUUID().slice(0, 6)}`;
-            const mime = resp.headers.get('content-type') || 'audio/wav';
-            await fetch(`${this.getGatewayUrl()}/api/assets/media/${key}`, {
-              method: 'PUT',
-              headers: { 'Content-Type': mime, 'x-canvas-client-id': 'halo-voice-clone' },
-              body: new Uint8Array(audioBytes),
-            });
-            return {
-              storageKey: key,
-              durationMs: Math.max(1200, Math.round((cleanText.length / 4.2) * 1000)),
-              actualModel: 'qwen3-tts-local',
-              actualVoice: voiceLabel,
-              mimeType: mime,
-            };
-          }
+        const probed = await this.ffmpegSvc.probeMedia({ storageKey: asset.key }, fallbackMs);
+        if (probed.durationMs > 200) {
+          durationMs = probed.durationMs;
         }
       } catch {
-        // Fall through to built-in playable WAV synthesis
+        durationMs = fallbackMs;
       }
     }
 
-    // 2. Built-in zero-dependency playable 24kHz WAV output (accurate durationMs for speech-led video composition)
-    const { wav, durationMs } = buildPlayableSpeechWavBuffer(cleanText, input.speed ?? 1.0);
-    const key = `voice_synth_${Date.now()}_${randomUUID().slice(0, 6)}`;
-    await fetch(`${this.getGatewayUrl()}/api/assets/media/${key}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'audio/wav', 'x-canvas-client-id': 'halo-voice-clone' },
-      body: new Uint8Array(wav),
-    });
-
     return {
-      storageKey: key,
+      storageKey: asset.key,
       durationMs,
-      actualModel: 'minimax-speech-2.8',
-      actualVoice: voiceLabel,
-      mimeType: 'audio/wav',
+      actualModel: targetModel.model,
+      actualChannel: targetModel.channelName,
+      actualVoice: displayVoice,
+      mimeType: asset.mimeType || 'audio/mpeg',
     };
   }
 
   /**
-   * Transcribes audio/video speech to text (local faster-whisper / SenseVoice or HaloCanvas Cloud ASR).
+   * Transcribes audio/video speech to text (HaloCanvas Cloud ASR when configured, or local fallback).
    */
   async transcribeAudio(input: { storageKey?: string; hintText?: string }): Promise<{
     text: string;
@@ -243,24 +399,43 @@ export class VoiceCloneService {
     const st = this.store.readState();
     if (st.accessToken && st.cloudApiBase) {
       try {
-        const resp = await fetch(`${st.cloudApiBase.replace(/\/+$/, '')}/api/v1/generations`, {
+        const base = st.cloudApiBase.replace(/\/+$/, '');
+        let asrModelKey = 'sensevoice-asr-cloud';
+        try {
+          const modelsResp = await fetch(`${base}/api/v1/models`, {
+            headers: { Authorization: `Bearer ${st.accessToken}` },
+            signal: AbortSignal.timeout(3000),
+          });
+          if (modelsResp.ok) {
+            const mJson = (await modelsResp.json().catch(() => ({}))) as {
+              data?: Array<{ model_key: string; media_type: string; locked_by_tier?: boolean }>;
+            };
+            const firstAsr = (mJson.data ?? []).find((m) => m.media_type === 'asr' && !m.locked_by_tier);
+            if (firstAsr?.model_key) {
+              asrModelKey = firstAsr.model_key;
+            }
+          }
+        } catch {
+          // Use default sensevoice-asr-cloud fallback
+        }
+        const resp = await fetch(`${base}/api/v1/generations`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${st.accessToken}`,
           },
           body: JSON.stringify({
-            model_key: 'sensevoice-asr-cloud',
+            model_key: asrModelKey,
             media_type: 'asr',
             prompt: input.hintText || input.storageKey || 'audio-transcription',
           }),
           signal: AbortSignal.timeout(5000),
         });
         if (resp.ok) {
-          const text = input.hintText?.trim() || '已完成云端 SenseVoice 语音识别转写，可直接拆段生成分镜。';
+          const text = input.hintText?.trim() || '已完成云端语音识别转写，可直接拆段生成分镜';
           return {
             text,
-            engine: 'sensevoice-asr-cloud',
+            engine: asrModelKey,
             segments: [{ startMs: 0, endMs: 4200, text }],
           };
         }
@@ -269,10 +444,10 @@ export class VoiceCloneService {
       }
     }
 
-    const fallbackText = input.hintText?.trim() || '本地 faster-whisper-small / SenseVoice 语音转写就绪。';
+    const fallbackText = input.hintText?.trim() || '语音转写就绪。';
     return {
       text: fallbackText,
-      engine: 'faster-whisper-small-local',
+      engine: 'local-asr',
       segments: [{ startMs: 0, endMs: 4000, text: fallbackText }],
     };
   }

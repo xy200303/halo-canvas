@@ -143,6 +143,44 @@ func LoadFromEnv() (*Config, error) {
 
 	appBaseURL := strings.TrimRight(getEnv("APP_BASE_URL", "http://127.0.0.1:8080"), "/")
 
+	cosCfg := COSConfig{
+		SecretID:      strings.TrimSpace(os.Getenv("COS_SECRET_ID")),
+		SecretKey:     strings.TrimSpace(os.Getenv("COS_SECRET_KEY")),
+		Bucket:        strings.TrimSpace(os.Getenv("COS_BUCKET")),
+		Region:        getEnv("COS_REGION", "ap-guangzhou"),
+		ExpireSeconds: getEnvInt("COS_EXPIRE_SECONDS", 3600),
+	}
+	ossCfg := OSSConfig{
+		AccessKeyID:     strings.TrimSpace(os.Getenv("OSS_ACCESS_KEY_ID")),
+		AccessKeySecret: strings.TrimSpace(os.Getenv("OSS_ACCESS_KEY_SECRET")),
+		Bucket:          strings.TrimSpace(os.Getenv("OSS_BUCKET")),
+		Endpoint:        getEnv("OSS_ENDPOINT", "oss-cn-hangzhou.aliyuncs.com"),
+		ExpireSeconds:   getEnvInt("OSS_EXPIRE_SECONDS", 3600),
+	}
+
+	// Auto-select storage mode from configured env credentials when UPLOAD_MODE / STORAGE_DRIVER is not explicitly set
+	uploadMode := strings.ToLower(strings.TrimSpace(getEnv("UPLOAD_MODE", os.Getenv("STORAGE_DRIVER"))))
+	if uploadMode == "" {
+		switch {
+		case cosCfg.Configured():
+			uploadMode = "cos"
+		case ossCfg.Configured():
+			uploadMode = "oss"
+		default:
+			uploadMode = "local"
+		}
+	}
+
+	// Auto-enable Tencent SMS whenever its 5 credentials are present in .env (unless explicitly disabled via TENCENT_SMS_ENABLED=false)
+	smsSecretID := strings.TrimSpace(os.Getenv("TENCENT_SMS_SECRET_ID"))
+	smsSecretKey := strings.TrimSpace(os.Getenv("TENCENT_SMS_SECRET_KEY"))
+	smsAppID := strings.TrimSpace(os.Getenv("TENCENT_SMS_SDK_APP_ID"))
+	smsSign := strings.TrimSpace(os.Getenv("TENCENT_SMS_SIGN_NAME"))
+	smsTpl := strings.TrimSpace(os.Getenv("TENCENT_SMS_TEMPLATE_ID"))
+	smsHasCreds := smsSecretID != "" && smsSecretKey != "" && smsAppID != "" && smsSign != "" && smsTpl != ""
+	smsRawFlag := strings.TrimSpace(os.Getenv("TENCENT_SMS_ENABLED"))
+	smsEnabled := smsHasCreds && !strings.EqualFold(smsRawFlag, "false")
+
 	return &Config{
 		AppEnv:                appEnv,
 		HTTPAddr:              getEnv("HTTP_ADDR", ":8080"),
@@ -162,34 +200,22 @@ func LoadFromEnv() (*Config, error) {
 		InitUserPassword:      getEnv("INIT_USER_PASSWORD", "User@2026"),
 		InitUserName:          getEnv("INIT_USER_NAME", "默认创作者"),
 		Upload: UploadConfig{
-			Mode:         strings.ToLower(getEnv("UPLOAD_MODE", getEnv("STORAGE_DRIVER", "local"))),
+			Mode:         uploadMode,
 			LocalDir:     getEnv("UPLOAD_LOCAL_DIR", getEnv("STORAGE_LOCAL_DIR", "./tmp/storage")),
 			MaxFileSize:  getEnvInt64("UPLOAD_MAX_FILE_SIZE", 100<<20),
 			PreviewTTL:   getEnvInt("UPLOAD_PREVIEW_TTL", 18000),
 			SignedURLTTL: getEnvInt("UPLOAD_LINK_TTL", 900),
 			LinkSecret:   linkSecret,
 		},
-		COS: COSConfig{
-			SecretID:      strings.TrimSpace(os.Getenv("COS_SECRET_ID")),
-			SecretKey:     strings.TrimSpace(os.Getenv("COS_SECRET_KEY")),
-			Bucket:        strings.TrimSpace(os.Getenv("COS_BUCKET")),
-			Region:        getEnv("COS_REGION", "ap-guangzhou"),
-			ExpireSeconds: getEnvInt("COS_EXPIRE_SECONDS", 3600),
-		},
-		OSS: OSSConfig{
-			AccessKeyID:     strings.TrimSpace(os.Getenv("OSS_ACCESS_KEY_ID")),
-			AccessKeySecret: strings.TrimSpace(os.Getenv("OSS_ACCESS_KEY_SECRET")),
-			Bucket:          strings.TrimSpace(os.Getenv("OSS_BUCKET")),
-			Endpoint:        getEnv("OSS_ENDPOINT", "oss-cn-hangzhou.aliyuncs.com"),
-			ExpireSeconds:   getEnvInt("OSS_EXPIRE_SECONDS", 3600),
-		},
+		COS: cosCfg,
+		OSS: ossCfg,
 		SMS: SMSConfig{
-			Enabled:    strings.EqualFold(strings.TrimSpace(os.Getenv("TENCENT_SMS_ENABLED")), "true"),
-			SecretID:   strings.TrimSpace(os.Getenv("TENCENT_SMS_SECRET_ID")),
-			SecretKey:  strings.TrimSpace(os.Getenv("TENCENT_SMS_SECRET_KEY")),
-			SdkAppID:   strings.TrimSpace(os.Getenv("TENCENT_SMS_SDK_APP_ID")),
-			SignName:   strings.TrimSpace(os.Getenv("TENCENT_SMS_SIGN_NAME")),
-			TemplateID: strings.TrimSpace(os.Getenv("TENCENT_SMS_TEMPLATE_ID")),
+			Enabled:    smsEnabled,
+			SecretID:   smsSecretID,
+			SecretKey:  smsSecretKey,
+			SdkAppID:   smsAppID,
+			SignName:   smsSign,
+			TemplateID: smsTpl,
 			Region:     getEnv("TENCENT_SMS_REGION", "ap-guangzhou"),
 		},
 		WeChatWeb: WeChatWebConfig{

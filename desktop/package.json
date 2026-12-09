@@ -26,6 +26,7 @@
     "@infinite-canvas/workbench": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "axios": "^1.16.0",
+    "decimal.js": "^10.6.0",
     "eventsource-parser": "^3.1.1",
     "express": "^5.1.0",
     "fs-native-extensions": "^1.5.3",
@@ -95,7 +96,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     }

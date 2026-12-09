@@ -12,9 +12,12 @@ test('Admin Menu Chinese labels strictly follow 4-character standard across 5 to
   }
 });
 
-test('Shared golden upgrade-quote & entitlement fixtures parse cleanly for Web Admin console', () => {
+test('Shared golden decimal CNY upgrade-quote & entitlement fixtures parse cleanly for Web Admin console', () => {
   const quote = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../contracts/golden/upgrade-quote.golden.json'), 'utf8'));
-  assert.equal(quote.payable_fen, 41300);
+  assert.equal(quote.original_yuan, '499.00');
+  assert.equal(quote.prorated_credit_yuan, '86.00');
+  assert.equal(quote.payable_yuan, '413.00');
+  assert.equal(quote.immediate_grant_yuan, '25.00');
   const claims = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../contracts/golden/entitlement-claims.golden.json'), 'utf8'));
   assert.equal(claims.plan_code, 'lifetime');
   assert.equal(claims.subscription_expires_at, null);

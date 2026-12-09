@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { HaloEntitlementClaims } from '../commercial/EntitlementGuard';
@@ -25,6 +25,15 @@ export interface BackupSnapshotInfo {
   projectCount: number;
   totalBytes: number;
   createdAt: string;
+}
+
+export interface CloudProjectSummary {
+  id: string;
+  title: string;
+  node_count: number;
+  version: number;
+  size_bytes: number;
+  updated_at: string;
 }
 
 export class PoolAndBackupService {
@@ -242,11 +251,12 @@ export class PoolAndBackupService {
    */
   async syncProjectsToCloud(): Promise<{ syncedCount: number }> {
     const st = this.store.readState();
-    if (!st.accessToken) throw new Error('请先使用手机号登录云账号后再执行云端画布同步');
+    if (!st.accessToken) throw new Error('请先登录哈喽画布云账号后再执行云端画布同步');
 
     const projectsDir = join(this.workspaceDir, 'projects');
     if (!existsSync(projectsDir)) return { syncedCount: 0 };
 
+    const localeHeader = st.locale === 'en-US' ? 'en-US' : 'zh-CN';
     let synced = 0;
     for (const file of readdirSync(projectsDir)) {
       if (!file.endsWith('.json')) continue;
@@ -257,6 +267,7 @@ export class PoolAndBackupService {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
+          'X-Locale': localeHeader,
           Authorization: `Bearer ${st.accessToken}`,
         },
         body: JSON.stringify({
@@ -267,8 +278,89 @@ export class PoolAndBackupService {
           graph_json: parsed as Record<string, unknown>,
         }),
       });
-      if (resp.ok) synced++;
+      const json = (await resp.json().catch(() => ({ ok: false, message: '' }))) as {
+        ok?: boolean;
+        message?: string;
+      };
+      if (!resp.ok || !json.ok) {
+        throw new Error(json.message || `云端画布同步失败 (HTTP ${resp.status})`);
+      }
+      synced++;
     }
     return { syncedCount: synced };
+  }
+
+  async listCloudProjects(): Promise<CloudProjectSummary[]> {
+    const st = this.store.readState();
+    if (!st.accessToken) return [];
+    const resp = await fetch(`${st.cloudApiBase.replace(/\/+$/, '')}/api/v1/projects`, {
+      headers: {
+        'X-Locale': st.locale === 'en-US' ? 'en-US' : 'zh-CN',
+        Authorization: `Bearer ${st.accessToken}`,
+      },
+      signal: AbortSignal.timeout(6000),
+    });
+    const json = (await resp.json().catch(() => ({ ok: false }))) as {
+      ok?: boolean;
+      data?: CloudProjectSummary[];
+    };
+    if (!resp.ok || !json.ok || !Array.isArray(json.data)) return [];
+    return json.data;
+  }
+
+  async pullCloudProject(projectId: string): Promise<{ id: string; title: string }> {
+    const cleanId = projectId.trim();
+    if (!/^[a-zA-Z0-9_-]+$/.test(cleanId)) {
+      throw new Error('无效的云端画布标识');
+    }
+    const st = this.store.readState();
+    if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
+    const resp = await fetch(
+      `${st.cloudApiBase.replace(/\/+$/, '')}/api/v1/projects/${encodeURIComponent(cleanId)}`,
+      {
+        headers: {
+          'X-Locale': st.locale === 'en-US' ? 'en-US' : 'zh-CN',
+          Authorization: `Bearer ${st.accessToken}`,
+        },
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    const json = (await resp.json().catch(() => ({ ok: false, message: '' }))) as {
+      ok?: boolean;
+      message?: string;
+      data?: { id: string; title: string; graph_json?: Record<string, unknown> };
+    };
+    if (!resp.ok || !json.ok || !json.data?.graph_json) {
+      throw new Error(json.message || '拉取云端画布快照失败');
+    }
+    const projectsDir = join(this.workspaceDir, 'projects');
+    mkdirSync(projectsDir, { recursive: true });
+    writeFileSync(join(projectsDir, `${cleanId}.json`), JSON.stringify(json.data.graph_json, null, 2), 'utf8');
+    return { id: json.data.id, title: json.data.title };
+  }
+
+  async deleteCloudProject(projectId: string): Promise<void> {
+    const cleanId = projectId.trim();
+    if (!cleanId) throw new Error('无效的云端画布标识');
+    const st = this.store.readState();
+    if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
+    const resp = await fetch(
+      `${st.cloudApiBase.replace(/\/+$/, '')}/api/v1/projects/${encodeURIComponent(cleanId)}`,
+      {
+        method: 'DELETE',
+        headers: {
+          'X-Locale': st.locale === 'en-US' ? 'en-US' : 'zh-CN',
+          Authorization: `Bearer ${st.accessToken}`,
+        },
+        signal: AbortSignal.timeout(6000),
+      },
+    );
+    const json = (await resp.json().catch(() => ({ ok: false, message: '' }))) as {
+      ok?: boolean;
+      message?: string;
+    };
+    if (!resp.ok || !json.ok) {
+      throw new Error(json.message || '删除云端画布快照失败');
+    }
   }
 }

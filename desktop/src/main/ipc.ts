@@ -8,6 +8,31 @@ export function registerMainIpcHandlers(
   sqliteStore: SqliteCommercialStore,
   getServerUrl: () => string,
 ): void {
+  ipcMain.handle(IPC_CHANNELS.WINDOW_MINIMIZE, () => {
+    getWin()?.minimize();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_TOGGLE_MAXIMIZE, () => {
+    const win = getWin();
+    if (!win) return { isMaximized: false, isFullScreen: false };
+    if (win.isFullScreen()) {
+      win.setFullScreen(false);
+      sqliteStore.set('fullscreen_pref', 'false');
+    } else if (win.isMaximized()) {
+      win.unmaximize();
+    } else {
+      win.maximize();
+    }
+    return {
+      isMaximized: win.isMaximized(),
+      isFullScreen: win.isFullScreen(),
+    };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WINDOW_CLOSE, () => {
+    getWin()?.close();
+  });
+
   ipcMain.handle(IPC_CHANNELS.WINDOW_TOGGLE_FULLSCREEN, () => {
     const win = getWin();
     if (!win) return { isFullScreen: false };
@@ -20,7 +45,7 @@ export function registerMainIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.WINDOW_GET_STATE, () => {
     const win = getWin();
     return {
-      isFullScreen: win?.isFullScreen() ?? true,
+      isFullScreen: win?.isFullScreen() ?? false,
       isMaximized: win?.isMaximized() ?? false,
     };
   });
@@ -29,6 +54,6 @@ export function registerMainIpcHandlers(
     gatewayUrl: getServerUrl(),
     mcpUrl: `${getServerUrl()}/mcp`,
     deviceFingerprint: deriveDeviceFingerprint(),
-    isFullScreen: getWin()?.isFullScreen() ?? true,
+    isFullScreen: getWin()?.isFullScreen() ?? false,
   }));
 }

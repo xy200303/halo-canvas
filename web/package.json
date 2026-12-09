@@ -15,7 +15,9 @@
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
     "@ant-design/pro-components": "^2.8.10",
+    "@lobehub/icons-static-svg": "^1.107.0",
     "antd": "6.7.2",
+    "decimal.js": "^10.6.0",
     "echarts": "^6.1.0",
     "i18next": "^27.2.11",
     "react": "^19.3.1",

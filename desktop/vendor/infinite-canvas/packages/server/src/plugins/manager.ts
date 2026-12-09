@@ -12,6 +12,12 @@ import { logger } from "../utils/logger.js";
 type Install = { registry: string; uploaded?: boolean; installedAt: string };
 type ManagerState = { config: PluginRegistryConfig; installs: Record<string, Install>; enabled: Record<string, boolean> };
 
+let pluginRegistryHook: (() => string | null) | null = null;
+
+export function registerPluginRegistryHook(fn: () => string | null): void {
+    pluginRegistryHook = fn;
+}
+
 function isPluginFolder(name: string) {
     try { return pluginIdFromName(name) === name; }
     catch { return false; }
@@ -103,12 +109,25 @@ export class PluginManager implements PluginAdapter {
         return records.filter((record) => record !== null).map((record) => this.skipThirdPartyPlugins && !this.recoveryAllowed.has(record.package.infiniteCanvas.id) ? { ...record, startupSkipped: true } : record);
     }
 
-    async index() { return fetchPluginIndex(fetchResource, (await this.state()).config.registry, this.controller.signal); }
+    private resolveEffectiveRegistry(state: ManagerState, installedRegistry?: string): string {
+        const backendManaged = pluginRegistryHook?.();
+        if (backendManaged) return backendManaged;
+        return installedRegistry || state.config.registry;
+    }
 
-    async config() { return { ...(await this.state()).config, skipThirdPartyPlugins: this.skipThirdPartyPlugins }; }
+    async index() {
+        const st = await this.state();
+        return fetchPluginIndex(fetchResource, this.resolveEffectiveRegistry(st), this.controller.signal);
+    }
+
+    async config() {
+        const st = await this.state();
+        return { registry: this.resolveEffectiveRegistry(st), skipThirdPartyPlugins: this.skipThirdPartyPlugins };
+    }
 
     configure(config: PluginRegistryConfig) {
         const parsed = pluginRegistrySchema.parse(config);
+        if (pluginRegistryHook?.()) return Promise.resolve();
         return this.mutate((state) => ({ ...state, config: parsed }));
     }
 
@@ -154,7 +173,7 @@ export class PluginManager implements PluginAdapter {
         if (!spec.registry || spec.name !== request.name || !["version", "range", "tag"].includes(spec.type)) throw new PluginError("PLUGIN_INVALID");
         const cancellation = signal ? AbortSignal.any([this.controller.signal, signal]) : this.controller.signal;
         const state = await this.state();
-        const registry = state.installs[pluginIdFromName(request.name)]?.registry || state.config.registry;
+        const registry = this.resolveEffectiveRegistry(state, state.installs[pluginIdFromName(request.name)]?.registry);
         try {
             const { bytes } = await fetchPluginTarball(fetchResource, registry, request, cancellation);
             const files = await unpackFiles(bytes);

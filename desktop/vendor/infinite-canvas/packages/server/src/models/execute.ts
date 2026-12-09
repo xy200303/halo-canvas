@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { executeModel as runModel, type SavedCallScripts } from "@infinite-canvas/model-runtime/execute";
 import type { ScriptHost } from "@infinite-canvas/model-runtime/script";
-import { uploadPublicMedia } from "@infinite-canvas/model-runtime/object-storage";
+import { isPublicMediaUrl, uploadPublicMedia } from "@infinite-canvas/model-runtime/object-storage";
 import { modelConnectionFingerprint } from "@infinite-canvas/shared/channels";
 import { ModelExecutionError, type LocalModelRequest, type ModelAsset, type ModelSource } from "@infinite-canvas/shared/model-http";
 import type { WorkspaceConfig } from "@infinite-canvas/shared/workspace-config";
@@ -12,6 +12,13 @@ import { findChannelGroup } from "./channels.js";
 
 export type RemoteVideo = { upstreamId: string; channelFingerprint: string; call: LocalModelRequest["call"] };
 type TaskOptions = { taskId?: string; remote?: RemoteVideo; onUpstream?: (entry: ModelCallUpstream) => void };
+
+export type PublicMediaUploadHook = (blob: Blob, signal?: AbortSignal) => Promise<string>;
+let publicMediaUploadHook: PublicMediaUploadHook | null = null;
+
+export function registerPublicMediaUploadHook(hook: PublicMediaUploadHook | null): void {
+    publicMediaUploadHook = hook;
+}
 
 export async function executeModel(storage: FsStorage, request: LocalModelRequest, signal: AbortSignal, onText: (text: string) => void, { taskId, remote, onUpstream }: TaskOptions = {}): Promise<ModelAsset | ModelAsset[] | string | RemoteVideo | { pending: true }> {
     if (remote && (!taskId || !remote.channelFingerprint)) throw new ModelExecutionError("MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED");
@@ -52,6 +59,11 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
     const host: ScriptHost = {
         mapUrl: (url) => url, toBlob, toDataUrl,
         toPublicUrl: async (source) => {
+            if (typeof source === "string" && isPublicMediaUrl(source)) return source;
+            if (publicMediaUploadHook) {
+                const blob = await toBlob(source);
+                return publicMediaUploadHook(blob, signal);
+            }
             if (!workspace?.value) throw new ModelExecutionError("SCRIPT_STORAGE_REQUIRED");
             return uploadPublicMedia(source, workspace.value.objectStorage, toBlob, (url) => url, signal);
         },

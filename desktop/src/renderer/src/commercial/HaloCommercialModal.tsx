@@ -1,408 +1,688 @@
 import { useState } from 'react';
-import { Dialog } from 'radix-ui';
-import { Crown, Sparkles, Terminal, Zap } from 'lucide-react';
+import { Dialog, Tabs } from 'radix-ui';
+import {
+  ArrowUpRight,
+  Check,
+  Crown,
+  Laptop,
+  Lock,
+  LogOut,
+  ShieldCheck,
+  Sparkles,
+  UserRound,
+  X,
+  Zap,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@infinite-canvas/plugin-sdk/ui/button';
 import { Input } from '@infinite-canvas/plugin-sdk/ui/input';
-import { haloT } from '../../../shared/i18n';
-import { useHaloCommercialStore } from './useHaloCommercialStore';
+import { cn } from '@infinite-canvas/plugin-sdk/ui/utils';
+import { useConfigStore } from '@workbench/stores/use-config-store';
+import {
+  computeUnitText,
+  formatCashYuan,
+  formatComputeAmount,
+  toDecimal,
+} from '../../../shared/billingDisplay';
+import { haloT, type HaloLocale } from '../../../shared/i18n';
+import { type HaloCommercialTab, useHaloCommercialStore } from './useHaloCommercialStore';
+
+function tierLabel(locale: HaloLocale, planCode: string): string {
+  switch (planCode) {
+    case 'trial_26h':
+      return haloT(locale, 'status.trialTier');
+    case 'monthly':
+      return haloT(locale, 'status.monthlyTier');
+    case 'quarterly':
+      return haloT(locale, 'status.quarterlyTier');
+    case 'yearly':
+      return haloT(locale, 'status.yearlyTier');
+    case 'lifetime':
+      return haloT(locale, 'status.lifetimeTier');
+    default:
+      return haloT(locale, 'status.freeTier');
+  }
+}
+
+function formatDiscountLabel(locale: HaloLocale, rateStr: string): string {
+  const rate = toDecimal(rateStr, '1.00');
+  if (rate.gte(1) || rate.lte(0)) {
+    return locale === 'en-US' ? 'Standard compute rate' : '标准算力费率';
+  }
+  if (locale === 'en-US') {
+    const offPct = toDecimal('1').sub(rate).mul(100).toDecimalPlaces(0).toString();
+    return `${offPct}% off official models`;
+  }
+  const zhe = rate.mul(10).toDecimalPlaces(1).toString().replace(/\.0$/, '');
+  return `官方模型 ${zhe} 折优惠`;
+}
+
+function formatExpiryLabel(
+  locale: HaloLocale,
+  planCode: string,
+  expiresAt: string | null,
+): string {
+  if (planCode === 'lifetime') {
+    return locale === 'en-US' ? 'Lifetime valid (never expires)' : '软件权益终身有效';
+  }
+  if (!expiresAt || planCode === 'free') {
+    return locale === 'en-US' ? 'No active paid plan' : '当前为基础免费权益';
+  }
+  const d = new Date(expiresAt);
+  if (Number.isNaN(d.getTime())) return expiresAt;
+  const formatted = d.toLocaleDateString(locale === 'en-US' ? 'en-US' : 'zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  return locale === 'en-US' ? `Valid until ${formatted}` : `有效期至 ${formatted}`;
+}
 
 export function HaloCommercialModal() {
   const open = useHaloCommercialStore((s) => s.modalOpen);
+  const tab = useHaloCommercialStore((s) => s.modalTab);
+  const setTab = useHaloCommercialStore((s) => s.setModalTab);
   const setOpen = useHaloCommercialStore((s) => s.setModalOpen);
   const locale = useHaloCommercialStore((s) => s.locale);
   const signedIn = useHaloCommercialStore((s) => s.signedIn);
   const accountName = useHaloCommercialStore((s) => s.accountName);
+  const planCode = useHaloCommercialStore((s) => s.planCode);
   const tierLevel = useHaloCommercialStore((s) => s.tierLevel);
+  const subscriptionExpiresAt = useHaloCommercialStore((s) => s.subscriptionExpiresAt);
+  const entitlements = useHaloCommercialStore((s) => s.entitlements);
+  const availableYuan = useHaloCommercialStore((s) => s.availableYuan);
+  const frozenYuan = useHaloCommercialStore((s) => s.frozenYuan);
+  const billingDisplay = useHaloCommercialStore((s) => s.billingDisplay);
   const plans = useHaloCommercialStore((s) => s.plans);
   const packs = useHaloCommercialStore((s) => s.packs);
   const activeQuote = useHaloCommercialStore((s) => s.activeQuote);
-  const mcpEndpoint = useHaloCommercialStore((s) => s.mcpEndpoint);
   const deviceFp = useHaloCommercialStore((s) => s.deviceFingerprint);
-  const login = useHaloCommercialStore((s) => s.login);
-  const sendSmsCode = useHaloCommercialStore((s) => s.sendSmsCode);
-  const loginBySms = useHaloCommercialStore((s) => s.loginBySms);
-  const fetchWeChatQrUrl = useHaloCommercialStore((s) => s.fetchWeChatQrUrl);
+  const logout = useHaloCommercialStore((s) => s.logout);
   const fetchQuote = useHaloCommercialStore((s) => s.fetchQuote);
   const purchase = useHaloCommercialStore((s) => s.purchase);
   const redeem = useHaloCommercialStore((s) => s.redeem);
-  const installIntegration = useHaloCommercialStore((s) => s.installIntegration);
 
-  const [tab, setTab] = useState<'plans' | 'packs' | 'mcp'>('plans');
-  const [authMode, setAuthMode] = useState<'password' | 'sms' | 'wechat'>('password');
-  const [phoneInput, setPhoneInput] = useState('13800138000');
-  const [passwordInput, setPasswordInput] = useState('User@2026');
-  const [smsCodeInput, setSmsCodeInput] = useState('');
-  const [wechatUrl, setWechatUrl] = useState('');
+  const openConfigDialog = useConfigStore((s) => s.openConfigDialog);
+
   const [redeemInput, setRedeemInput] = useState('');
   const [busy, setBusy] = useState(false);
 
-  return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[1200] bg-black/55 backdrop-blur-xs" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-[1200] max-h-[88vh] w-[min(860px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-popover p-6 text-popover-foreground shadow-2xl outline-none">
-          <div className="flex items-center justify-between gap-4 border-b border-border pb-4">
-            <Dialog.Title className="flex items-center gap-2 text-lg font-semibold">
-              <Crown className="size-5 text-amber-500" />
-              {haloT(locale, 'modal.title')}
-            </Dialog.Title>
-            <div className="flex items-center gap-1.5">
-              {(['plans', 'packs', 'mcp'] as const).map((k) => (
-                <Button
-                  key={k}
-                  type="button"
-                  size="sm"
-                  variant={tab === k ? 'default' : 'outline'}
-                  onClick={() => setTab(k)}
-                >
-                  {haloT(locale, k === 'plans' ? 'modal.tabPlans' : k === 'packs' ? 'modal.tabPacks' : 'modal.tabMcp')}
-                </Button>
-              ))}
-            </div>
-          </div>
+  const navTabs: Array<{ id: HaloCommercialTab; title: string; icon: typeof Crown }> = [
+    { id: 'plans', title: haloT(locale, 'modal.tabPlans'), icon: Crown },
+    { id: 'packs', title: haloT(locale, 'modal.tabPacks'), icon: Zap },
+    { id: 'benefits', title: haloT(locale, 'modal.tabBenefits'), icon: ShieldCheck },
+    { id: 'account', title: haloT(locale, 'modal.tabAccount'), icon: UserRound },
+  ];
 
-          {tab === 'plans' ? (
-            <div className="mt-4 space-y-4">
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed">
-                {haloT(locale, 'modal.lifetimeRule')}
+  const currentTabMeta = navTabs.find((t) => t.id === tab) ?? navTabs[0];
+  const frozenDec = toDecimal(frozenYuan);
+
+  const jumpToSettingsTab = (settingsTabId: string) => {
+    setOpen(false);
+    openConfigDialog(false, settingsTabId);
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => setOpen(next)}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[1000] flex items-center justify-center overflow-y-auto bg-black/55 px-3 backdrop-blur-[2px]">
+          <Dialog.Content
+            aria-describedby={undefined}
+            className="workbench-dialog relative w-full max-w-[1120px] overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) outline-none"
+          >
+            <header className="flex items-center justify-between border-b border-border/60 py-[18px] pr-3 pl-6">
+              <Dialog.Title className="m-0 text-base leading-6 font-semibold">
+                {haloT(locale, 'modal.title')}
+              </Dialog.Title>
+              <Dialog.Close
+                aria-label={locale === 'en-US' ? 'Close' : '关闭'}
+                className="absolute top-3.5 right-3.5 grid size-8 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X aria-hidden className="size-4" />
+              </Dialog.Close>
+            </header>
+
+            <Tabs.Root
+              orientation="vertical"
+              className="flex h-[min(680px,calc(100dvh-128px))] min-h-0"
+              value={currentTabMeta.id}
+              onValueChange={(v) => setTab(v as HaloCommercialTab)}
+            >
+              <div className="flex w-16 min-h-0 shrink-0 flex-col border-r border-border/60 px-2 py-4 sm:w-44 sm:px-3 sm:py-5">
+                <Tabs.List
+                  aria-label={haloT(locale, 'modal.title')}
+                  className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto"
+                >
+                  {navTabs.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <Tabs.Trigger
+                        key={item.id}
+                        value={item.id}
+                        title={item.title}
+                        className="flex min-w-0 shrink-0 cursor-pointer items-center gap-3 rounded-lg px-3 py-[11px] text-left text-sm transition-colors outline-none hover:bg-foreground/[0.06] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary data-[state=active]:bg-foreground/[0.08] data-[state=active]:font-medium"
+                      >
+                        <Icon className="size-[18px] shrink-0" />
+                        <span className="sr-only sm:not-sr-only">{item.title}</span>
+                      </Tabs.Trigger>
+                    );
+                  })}
+                </Tabs.List>
               </div>
 
-              {activeQuote ? (
-                <div className="rounded-xl border border-indigo-500/40 bg-indigo-500/10 p-3.5 text-xs">
-                  <div className="font-semibold">
-                    分段公平折抵预览：{activeQuote.from_plan_code} → {activeQuote.to_plan_code}
-                  </div>
-                  <div className="mt-1 flex flex-wrap gap-4 tabular-nums">
-                    <span>原价：¥{(activeQuote.original_fen / 100).toFixed(2)}</span>
-                    <span>旧卡折抵：-¥{(activeQuote.prorated_credit_fen / 100).toFixed(2)}</span>
-                    <span className="font-semibold text-amber-500">
-                      实付补差价：¥{(activeQuote.payable_fen / 100).toFixed(2)}
-                    </span>
-                    <span>立得积分：⚡{activeQuote.immediate_grant_credits}</span>
-                  </div>
-                </div>
-              ) : null}
+              <Tabs.Content
+                key={currentTabMeta.id}
+                value={currentTabMeta.id}
+                className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+              >
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
+                  <h2 className="m-0 mb-6 text-base font-semibold">{currentTabMeta.title}</h2>
 
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {plans.map((p) => {
-                  const hasPromo = p.promo_price_fen !== null && p.promo_limit > 0 && p.promo_sold < p.promo_limit;
-                  const effFen = hasPromo ? p.promo_price_fen! : p.price_fen;
-                  const isSame = tierLevel > 0 && tierLevel === p.tier_level;
-                  const isLower = tierLevel > p.tier_level;
-                  const isUpgrade = tierLevel > 0 && p.tier_level > tierLevel;
-
-                  return (
-                    <div
-                      key={p.code}
-                      className="flex flex-col justify-between rounded-xl border border-border bg-background/60 p-4"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-semibold">{p.name}</span>
-                          {hasPromo ? (
-                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] text-amber-500">
-                              早鸟 {p.promo_limit - p.promo_sold} 席
+                  {/* 1. 会员订阅 */}
+                  {currentTabMeta.id === 'plans' ? (
+                    <div className="space-y-5">
+                      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/70 p-5">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold">{tierLabel(locale, planCode)}</span>
+                            <span className="rounded-md bg-foreground/[0.07] px-2 py-0.5 text-xs text-muted-foreground">
+                              {formatDiscountLabel(locale, entitlements.model_discount_rate)}
                             </span>
-                          ) : null}
+                          </div>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {formatExpiryLabel(locale, planCode, subscriptionExpiresAt)}
+                          </p>
                         </div>
-                        <div className="mt-2 text-2xl font-bold tabular-nums">
-                          ¥{(effFen / 100).toFixed(0)}
-                          {hasPromo ? (
-                            <span className="ml-1.5 text-xs font-normal text-muted-foreground line-through">
-                              ¥{(p.price_fen / 100).toFixed(0)}
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className="mt-2 text-xs text-muted-foreground">
-                          {p.duration_unit === 'lifetime'
-                            ? `终身会员权益 · 开卡赠 ${p.initial_grant_credits} 积分`
-                            : `每 30 天发 ${p.cycle_grant_credits} 积分 × ${p.grant_cycles_limit} 期`}
-                        </p>
-                      </div>
-                      <div className="mt-4 space-y-1.5">
-                        {isUpgrade ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="w-full text-xs"
-                            onClick={() => void fetchQuote(p.code)}
-                          >
-                            查看补差价明细
-                          </Button>
-                        ) : null}
                         <Button
                           type="button"
+                          variant="ghost"
                           size="sm"
-                          className="w-full"
-                          disabled={busy || isSame || isLower}
-                          onClick={async () => {
-                            setBusy(true);
-                            try {
-                              await purchase(isUpgrade ? 'subscription_upgrade' : 'subscription', p.code);
-                              toast.success(`已开通 ${p.name}`);
-                            } catch (err) {
-                              toast.error(err instanceof Error ? err.message : String(err));
-                            } finally {
-                              setBusy(false);
-                            }
-                          }}
+                          onClick={() => setTab('benefits')}
                         >
-                          {isSame
-                            ? haloT(locale, 'modal.sameTierBtn')
-                            : isLower
-                              ? haloT(locale, 'modal.lowerTierBtn')
-                              : isUpgrade
-                                ? haloT(locale, 'modal.upgradeBtn')
-                                : haloT(locale, 'modal.buyBtn')}
+                          <span>{locale === 'en-US' ? 'View Benefits' : '查看已解锁权益'}</span>
+                          <ArrowUpRight className="size-3.5" />
                         </Button>
+                      </section>
+
+                      {activeQuote ? (
+                        <div className="rounded-xl border border-foreground/25 bg-foreground/[0.03] p-5 text-sm">
+                          <div className="font-semibold">
+                            {`升级折抵明细：${activeQuote.from_plan_code} → ${activeQuote.to_plan_code}`}
+                          </div>
+                          <div className="mt-2 flex flex-wrap gap-6 text-xs tabular-nums text-muted-foreground">
+                            <span>{`新套餐原价：${formatCashYuan(activeQuote.original_yuan, { minDecimals: 2 })}`}</span>
+                            <span>{`当前剩余折抵：-${formatCashYuan(activeQuote.prorated_credit_yuan, { minDecimals: 2 })}`}</span>
+                            <span className="font-semibold text-foreground">
+                              {`本次实付：${formatCashYuan(activeQuote.payable_yuan, { minDecimals: 2 })}`}
+                            </span>
+                            <span>
+                              {`立得算力：${formatComputeAmount(activeQuote.immediate_grant_yuan, billingDisplay, locale)}`}
+                            </span>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                        {plans.map((p) => {
+                          const hasPromo =
+                            p.promo_price_yuan !== null &&
+                            p.promo_price_yuan !== undefined &&
+                            p.promo_limit > 0 &&
+                            p.promo_sold < p.promo_limit;
+                          const effPriceYuan = hasPromo ? p.promo_price_yuan! : p.price_yuan;
+                          const isSame = tierLevel > 0 && tierLevel === p.tier_level;
+                          const isLower = tierLevel > p.tier_level;
+                          const isUpgrade = tierLevel > 0 && p.tier_level > tierLevel;
+                          const isFeatured = p.duration_unit === 'lifetime';
+
+                          return (
+                            <div
+                              key={p.code}
+                              className={cn(
+                                'flex flex-col justify-between rounded-xl border p-5 transition',
+                                isFeatured
+                                  ? 'border-foreground/35 bg-foreground/[0.03]'
+                                  : 'border-border/70 bg-transparent',
+                              )}
+                            >
+                              <div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-sm font-semibold">{p.name}</span>
+                                  {hasPromo ? (
+                                    <span className="rounded-md bg-foreground/[0.08] px-2 py-0.5 text-xs text-foreground">
+                                      {`余 ${p.promo_limit - p.promo_sold} 席`}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="mt-4 text-3xl font-semibold tracking-tight tabular-nums">
+                                  {formatCashYuan(effPriceYuan)}
+                                  {hasPromo ? (
+                                    <span className="ml-2 text-xs font-normal text-muted-foreground line-through">
+                                      {formatCashYuan(p.price_yuan)}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <p className="mt-3 text-xs leading-5 text-muted-foreground">
+                                  {p.duration_unit === 'lifetime'
+                                    ? `软件会员权益终身有效，开卡附赠 ${formatComputeAmount(p.initial_grant_yuan, billingDisplay, locale)}`
+                                    : `每 30 天发放 ${formatComputeAmount(p.cycle_grant_yuan, billingDisplay, locale)}，共 ${p.grant_cycles_limit} 期`}
+                                </p>
+                              </div>
+                              <div className="mt-6 space-y-2">
+                                {isUpgrade ? (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="w-full"
+                                    disabled={busy}
+                                    onClick={() => {
+                                      void fetchQuote(p.code).catch((err) =>
+                                        toast.error(err instanceof Error ? err.message : String(err)),
+                                      );
+                                    }}
+                                  >
+                                    {locale === 'en-US' ? 'Proration Quote' : '查看折抵明细'}
+                                  </Button>
+                                ) : null}
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant={isSame || isLower ? 'outline' : 'default'}
+                                  className="w-full"
+                                  disabled={busy || isSame || isLower}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      await purchase(isUpgrade ? 'subscription_upgrade' : 'subscription', p.code);
+                                      toast.success(`已开通 ${p.name}`);
+                                    } catch (err) {
+                                      toast.error(err instanceof Error ? err.message : String(err));
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  {isSame
+                                    ? haloT(locale, 'modal.sameTierBtn')
+                                    : isLower
+                                      ? haloT(locale, 'modal.lowerTierBtn')
+                                      : isUpgrade
+                                        ? haloT(locale, 'modal.upgradeBtn')
+                                        : haloT(locale, 'modal.buyBtn')}
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="rounded-xl border border-border/70 bg-foreground/[0.02] px-5 py-4 text-xs leading-6 text-muted-foreground">
+                        {haloT(locale, 'modal.lifetimeRule')}
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
+                  ) : null}
 
-          {tab === 'packs' ? (
-            <div className="mt-4 space-y-4">
-              <div className="grid gap-3 sm:grid-cols-3">
-                {packs.map((pk) => (
-                  <div key={pk.code} className="rounded-xl border border-border bg-background/60 p-4">
-                    <div className="font-semibold">{pk.name}</div>
-                    <div className="mt-1 flex items-center gap-1 text-lg font-bold text-amber-500 tabular-nums">
-                      <Zap className="size-4" />
-                      {pk.credits + pk.bonus_credits}
-                    </div>
-                    <div className="mt-1 text-xs text-muted-foreground">
-                      永久有效 · ¥{(pk.price_fen / 100).toFixed(0)}
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="mt-3 w-full"
-                      disabled={busy || tierLevel < pk.min_tier_level}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          await purchase('credit_pack', pk.code);
-                          toast.success(`已充值 ${pk.name}`);
-                        } catch (err) {
-                          toast.error(err instanceof Error ? err.message : String(err));
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      立即购买
-                    </Button>
-                  </div>
-                ))}
-              </div>
-              <div className="flex items-center gap-2 rounded-xl border border-border p-3.5">
-                <Sparkles className="size-4 shrink-0 text-amber-500" />
-                <Input
-                  value={redeemInput}
-                  onChange={(e) => setRedeemInput(e.target.value)}
-                  placeholder={haloT(locale, 'modal.redeemPlaceholder')}
-                />
-                <Button
-                  type="button"
-                  disabled={busy || !redeemInput.trim()}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await redeem(redeemInput.trim());
-                      setRedeemInput('');
-                      toast.success('兑换成功');
-                    } catch (err) {
-                      toast.error(err instanceof Error ? err.message : String(err));
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  {haloT(locale, 'modal.redeemBtn')}
-                </Button>
-              </div>
-            </div>
-          ) : null}
+                  {/* 2. 算力充值（统一单钱包，到账不过期） */}
+                  {currentTabMeta.id === 'packs' ? (
+                    <div className="space-y-6">
+                      <section className="flex flex-wrap items-center justify-between gap-6 rounded-xl border border-border/70 p-5 sm:p-6">
+                        <div>
+                          <div className="text-xs text-muted-foreground">
+                            {locale === 'en-US' ? 'Available Compute Balance' : '当前可用算力余额'}
+                          </div>
+                          <div className="mt-1.5 text-3xl font-semibold tabular-nums">
+                            {formatComputeAmount(availableYuan, billingDisplay, locale, {
+                              withUnit: billingDisplay.mode === 'cny',
+                              maxDecimals: 4,
+                            })}
+                            {billingDisplay.mode === 'credits' ? (
+                              <span className="ml-1.5 text-sm font-normal text-muted-foreground">
+                                {computeUnitText(billingDisplay, locale)}
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="mt-1.5 text-xs text-muted-foreground">
+                            {locale === 'en-US'
+                              ? 'Unified non-expiring wallet — subscription grants, gift codes, and top-up packs never expire once credited.'
+                              : '统一单钱包核算 · 套餐发放、卡密核销与充值额度到账后均长期有效不过期。'}
+                          </p>
+                        </div>
 
-          {tab === 'mcp' ? (
-            <div className="mt-4 space-y-4">
-              <div className="rounded-xl border border-border p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-sm font-semibold">
-                    云端商业账户 {signedIn ? `（已登录手机号：${accountName}）` : '（手机号主键登录）'}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {(['password', 'sms', 'wechat'] as const).map((m) => (
-                      <Button
-                        key={m}
-                        type="button"
-                        size="sm"
-                        variant={authMode === m ? 'default' : 'outline'}
-                        onClick={() => setAuthMode(m)}
-                      >
-                        {m === 'password' ? '手机号密码' : m === 'sms' ? '短信验证码' : '微信扫码'}
-                      </Button>
-                    ))}
-                  </div>
+                        <div className="text-right text-xs text-muted-foreground">
+                          {frozenDec.gt(0) ? (
+                            <div className="mb-1 tabular-nums text-foreground">
+                              {locale === 'en-US'
+                                ? `In-flight frozen: ${formatComputeAmount(frozenDec, billingDisplay, locale)}`
+                                : `生成任务预冻结中：${formatComputeAmount(frozenDec, billingDisplay, locale)}`}
+                            </div>
+                          ) : null}
+                          {billingDisplay.mode === 'credits' ? (
+                            <span className="rounded-md bg-foreground/[0.06] px-2.5 py-1 tabular-nums">
+                              {locale === 'en-US'
+                                ? `1 CNY = ${billingDisplay.creditsPerYuan} Credits`
+                                : `换算基准：¥1 = ${billingDisplay.creditsPerYuan} 积分`}
+                            </span>
+                          ) : null}
+                        </div>
+                      </section>
+
+                      <div className="grid gap-4 sm:grid-cols-3">
+                        {packs.map((pk) => {
+                          const lockedByTier = tierLevel < pk.min_tier_level;
+                          const baseDec = toDecimal(pk.amount_yuan);
+                          const bonusDec = toDecimal(pk.bonus_yuan);
+                          const totalDec = baseDec.add(bonusDec);
+
+                          return (
+                            <div
+                              key={pk.code}
+                              className="flex flex-col justify-between rounded-xl border border-border/70 p-5"
+                            >
+                              <div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-sm font-semibold">{pk.name}</span>
+                                  {bonusDec.gt(0) ? (
+                                    <span className="rounded-md bg-foreground/[0.07] px-2 py-0.5 text-xs text-foreground">
+                                      {`赠 +${formatComputeAmount(bonusDec, billingDisplay, locale)}`}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="mt-3 text-2xl font-semibold tabular-nums">
+                                  {formatComputeAmount(totalDec, billingDisplay, locale, {
+                                    withUnit: billingDisplay.mode === 'cny',
+                                    maxDecimals: 2,
+                                  })}
+                                  {billingDisplay.mode === 'credits' ? (
+                                    <span className="ml-1 text-xs font-normal text-muted-foreground">
+                                      {computeUnitText(billingDisplay, locale)}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="mt-1.5 text-xs text-muted-foreground">
+                                  {`到账不过期 · 售价 ${formatCashYuan(pk.price_yuan)}`}
+                                </div>
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={lockedByTier ? 'outline' : 'default'}
+                                className="mt-5 w-full"
+                                disabled={busy || lockedByTier}
+                                onClick={async () => {
+                                  setBusy(true);
+                                  try {
+                                    await purchase('credit_pack', pk.code);
+                                    toast.success(`已充值 ${pk.name}`);
+                                  } catch (err) {
+                                    toast.error(err instanceof Error ? err.message : String(err));
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                              >
+                                {lockedByTier
+                                  ? locale === 'en-US'
+                                    ? 'Members Only'
+                                    : '需开通会员解锁'
+                                  : locale === 'en-US'
+                                    ? 'Purchase'
+                                    : '立即购买'}
+                              </Button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <section className="rounded-xl border border-border/70 p-5">
+                        <div className="mb-3 text-sm font-semibold">
+                          {locale === 'en-US' ? 'Redeem Code / Gift Key' : '兑换码 / 卡密激活'}
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <Sparkles className="size-4 shrink-0 text-muted-foreground" />
+                          <Input
+                            value={redeemInput}
+                            onChange={(e) => setRedeemInput(e.target.value)}
+                            placeholder={haloT(locale, 'modal.redeemPlaceholder')}
+                          />
+                          <Button
+                            type="button"
+                            disabled={busy || !redeemInput.trim()}
+                            onClick={async () => {
+                              setBusy(true);
+                              try {
+                                await redeem(redeemInput.trim());
+                                setRedeemInput('');
+                                toast.success(locale === 'en-US' ? 'Code redeemed' : '兑换成功');
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : String(err));
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            {haloT(locale, 'modal.redeemBtn')}
+                          </Button>
+                        </div>
+                      </section>
+                    </div>
+                  ) : null}
+
+                  {/* 3. 会员权益 */}
+                  {currentTabMeta.id === 'benefits' ? (
+                    <div className="space-y-5">
+                      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/70 p-5">
+                        <div>
+                          <div className="text-sm font-semibold">
+                            {locale === 'en-US'
+                              ? `Current Tier: ${tierLabel(locale, planCode)}`
+                              : `当前生效等级：${tierLabel(locale, planCode)}`}
+                          </div>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {locale === 'en-US'
+                              ? 'Commercial privileges verified offline via Ed25519 hardware signature. Configure channels and MCP inside Settings.'
+                              : '以下权益经本机 Ed25519 硬件签名实时核验；具体渠道密钥与外部 MCP 连接请在「设置」面板中配置。'}
+                          </p>
+                        </div>
+                        {planCode !== 'lifetime' ? (
+                          <Button type="button" size="sm" onClick={() => setTab('plans')}>
+                            {locale === 'en-US' ? 'Upgrade Plan' : '升级会员等级'}
+                          </Button>
+                        ) : null}
+                      </section>
+
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="flex flex-col justify-between rounded-xl border border-border/70 p-5">
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-semibold">
+                                {locale === 'en-US' ? 'Custom BYOK Channels' : '自定义模型渠道 (BYOK)'}
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                                {entitlements.byok_enabled ? (
+                                  <>
+                                    <Check className="size-3.5 text-emerald-500" />
+                                    <span>{locale === 'en-US' ? 'Unlocked' : '已解锁'}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Lock className="size-3.5" />
+                                    <span>{locale === 'en-US' ? 'Pro+' : '需升级解锁'}</span>
+                                  </>
+                                )}
+                              </span>
+                            </div>
+                            <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                              {locale === 'en-US'
+                                ? 'Connect your own API keys and call scripts directly without spending platform balance.'
+                                : '接入自有 API Key 与模型调用脚本，本机直连生成不消耗平台算力余额。'}
+                            </p>
+                          </div>
+                          <div className="mt-4">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => jumpToSettingsTab('builtin:channels')}
+                            >
+                              <span>{locale === 'en-US' ? 'Configure in Settings' : '前往设置配置渠道'}</span>
+                              <ArrowUpRight className="size-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col justify-between rounded-xl border border-border/70 p-5">
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-semibold">
+                                {locale === 'en-US' ? 'Local MCP & halo CLI' : '本机 MCP 与 halo CLI'}
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                                {entitlements.mcp_enabled && entitlements.cli_enabled ? (
+                                  <>
+                                    <Check className="size-3.5 text-emerald-500" />
+                                    <span>{locale === 'en-US' ? 'Enabled' : '已启用'}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Lock className="size-3.5" />
+                                    <span>{locale === 'en-US' ? 'Restricted' : '受限'}</span>
+                                  </>
+                                )}
+                              </span>
+                            </div>
+                            <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                              {locale === 'en-US'
+                                ? 'Allow Cursor, Claude Code, and the native Go halo CLI to orchestrate canvas nodes.'
+                                : '允许外部 AI 编程助手（Cursor、Claude Code）及原生 halo CLI 操控当前无限画布。'}
+                            </p>
+                          </div>
+                          <div className="mt-4">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => jumpToSettingsTab('builtin:external-agent')}
+                            >
+                              <span>{locale === 'en-US' ? 'Open MCP Settings' : '前往设置接入 MCP'}</span>
+                              <ArrowUpRight className="size-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-border/70 p-5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold">
+                              {locale === 'en-US' ? 'Watermark-Free Export' : '成片导出免品牌水印'}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                              {entitlements.watermark_free ? (
+                                <>
+                                  <Check className="size-3.5 text-emerald-500" />
+                                  <span>{locale === 'en-US' ? 'Unlocked' : '已解锁'}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Lock className="size-3.5" />
+                                  <span>{locale === 'en-US' ? 'Standard' : '含品牌角标'}</span>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                          <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                            {entitlements.watermark_free
+                              ? '本地 FFmpeg 合成与高分图片导出均为纯净商业无水印原片。'
+                              : '升级任意付费会员或永久授权版后，导出视频与图片自动去除品牌水印。'}
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl border border-border/70 p-5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold">
+                              {locale === 'en-US' ? 'Pool Slots & Cloud Sync' : '并发配额与云端同步'}
+                            </span>
+                            <span className="text-xs font-medium tabular-nums text-muted-foreground">
+                              {`${entitlements.cloud_sync_mb} MB`}
+                            </span>
+                          </div>
+                          <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                            {`账号池上限：Muse ${entitlements.max_byok_muse_slots} 席 · 豆包 ${entitlements.max_byok_doubao_slots} 席 · 最大并发 ${entitlements.max_concurrency} 路；支持画布轻量拓扑 JSON 与缩略图云备份。`}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* 4. 账号设备 */}
+                  {currentTabMeta.id === 'account' ? (
+                    <div className="space-y-6">
+                      <section className="rounded-xl border border-border/70 p-5 sm:p-6">
+                        <div className="flex flex-wrap items-center justify-between gap-4">
+                          <div>
+                            <div className="text-sm font-semibold">
+                              {signedIn
+                                ? locale === 'en-US'
+                                  ? `Signed in as ${accountName}`
+                                  : `当前登录账号：${accountName}`
+                                : locale === 'en-US'
+                                  ? 'Sign in to HaloCanvas'
+                                  : '登录哈喽画布账号'}
+                            </div>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {locale === 'en-US'
+                                ? 'Sync membership entitlements, unified wallet balance, and lightweight canvas backups.'
+                                : '登录后自动同步会员权益证书、单钱包算力余额与轻量画布拓扑云备份。'}
+                            </p>
+                          </div>
+
+                          {signedIn ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                void logout().then(() =>
+                                  toast.success(locale === 'en-US' ? 'Signed out' : '已退出登录'),
+                                );
+                              }}
+                            >
+                              <LogOut className="size-4" />
+                              <span>{locale === 'en-US' ? 'Sign Out' : '退出登录'}</span>
+                            </Button>
+                          ) : null}
+                        </div>
+                      </section>
+
+                      <section className="rounded-xl border border-border/70 p-5 sm:p-6">
+                        <div className="flex flex-wrap items-center justify-between gap-4">
+                          <div className="flex items-center gap-2.5">
+                            <Laptop className="size-4 text-muted-foreground" />
+                            <span className="text-sm font-semibold">
+                              {locale === 'en-US' ? 'Bound Hardware Device' : '本机硬件设备绑定'}
+                            </span>
+                          </div>
+                          <span className="rounded-md bg-foreground/[0.06] px-2.5 py-0.5 text-xs tabular-nums text-muted-foreground">
+                            {locale === 'en-US'
+                              ? `Quota: ${entitlements.max_devices} devices · ${entitlements.max_device_rebinds} rebinds/yr`
+                              : `设备上限 ${entitlements.max_devices} 台 · 可换绑 ${entitlements.max_device_rebinds} 次`}
+                          </span>
+                        </div>
+                        <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                          {locale === 'en-US'
+                            ? 'Entitlement token is cryptographically bound to this device fingerprint for offline startup & BYOK verification.'
+                            : '会员权益证书与当前电脑硬件指纹加密绑定，断网启动客户端时仍可离线校验永久版与订阅权益。'}
+                        </p>
+                        <div className="mt-4 rounded-lg border border-border/70 bg-foreground/[0.025] px-3.5 py-2.5 font-mono text-xs text-muted-foreground">
+                          {deviceFp || '读取本机硬件指纹中…'}
+                        </div>
+                      </section>
+                    </div>
+                  ) : null}
                 </div>
-
-                {authMode === 'password' ? (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Input
-                      className="max-w-xs"
-                      placeholder="11 位手机号"
-                      value={phoneInput}
-                      onChange={(e) => setPhoneInput(e.target.value)}
-                    />
-                    <Input
-                      className="max-w-xs"
-                      type="password"
-                      placeholder="登录密码"
-                      value={passwordInput}
-                      onChange={(e) => setPasswordInput(e.target.value)}
-                    />
-                    <Button
-                      type="button"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          await login(phoneInput, passwordInput);
-                          toast.success('手机号账号已登录并完成本机 Ed25519 权益验签');
-                        } catch (err) {
-                          toast.error(err instanceof Error ? err.message : String(err));
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      登录云账号
-                    </Button>
-                  </div>
-                ) : null}
-
-                {authMode === 'sms' ? (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Input
-                      className="max-w-xs"
-                      placeholder="11 位手机号"
-                      value={phoneInput}
-                      onChange={(e) => setPhoneInput(e.target.value)}
-                    />
-                    <Input
-                      className="max-w-[140px]"
-                      placeholder="6 位短信验证码"
-                      value={smsCodeInput}
-                      onChange={(e) => setSmsCodeInput(e.target.value)}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          const sec = await sendSmsCode(phoneInput);
-                          toast.success(`验证码已发送（${sec}s 后可重发）`);
-                        } catch (err) {
-                          toast.error(err instanceof Error ? err.message : String(err));
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      获取验证码
-                    </Button>
-                    <Button
-                      type="button"
-                      disabled={busy || !smsCodeInput.trim()}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          await loginBySms(phoneInput, smsCodeInput.trim());
-                          toast.success('短信验证码登录成功并完成权益验签');
-                        } catch (err) {
-                          toast.error(err instanceof Error ? err.message : String(err));
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      短信登录
-                    </Button>
-                  </div>
-                ) : null}
-
-                {authMode === 'wechat' ? (
-                  <div className="mt-3 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        disabled={busy}
-                        onClick={async () => {
-                          setBusy(true);
-                          try {
-                            const url = await fetchWeChatQrUrl();
-                            setWechatUrl(url);
-                            window.open(url, '_blank', 'noopener,noreferrer');
-                          } catch (err) {
-                            toast.error(err instanceof Error ? err.message : String(err));
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      >
-                        获取微信开放平台扫码授权
-                      </Button>
-                      <span className="text-xs text-muted-foreground">
-                        扫码后自动关联或引导绑定手机号主键账号
-                      </span>
-                    </div>
-                    {wechatUrl ? (
-                      <div className="truncate text-xs text-muted-foreground">授权链接：{wechatUrl}</div>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                <div className="mt-2 text-xs text-muted-foreground">
-                  硬件指纹：{deviceFp || 'initializing...'} · 本地 MCP：{mcpEndpoint}
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {(['cursor_mcp', 'claude_mcp', 'halo_skill'] as const).map((target) => (
-                  <Button
-                    key={target}
-                    type="button"
-                    variant="outline"
-                    onClick={async () => {
-                      try {
-                        const p = await installIntegration(target);
-                        toast.success(`已写入：${p}`);
-                      } catch (err) {
-                        toast.error(err instanceof Error ? err.message : String(err));
-                      }
-                    }}
-                  >
-                    <Terminal className="mr-1.5 size-4" />
-                    {haloT(
-                      locale,
-                      target === 'cursor_mcp'
-                        ? 'modal.installCursor'
-                        : target === 'claude_mcp'
-                          ? 'modal.installClaude'
-                          : 'modal.installSkill',
-                    )}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </Dialog.Content>
+              </Tabs.Content>
+            </Tabs.Root>
+          </Dialog.Content>
+        </Dialog.Overlay>
       </Dialog.Portal>
     </Dialog.Root>
   );

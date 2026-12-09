@@ -1,11 +1,9 @@
-import { Bot, CircleAlert, Download, HardDrive, MessageSquareText, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, Upload, X } from "lucide-react";
+import { CircleAlert, Download, HardDrive, Lock, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, Terminal, Upload, X } from "lucide-react";
 import { Dialog, Tabs } from "radix-ui";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
-import { layouts, themes } from "@infinite-canvas/plugin-sdk/builtin";
-import { applicationBinding, pluginRegistry } from "@workbench/lib/plugins/registry";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { network } from "@workbench/services/network/runtime";
@@ -21,19 +19,17 @@ import { ConfigLocalStorage } from "./config-local-storage";
 import { ConfigObjectStorage } from "./config-object-storage";
 import { ConfigPlugins } from "./config-plugins";
 import { ConfigPreferences } from "./config-preferences";
-import { ConfigPromptSources } from "./config-prompt-sources";
 import styles from "./app-config-modal.module.css";
 
 type SettingsTab = { id: string; title: string; icon: ReactNode; page?: boolean; hidden?: boolean; Content: (props: { signal: AbortSignal }) => ReactNode };
 const allTabs: SettingsTab[] = [
-    { id: "builtin:channels", title: "渠道", icon: <SlidersHorizontal className="size-[18px]" />, page: true, Content: ConfigChannels },
-    { id: "builtin:external-agent", title: "Agent配置", icon: <Bot className="size-[18px]" />, Content: ConfigExternalAgent },
-    { id: "builtin:plugins", title: "插件", icon: <Puzzle className="size-[18px]" />, page: true, Content: ConfigPlugins },
-    { id: "builtin:appearance", title: "外观", icon: <Palette className="size-[18px]" />, Content: ConfigAppearance },
-    { id: "builtin:local-proxy", title: "本地代理", icon: <Network className="size-[18px]" />, hidden: network.kind !== "browser", Content: ConfigLocalProxy },
-    { id: "builtin:object-storage", title: "对象存储", icon: <Server className="size-[18px]" />, Content: ConfigObjectStorage },
+    { id: "builtin:channels", title: "模型渠道", icon: <SlidersHorizontal className="size-[18px]" />, page: true, Content: ConfigChannels },
+    { id: "builtin:external-agent", title: "MCP 接入", icon: <Terminal className="size-[18px]" />, Content: ConfigExternalAgent },
+    { id: "builtin:plugins", title: "插件管理", icon: <Puzzle className="size-[18px]" />, page: true, Content: ConfigPlugins },
+    { id: "builtin:appearance", title: "界面外观", icon: <Palette className="size-[18px]" />, Content: ConfigAppearance },
     { id: "builtin:preferences", title: "偏好设置", icon: <Settings2 className="size-[18px]" />, Content: ConfigPreferences },
-    { id: "builtin:prompt-sources", title: "提示词来源", icon: <MessageSquareText className="size-[18px]" />, Content: ConfigPromptSources },
+    { id: "builtin:local-proxy", title: "本地代理", icon: <Network className="size-[18px]" />, hidden: network.kind !== "browser", Content: ConfigLocalProxy },
+    { id: "builtin:object-storage", title: "对象存储", icon: <Server className="size-[18px]" />, hidden: true, Content: ConfigObjectStorage },
     { id: "builtin:local-storage", title: "本地存储", icon: <HardDrive className="size-[18px]" />, Content: ConfigLocalStorage },
 ].filter((tab) => !tab.hidden);
 
@@ -45,8 +41,7 @@ function AppConfigPanel() {
     const config = useConfigStore((state) => state.config);
     const configModel = useConfigStore((state) => state.configModel);
     usePluginStore((state) => state.revision);
-    const appearanceEmpty = !pluginRegistry.query(themes, applicationBinding).length && !pluginRegistry.query(layouts, applicationBinding).length;
-    const appTabs = allTabs.filter((tab) => tab.id !== "builtin:appearance" || !appearanceEmpty);
+    const appTabs = allTabs;
     const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs[0];
     const activeId = current.id;
     useLayoutEffect(() => {
@@ -102,14 +97,40 @@ function AppConfigPanel() {
                     {tab.icon}<span className="sr-only sm:not-sr-only">{tab.title}</span>
                 </Tabs.Trigger>)}
             </Tabs.List>
-            <div className="mt-4 shrink-0 border-t border-(--channel-line) pt-3">
-                <div className="grid grid-cols-2 sm:gap-1">
-                    <Button type="button" variant="ghost" className="h-9 min-w-0 px-1 sm:px-2" title="导入配置" aria-label="导入配置" onClick={() => configInputRef.current?.click()}><Upload aria-hidden className="size-4" /><span className="hidden sm:inline">导入</span></Button>
-                    <Button type="button" variant="ghost" className="h-9 min-w-0 px-1 sm:px-2" title="导出配置" aria-label="导出配置" onClick={() => {
-                        void exportAppConfig().catch(() => { if (view && !view.scope.signal.aborted) toast.error("配置导出失败，请重试", workbenchMessageOptions.error); });
-                    }}><Download aria-hidden className="size-4" /><span className="hidden sm:inline">导出</span></Button>
+            <div className="mt-3 shrink-0 pt-1">
+                <div className="flex flex-col gap-1 rounded-xl border border-(--channel-line) bg-foreground/[0.02] p-1 sm:flex-row sm:items-center sm:gap-0">
+                    <button
+                        type="button"
+                        title="导入配置"
+                        aria-label="导入配置"
+                        onClick={() => configInputRef.current?.click()}
+                        className="flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-(--channel-secondary) transition-colors outline-none hover:bg-(--settings-hover) hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                    >
+                        <Upload aria-hidden className="size-3.5 shrink-0" />
+                        <span className="hidden sm:inline">导入</span>
+                    </button>
+                    <span aria-hidden className="mx-0.5 hidden h-3.5 w-px shrink-0 bg-(--channel-line) sm:block" />
+                    <button
+                        type="button"
+                        title="导出配置（含 API 密钥，请妥善保管）"
+                        aria-label="导出配置"
+                        onClick={() => {
+                            void exportAppConfig().catch(() => {
+                                if (view && !view.scope.signal.aborted) {
+                                    toast.error("配置导出失败，请重试", workbenchMessageOptions.error);
+                                }
+                            });
+                        }}
+                        className="flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-(--channel-secondary) transition-colors outline-none hover:bg-(--settings-hover) hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                    >
+                        <Download aria-hidden className="size-3.5 shrink-0" />
+                        <span className="hidden sm:inline">导出</span>
+                    </button>
                 </div>
-                <p className="m-0 hidden pt-2 text-center text-xs leading-5 whitespace-nowrap text-(--channel-tertiary) sm:block">含密钥，请妥善保管</p>
+                <p className="m-0 hidden items-center justify-center gap-1 pt-2 text-xs leading-4 whitespace-nowrap text-(--channel-tertiary) sm:flex">
+                    <Lock aria-hidden className="size-3 shrink-0 opacity-75" />
+                    <span>含密钥，请妥善保管</span>
+                </p>
             </div>
         </div>
         <Tabs.Content key={activeId} value={activeId} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -145,8 +166,8 @@ export function AppConfigModal({ noticeOpen }: { noticeOpen: boolean }) {
         clearPromptContinue();
     }}>
         <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-[1000] flex items-center justify-center overflow-y-auto bg-black/45 px-2">
-                <Dialog.Content ref={dialog} aria-describedby={undefined} className={`${styles.settings} ${styles.channels} workbench-dialog relative w-full max-w-[1320px] rounded-2xl bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) outline-none`}
+            <Dialog.Overlay className="fixed inset-0 z-[1000] flex items-center justify-center overflow-y-auto bg-black/55 px-3 backdrop-blur-[2px]">
+                <Dialog.Content ref={dialog} aria-describedby={undefined} className={`${styles.settings} ${styles.channels} workbench-dialog relative w-full max-w-[1280px] overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) outline-none`}
                     onOpenAutoFocus={() => { if (document.activeElement instanceof HTMLElement && !dialog.current?.contains(document.activeElement)) returnFocus.current = document.activeElement; }}
                     onCloseAutoFocus={(event) => {
                         event.preventDefault();

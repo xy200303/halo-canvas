@@ -7,7 +7,7 @@ import { channelsSchema, type ModelChannel } from "@infinite-canvas/shared/chann
 import { taskSubmissionSchema, localModelRequestSchema, modelErrorMessages, ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
-import { findChannelGroup, publicChannels, saveChannels } from "../models/channels.js";
+import { findChannelGroup, listMergedPublicChannels, saveChannels } from "../models/channels.js";
 import { executeModel } from "../models/execute.js";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { ModelTasks, modelErrorInfo } from "../models/tasks.js";
@@ -62,9 +62,8 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
         await tasks.cancel(req.params.taskId);
         res.sendStatus(204);
     });
-    app.get("/api/channels", async (req, res) => {
-        const saved = await storage.read<ModelChannel[]>("privateChannels", "channels");
-        res.json(saved?.value ? { channels: publicChannels(saved.value) } : null);
+    app.get("/api/channels", async (_req, res) => {
+        res.json(await listMergedPublicChannels(storage));
     });
     app.put("/api/channels", async (req, res) => {
         const input = z.object({ channels: channelsSchema, clientId: z.string() }).safeParse(req.body);

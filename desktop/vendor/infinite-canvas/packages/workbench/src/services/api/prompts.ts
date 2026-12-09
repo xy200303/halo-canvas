@@ -1,15 +1,13 @@
 import { appDatabase } from "@workbench/utils/indexed-db";
 import localforage from "localforage";
 
-import { runPromptSource, type RawPrompt } from "./prompt-source-runtime";
-import { usePromptSourceStore } from "@workbench/stores/use-prompt-source-store";
-
-import type { PromptSource } from "./prompt-source-presets";
+import type { RawPrompt } from "./prompt-source-runtime";
 
 export type Prompt = RawPrompt & {
     sourceId: string;
     category: string;
     githubUrl: string;
+    mediaType?: string;
 };
 
 export const ALL_PROMPTS_OPTION = "all";
@@ -40,184 +38,167 @@ export type PromptSourceRefreshSummary = {
     failureCount: number;
 };
 
-type SourceCache = PromptSourceStatus & {
+type CloudPromptFeedCache = {
     items: Prompt[];
+    categories: string[];
     fetchedAt: number;
-    signature: string;
+    lastSuccessAt: string;
 };
 
-const cacheTtlMs = 1000 * 60 * 60;
-const refreshFailure = "提示词来源更新失败，请检查来源地址后重试。";
+const CLOUD_CACHE_KEY = "halocanvas:cloud-prompt-feed:v1";
+const CACHE_TTL_MS = 1000 * 60 * 5;
 const promptCacheStore = localforage.createInstance({ name: appDatabase, storeName: "prompt_cache" });
-const loadingSources = new Map<PromptSource, Promise<PromptSourceRefreshResult | null>>();
-let refreshQueue = Promise.resolve();
+let inflightFeed: Promise<CloudPromptFeedCache> | null = null;
 
-function enabledSources() {
-    return usePromptSourceStore.getState().sources.filter((source) => source.enabled);
-}
-
-function cacheKey(sourceId: string) {
-    return `prompt-source:${sourceId}`;
-}
-
-function sourceSignature(source: PromptSource) {
-    return JSON.stringify([source.name, source.url, source.homepage]);
-}
-
-function withSourceMeta(source: PromptSource, items: RawPrompt[]): Prompt[] {
-    return items.map((item) => ({
-        ...item,
+async function pullCloudPromptFeed(): Promise<CloudPromptFeedCache> {
+    const resp = await fetch("/api/halo/prompts/feed");
+    const json = (await resp.json()) as {
+        ok?: boolean;
+        message?: string;
+        data?: {
+            items?: Array<Partial<Prompt>>;
+            categories?: string[];
+        };
+    };
+    if (!resp.ok || !json.ok || !json.data) {
+        throw new Error(json.message || "获取云端提示词库失败");
+    }
+    const items: Prompt[] = (json.data.items ?? []).map((item, idx) => ({
+        id: item.id || `cloud-prompt-${idx}`,
+        title: item.title || "精选提示词",
+        prompt: item.prompt || "",
         description: item.description || "",
+        tags: Array.isArray(item.tags) ? item.tags : [],
         referenceImageUrls: Array.isArray(item.referenceImageUrls) ? item.referenceImageUrls : [],
-        sourceId: source.id,
-        category: source.name,
-        githubUrl: item.sourceUrl || source.homepage,
+        sourceId: item.sourceId || "halo-cloud",
+        category: item.category || "官方精选",
+        githubUrl: item.githubUrl || "",
+        mediaType: item.mediaType,
+        createdAt: item.createdAt,
     }));
+    const categories =
+        Array.isArray(json.data.categories) && json.data.categories.length > 0
+            ? json.data.categories
+            : Array.from(new Set(items.map((it) => it.category).filter(Boolean)));
+    const fetchedAt = Date.now();
+    const record: CloudPromptFeedCache = {
+        items,
+        categories,
+        fetchedAt,
+        lastSuccessAt: new Date(fetchedAt).toISOString(),
+    };
+    await promptCacheStore.setItem(CLOUD_CACHE_KEY, record);
+    return record;
 }
 
-async function readSourceCache(source: PromptSource) {
-    const cache = await promptCacheStore.getItem<SourceCache>(cacheKey(source.id));
-    return cache?.signature === sourceSignature(source) ? cache : null;
-}
-
-async function refreshSourceRecord(source: PromptSource): Promise<PromptSourceRefreshResult | null> {
-    if (!usePromptSourceStore.getState().sources.includes(source)) return null;
-    const request = new AbortController();
-    const unsubscribe = usePromptSourceStore.subscribe(({ sources }) => {
-        if (!sources.includes(source)) request.abort();
-    });
-    try {
-        const previous = await readSourceCache(source);
-        if (request.signal.aborted) return null;
-        let items: Prompt[];
-        let fetchedAt: number;
-        let lastSuccessAt: string;
-        let lastError = "";
-        try {
-            items = withSourceMeta(source, await runPromptSource(source, { signal: request.signal }));
-            fetchedAt = Date.now();
-            lastSuccessAt = new Date(fetchedAt).toISOString();
-        } catch (error) {
-            if (request.signal.aborted) return null;
-            console.error("[prompts] refresh source", error);
-            items = previous?.items ?? [];
-            fetchedAt = previous?.fetchedAt ?? 0;
-            lastSuccessAt = previous?.lastSuccessAt ?? "";
-            lastError = refreshFailure;
+async function getCloudFeed(forceRefresh = false): Promise<CloudPromptFeedCache> {
+    if (!forceRefresh) {
+        const cached = await promptCacheStore.getItem<CloudPromptFeedCache>(CLOUD_CACHE_KEY);
+        if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
+            return cached;
         }
-        if (request.signal.aborted) return null;
-        const cache: SourceCache = { sourceId: source.id, items, count: items.length, lastSuccessAt, fetchedAt, lastError, signature: sourceSignature(source) };
-        await promptCacheStore.setItem(cacheKey(source.id), cache);
-        return request.signal.aborted ? null : { sourceId: source.id, sourceName: source.name, count: items.length, lastSuccessAt, lastError, success: !lastError };
-    } finally {
-        unsubscribe();
-    }
-}
-
-function getOrStartRefresh(source: PromptSource) {
-    const current = loadingSources.get(source);
-    if (current) return current;
-    // 手动刷新、定时刷新和缓存更新共用队列，为本地数据与画布连接留出通道。
-    const loading = refreshQueue.then(() => refreshSourceRecord(source)).finally(() => loadingSources.delete(source));
-    refreshQueue = loading.then(() => undefined, () => undefined);
-    loadingSources.set(source, loading);
-    return loading;
-}
-
-async function getSourcePrompts(source: PromptSource): Promise<Prompt[]> {
-    const cached = await readSourceCache(source);
-    if (!usePromptSourceStore.getState().sources.includes(source)) return [];
-    if (cached) {
-        const stale = Date.now() - cached.fetchedAt >= cacheTtlMs;
-        if (stale) void getOrStartRefresh(source).catch(() => undefined);
-        return withSourceMeta(source, cached.items);
-    }
-    const result = await getOrStartRefresh(source);
-    if (!result) return [];
-    if (!result.success) throw new Error(result.lastError);
-    const latest = await readSourceCache(source);
-    return usePromptSourceStore.getState().sources.includes(source) ? latest?.items ?? [] : [];
-}
-
-async function getAllPrompts(): Promise<Prompt[]> {
-    const settled = await Promise.all(
-        enabledSources().map(async (source) => {
-            try {
-                return await getSourcePrompts(source);
-            } catch {
-                return [];
+        if (cached) {
+            if (!inflightFeed) {
+                inflightFeed = pullCloudPromptFeed().finally(() => {
+                    inflightFeed = null;
+                });
             }
-        }),
-    );
-    return settled.flat();
+            void inflightFeed.catch(() => undefined);
+            return cached;
+        }
+    }
+
+    if (!inflightFeed) {
+        inflightFeed = pullCloudPromptFeed().finally(() => {
+            inflightFeed = null;
+        });
+    }
+    try {
+        return await inflightFeed;
+    } catch (error) {
+        const fallback = await promptCacheStore.getItem<CloudPromptFeedCache>(CLOUD_CACHE_KEY);
+        if (fallback) return fallback;
+        throw error;
+    }
 }
 
-export async function fetchPrompts({ keyword = "", tag = [], category = ALL_PROMPTS_OPTION, page = 1, pageSize = 20 }: { keyword?: string; tag?: string[]; category?: string; page?: number; pageSize?: number } = {}) {
-    const items = await getAllPrompts();
+export async function fetchPrompts({
+    keyword = "",
+    tag = [],
+    category = ALL_PROMPTS_OPTION,
+    page = 1,
+    pageSize = 20,
+}: {
+    keyword?: string;
+    tag?: string[];
+    category?: string;
+    page?: number;
+    pageSize?: number;
+} = {}): Promise<PromptListResponse> {
+    const feed = await getCloudFeed(false);
     const normalizedKeyword = keyword.trim().toLowerCase();
     const normalizedPage = Math.max(1, page);
     const normalizedPageSize = Math.max(1, Math.min(100, pageSize));
-    const withoutTagFilter = filterPrompts(items, { keyword: normalizedKeyword, category, tags: [] });
-    const filtered = filterPrompts(items, { keyword: normalizedKeyword, category, tags: tag });
-    const categories = enabledSources().map((source) => source.name);
+    const withoutTagFilter = filterPrompts(feed.items, { keyword: normalizedKeyword, category, tags: [] });
+    const filtered = filterPrompts(feed.items, { keyword: normalizedKeyword, category, tags: tag });
 
     return {
         items: filtered.slice((normalizedPage - 1) * normalizedPageSize, normalizedPage * normalizedPageSize),
         tags: collectTags(withoutTagFilter),
-        categories,
+        categories: feed.categories,
         total: filtered.length,
     };
 }
 
 export async function fetchSourcePrompts(sourceId: string): Promise<Prompt[]> {
-    const source = usePromptSourceStore.getState().sources.find((item) => item.id === sourceId);
-    if (!source) throw new Error("提示词来源不存在");
-    return getSourcePrompts(source);
+    const feed = await getCloudFeed(false);
+    return feed.items.filter((it) => it.sourceId === sourceId);
 }
 
 export async function refreshSource(sourceId: string): Promise<PromptSourceRefreshResult> {
-    const source = usePromptSourceStore.getState().sources.find((item) => item.id === sourceId);
-    if (!source) throw new Error("提示词来源不存在");
-    const result = await getOrStartRefresh(source);
-    if (!result) throw new Error("提示词来源已更改，请重新拉取。");
-    if (!result.success) throw new Error(result.lastError);
-    return result;
+    const feed = await getCloudFeed(true);
+    const count = feed.items.filter((it) => it.sourceId === sourceId).length;
+    return {
+        sourceId,
+        sourceName: "云端提示词库",
+        count,
+        lastSuccessAt: feed.lastSuccessAt,
+        lastError: "",
+        success: true,
+    };
 }
 
 export async function refreshAllSources(): Promise<PromptSourceRefreshSummary> {
-    const results = await Promise.all(enabledSources().map(getOrStartRefresh));
-    return summarizeRefresh(results);
+    const feed = await getCloudFeed(true);
+    const result: PromptSourceRefreshResult = {
+        sourceId: "halo-cloud",
+        sourceName: "哈喽云端统一词库",
+        count: feed.items.length,
+        lastSuccessAt: feed.lastSuccessAt,
+        lastError: "",
+        success: true,
+    };
+    return {
+        results: [result],
+        total: feed.items.length,
+        successCount: 1,
+        failureCount: 0,
+    };
 }
 
-export async function refreshDueSources(maxAgeMs: number): Promise<PromptSourceRefreshSummary> {
-    const sources = await Promise.all(
-        enabledSources().map(async (source) => {
-            const cached = await readSourceCache(source);
-            const lastSuccess = cached?.lastSuccessAt ? new Date(cached.lastSuccessAt).getTime() : 0;
-            return !lastSuccess || Boolean(cached?.lastError) || Date.now() - lastSuccess >= maxAgeMs ? source : null;
-        }),
-    );
-    const results = await Promise.all(sources.filter((source): source is PromptSource => Boolean(source)).map(getOrStartRefresh));
-    return summarizeRefresh(results);
+export async function refreshDueSources(_maxAgeMs: number): Promise<PromptSourceRefreshSummary> {
+    return refreshAllSources();
 }
 
 export async function fetchPromptSourceStatuses(): Promise<Record<string, PromptSourceStatus>> {
-    const entries = await Promise.all(
-        usePromptSourceStore.getState().sources.map(async (source) => {
-            const cache = await readSourceCache(source);
-            return [source.id, { sourceId: source.id, count: cache?.items?.length || 0, lastSuccessAt: cache?.lastSuccessAt || "", lastError: cache?.lastError ? refreshFailure : "" }] as const;
-        }),
-    );
-    return Object.fromEntries(entries);
-}
-
-function summarizeRefresh(completed: (PromptSourceRefreshResult | null)[]): PromptSourceRefreshSummary {
-    const results = completed.filter((result) => result !== null);
+    const cached = await promptCacheStore.getItem<CloudPromptFeedCache>(CLOUD_CACHE_KEY);
     return {
-        results,
-        total: results.reduce((total, item) => total + item.count, 0),
-        successCount: results.filter((item) => item.success).length,
-        failureCount: results.filter((item) => !item.success).length,
+        "halo-cloud": {
+            sourceId: "halo-cloud",
+            count: cached?.items.length ?? 0,
+            lastSuccessAt: cached?.lastSuccessAt ?? "",
+            lastError: "",
+        },
     };
 }
 
@@ -226,7 +207,10 @@ function filterPrompts(items: Prompt[], options: { keyword: string; category: st
         if (isActiveOption(options.category) && item.category !== options.category) return false;
         if (options.tags.length && !options.tags.some((tag) => item.tags.includes(tag))) return false;
         if (!options.keyword) return true;
-        return [item.title, item.prompt, item.description, item.category, ...item.tags].join(" ").toLowerCase().includes(options.keyword);
+        return [item.title, item.prompt, item.description, item.category, ...item.tags]
+            .join(" ")
+            .toLowerCase()
+            .includes(options.keyword);
     });
 }
 
@@ -240,5 +224,7 @@ function isActiveOption(value: string) {
 
 export function formatPromptDate(value: string) {
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? "" : new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+    return Number.isNaN(date.getTime())
+        ? ""
+        : new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }

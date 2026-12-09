@@ -13,6 +13,9 @@ import { logger } from "./utils/logger.js";
 
 export type WebHost = { middleware: RequestHandler; close: () => Promise<void> };
 export type LocalWeb = { directory: string } | { create: (http: Server) => Promise<WebHost> };
+export { registerChannelProviderHooks, type ChannelProviderHooks } from "./models/channels.js";
+export { registerPublicMediaUploadHook, type PublicMediaUploadHook } from "./models/execute.js";
+export { registerPluginRegistryHook } from "./plugins/manager.js";
 
 export async function startLocalServer(options: { dataDirectory: string; web: LocalWeb; port: number; skipThirdPartyPlugins?: boolean; mcp?: ServerConfig["mcp"]; extendApp?: (app: import("express").Express, getUrl: () => string) => void }) {
     if ("directory" in options.web) await access(path.join(options.web.directory, "index.html"));

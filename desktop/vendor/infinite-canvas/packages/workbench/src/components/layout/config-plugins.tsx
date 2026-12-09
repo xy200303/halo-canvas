@@ -2,13 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { settings, syncTransports } from "@infinite-canvas/plugin-sdk/builtin";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@infinite-canvas/plugin-sdk/ui/alert-dialog";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Switch } from "@infinite-canvas/plugin-sdk/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@infinite-canvas/plugin-sdk/ui/tabs";
 import { ArrowLeft, ChevronRight, Copy, Download, Puzzle, RefreshCw, Settings2, Trash2, Upload } from "lucide-react";
-import { DEFAULT_PLUGIN_REGISTRY, PLUGIN_PACKAGE_MAX_BYTES, pluginDisplayVersion, getPluginErrorMessage, PluginError, pluginErrorMessages, type InstalledPlugin } from "@infinite-canvas/shared/plugins";
+import { PLUGIN_PACKAGE_MAX_BYTES, pluginDisplayVersion, getPluginErrorMessage, PluginError, pluginErrorMessages, type InstalledPlugin } from "@infinite-canvas/shared/plugins";
 import { installPlugin, installPluginPackage, refreshPlugins, reloadDevelopmentPlugin, setPluginEnabled, uninstallPlugin } from "@workbench/lib/plugins/manager";
 import { plugins as adapter } from "@workbench/services/plugins/runtime";
 import { network } from "@workbench/services/network/runtime";
@@ -26,11 +25,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     const plugins = usePluginStore((state) => state.plugins);
     const states = usePluginStore((state) => state.states);
     const [spec, setSpec] = useState("");
-    const [registry, setRegistry] = useState(DEFAULT_PLUGIN_REGISTRY);
-    const [registryOpen, setRegistryOpen] = useState(false);
     const [page, setPage] = useState("mine");
-    const [sourceRevision, setSourceRevision] = useState(0);
-    const registryEdited = useRef(false);
     const uploadInput = useRef<HTMLInputElement>(null);
     const [busy, setBusy] = useState<Record<string, number>>({});
     const actionSequence = useRef(0);
@@ -41,12 +36,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
     const selected = plugins.find((record) => record.package.infiniteCanvas.id === selectedId);
     useEffect(() => {
         let active = true;
-        void Promise.all([
-            adapter.config().then((config) => {
-                if (active && !signal.aborted && !registryEdited.current) setRegistry(config.registry);
-            }),
-            refreshPlugins(),
-        ]).catch((error) => { if (active && !signal.aborted) setError(getPluginErrorMessage(error)); });
+        void refreshPlugins().catch((error) => { if (active && !signal.aborted) setError(getPluginErrorMessage(error)); });
         return () => { active = false; };
     }, [signal]);
     const run = async (id: string, action: () => Promise<unknown>, success: string) => {
@@ -118,22 +108,8 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
                 <div className="flex items-center gap-1">
                     {page === "mine" && adapter.localDirectory ? <Button variant="ghost" size="sm" onClick={() => void adapter.localDirectory!().then((directory) => copyText(pluginAiPrompt(directory), "已复制，发给你的 AI 助手并补充想要的插件")).catch((reason) => setError(getPluginErrorMessage(reason)))}><Copy className="size-4" />让 AI 帮我写插件</Button> : null}
                     {page === "mine" && adapter.localDirectory ? <Button variant="ghost" size="sm" disabled={Boolean(busy.reload)} onClick={() => void run("reload", refreshPlugins, "已重新加载本地插件")}><RefreshCw className="size-4" />重新加载本地插件</Button> : null}
-                    {page === "install" ? <Button variant="ghost" size="sm" onClick={() => setRegistryOpen(true)}><Settings2 className="size-4" />下载源设置</Button> : null}
                 </div>
             </div>
-        <Dialog open={registryOpen} onOpenChange={setRegistryOpen}>
-            <DialogContent>
-                <DialogHeader>
-                    <DialogTitle>插件下载源</DialogTitle>
-                    <DialogDescription>填写插件列表 index.json 的地址，安装和更新插件都按这个列表下载，一般无需修改。</DialogDescription>
-                </DialogHeader>
-                <Input aria-label="插件下载源" value={registry} disabled={Boolean(busy.registry)} onChange={(event) => { registryEdited.current = true; setRegistry(event.target.value); }} placeholder={DEFAULT_PLUGIN_REGISTRY} />
-                <DialogFooter>
-                    <Button variant="outline" onClick={() => setRegistryOpen(false)}>取消</Button>
-                    <Button disabled={Boolean(busy.registry)} onClick={() => { registryEdited.current = true; void run("registry", async () => { await adapter.configure({ registry }); setSourceRevision((value) => value + 1); setRegistryOpen(false); }, "下载源已保存"); }}>保存</Button>
-                </DialogFooter>
-            </DialogContent>
-        </Dialog>
             {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
             <TabsContent value="mine">
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-4">
@@ -174,7 +150,7 @@ export function ConfigPlugins({ signal }: { signal: AbortSignal }) {
             }} />
             <Button variant="outline" title="支持 .tgz 插件文件，最大 30 MB" disabled={Boolean(busy.install)} onClick={() => uploadInput.current?.click()}><Upload className="size-4" />上传插件包</Button>
         </div>
-                <PluginMarket key={sourceRevision} />
+                <PluginMarket />
             </TabsContent>
         </Tabs>
     </div>;

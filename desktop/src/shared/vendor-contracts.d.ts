@@ -20,6 +20,42 @@ declare module '@infinite-canvas/server' {
     | { directory: string }
     | { create: (http: Server) => Promise<WebHost> };
 
+  export interface ServerModelChannel {
+    id: string;
+    name: string;
+    baseUrl: string;
+    groups: Array<{
+      id: string;
+      name: string;
+      apiKey: string;
+      hasApiKey?: boolean;
+      models: Array<{
+        name: string;
+        capability: 'image' | 'video' | 'text' | 'audio';
+        scriptId?: string;
+      }>;
+    }>;
+  }
+
+  export function registerChannelProviderHooks(hooks: {
+    isAuthenticated?: () => boolean;
+    resolveVirtualChannels?: () => Promise<ServerModelChannel[]>;
+    canUseUserChannels?: (virtualChannels: ServerModelChannel[]) => Promise<boolean>;
+    resolveAllowedUserCapabilities?: (
+      virtualChannels: ServerModelChannel[],
+    ) => Promise<ReadonlySet<string> | 'all'>;
+    validateSaveChannels?: (
+      userChannels: ServerModelChannel[],
+      virtualChannels: ServerModelChannel[],
+    ) => Promise<void>;
+  }): void;
+
+  export function registerPluginRegistryHook(fn: () => string | null): void;
+
+  export function registerPublicMediaUploadHook(
+    fn: ((blob: Blob, signal?: AbortSignal) => Promise<string>) | null,
+  ): void;
+
   export function startLocalServer(options: {
     dataDirectory: string;
     web: LocalWeb;
@@ -183,6 +219,68 @@ declare module '@infinite-canvas/plugin-sdk/ui/input' {
   export const Input: ComponentType<InputProps>;
 }
 
+declare module '@infinite-canvas/plugin-sdk/ui/utils' {
+  export function cn(...inputs: Array<string | false | null | undefined>): string;
+}
+
+declare module '@workbench/components/layout/app-top-bar' {
+  export function AppTopBar(props: { notice?: ReactNode; actions: ReactNode }): ReactNode;
+}
+
+declare module '@workbench/components/layout/user-status-actions' {
+  export function UserStatusActions(props?: {
+    showConfig?: boolean;
+    variant?: 'default' | 'canvas';
+    region?: 'status' | 'canvas-leading';
+    canvasScope?: { signal: AbortSignal };
+  }): ReactNode;
+}
+
+declare module '@workbench/components/canvas/canvas-project-card' {
+  export function CanvasProjectCard(props: {
+    project: {
+      id: string;
+      title: string;
+      createdAt?: string;
+      updatedAt?: string;
+      nodes?: Array<Record<string, unknown>>;
+      connections?: Array<Record<string, unknown>>;
+    };
+  }): ReactNode;
+}
+
+declare module '@workbench/components/canvas/canvas-delete-projects-dialog' {
+  export function CanvasDeleteProjectsDialog(): ReactNode;
+}
+
+declare module '@workbench/lib/greeting' {
+  export function greeting(now?: Date): string;
+}
+
+declare module '@workbench/constant/env' {
+  export const APP_VERSION: string;
+  export function getDocsUrl(): string;
+  export function setDocsUrl(next: string): boolean;
+}
+
+declare module '@workbench/stores/use-create-session-store' {
+  export interface CreateSessionItem {
+    id: string;
+    title: string;
+    count: number;
+    updatedAt?: number;
+  }
+  export interface CreateSessionStoreApi {
+    sessions: CreateSessionItem[];
+    hydrated: boolean;
+    load: () => Promise<void>;
+  }
+  export const useCreateSessionStore: {
+    <T>(selector: (state: CreateSessionStoreApi) => T): T;
+    getState: () => CreateSessionStoreApi;
+  };
+}
+
 declare module '@workbench/lib/plugins/registry' {
   import type { ExtensionPoint } from '@infinite-canvas/plugin-sdk/builtin';
 
@@ -212,7 +310,119 @@ declare module '@infinite-canvas/workbench/constant/navigation-tools' {
     readonly label: string;
     readonly icon: LucideIcon;
   }
+  export interface PluginNavigationEntry {
+    id: string;
+    title: string;
+    to: string;
+    active: boolean;
+    hidden?: boolean;
+    label: ReactNode;
+  }
   export const NavigationContext: Context<readonly NavigationTool[]>;
+  export const NavigationCatalogContext: Context<readonly PluginNavigationEntry[]>;
+}
+
+declare module '@workbench/components/agent/canvas-mcp-bridge' {
+  export function CanvasMcpBridge(): ReactNode;
+}
+
+declare module '@workbench/components/agent/agent-panel' {
+  export function AgentPanel(): ReactNode;
+}
+
+declare module '@workbench/components/layout/app-config-modal' {
+  export function AppConfigModal(props: { noticeOpen?: boolean }): ReactNode;
+}
+
+declare module '@workbench/components/layout/storage-notice' {
+  export function StorageNotice(props: { children: (open: boolean) => ReactNode }): ReactNode;
+}
+
+declare module '@workbench/stores/canvas/use-canvas-store' {
+  export interface CanvasProject {
+    id: string;
+    title: string;
+    createdAt?: string;
+    updatedAt?: string;
+    nodes?: Array<Record<string, unknown>>;
+    connections?: Array<Record<string, unknown>>;
+  }
+  export interface CanvasStoreApi {
+    hydrated: boolean;
+    projects: CanvasProject[];
+    load: () => Promise<void>;
+    createProject: (title?: string) => string;
+    deleteProjects: (ids: string[]) => Promise<void>;
+  }
+  export const useCanvasStore: {
+    <T>(selector: (state: CanvasStoreApi) => T): T;
+    getState: () => CanvasStoreApi;
+  };
+}
+
+declare module '@workbench/stores/use-config-store' {
+  export interface ConfigStoreApi {
+    isConfigOpen: boolean;
+    openConfigDialog: (shouldPromptContinue?: boolean, tab?: string, model?: string) => void;
+    setConfigDialogOpen: (isOpen: boolean) => void;
+  }
+  export const useConfigStore: {
+    <T>(selector: (state: ConfigStoreApi) => T): T;
+    getState: () => ConfigStoreApi;
+  };
+}
+
+declare module '@workbench/stores/use-theme-store' {
+  export type ThemeName = 'light' | 'dark';
+  export interface ThemeStoreApi {
+    theme: ThemeName;
+    setTheme: (theme: ThemeName) => void;
+  }
+  export const useThemeStore: {
+    <T>(selector: (state: ThemeStoreApi) => T): T;
+    getState: () => ThemeStoreApi;
+  };
+}
+
+declare module '@workbench/stores/use-agent-store' {
+  export interface AgentStoreApi {
+    panelOpen: boolean;
+    openPanel: () => void;
+    closePanel: () => void;
+    togglePanel: () => void;
+  }
+  export const useAgentStore: {
+    <T>(selector: (state: AgentStoreApi) => T): T;
+    getState: () => AgentStoreApi;
+  };
+}
+
+declare module '@workbench/stores/use-plugin-store' {
+  export interface PluginStoreState {
+    revision: number;
+  }
+  export const usePluginStore: {
+    <T>(selector: (state: PluginStoreState) => T): T;
+    getState: () => PluginStoreState;
+    setState: (
+      updater: Partial<PluginStoreState> | ((prev: PluginStoreState) => Partial<PluginStoreState>),
+    ) => void;
+  };
+}
+
+declare module '@workbench/hooks/use-plugin-view-scope' {
+  export function usePluginViewScope(viewId: string): { signal: AbortSignal } | null;
+}
+
+declare module '@workbench/lib/plugins/runtime' {
+  import type { ExtensionPoint, PluginPageContribution } from '@infinite-canvas/plugin-sdk/builtin';
+  export function getPluginContributions<T = PluginPageContribution>(
+    point: ExtensionPoint<T>,
+    binding?: { signal: AbortSignal } | null,
+  ): Array<{
+    entry: { id: string; pluginId: string };
+    item: T;
+  }>;
 }
 
 declare module '@infinite-canvas/workbench/components/plugins/plugin-contributions' {

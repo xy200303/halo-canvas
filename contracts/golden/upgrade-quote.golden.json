@@ -1,12 +1,12 @@
 {
   "from_plan_code": "quarterly",
   "to_plan_code": "yearly",
-  "original_fen": 49900,
-  "prorated_credit_fen": 8600,
-  "payable_fen": 41300,
+  "original_yuan": "499.00",
+  "prorated_credit_yuan": "86.00",
+  "payable_yuan": "413.00",
   "unissued_full_cycles": 2,
   "current_cycle_ratio": "0.0000",
   "new_expires_at": "2027-12-07T06:00:00Z",
-  "immediate_grant_credits": 2500,
+  "immediate_grant_yuan": "25.00",
   "max_grant_cycles": 12
 }
