@@ -87,6 +87,83 @@ return { id: created.id };`,
         ),
     },
     {
+        id: "halo-official-tts",
+        name: "哈喽官方云端 · 配音与声音复刻协议",
+        description: "通过哈喽官方云端网关生成多角色口播配音与零样本音色复刻音频。",
+        capability: "audio",
+        source: createCallScriptSource(
+            "audio",
+            String.raw`const { model, prompt, audios, options, utils } = params;
+const speedNum = Number(options?.speed);
+const speed = Number.isFinite(speedNum) && speedNum > 0 ? speedNum : 1;
+const inputAudio = audios && audios.length > 0 ? await utils.toDataUrl(audios[0]) : undefined;
+const createdRes = await utils.http.post("/generations", {
+    model_key: model,
+    media_type: "tts",
+    prompt,
+    ...(options?.voice ? { voice: String(options.voice) } : {}),
+    speed,
+    ...(inputAudio ? { input_audio: inputAudio } : {}),
+});
+const created = createdRes?.data || createdRes;
+if (!created?.id) {
+    throw new Error(createdRes?.message || "云端配音任务创建失败");
+}
+const mediaUrl = await utils.poll(
+    () => utils.http.get("/generations/" + encodeURIComponent(created.id)),
+    (res) => {
+        const task = res?.data || res;
+        if (task?.status === "failed") {
+            throw new Error(task.error_message || "云端配音生成失败");
+        }
+        if (task?.status === "succeeded" && task.result_payload?.media_url) {
+            return task.result_payload.media_url;
+        }
+        return null;
+    },
+    { intervalMs: 800, timeoutMs: 180000 },
+);
+return { url: mediaUrl };`,
+        ),
+    },
+    {
+        id: "halo-official-music",
+        name: "哈喽官方云端 · 配乐与音效协议",
+        description: "通过哈喽官方云端网关生成影视背景配乐与环境音效。",
+        capability: "audio",
+        source: createCallScriptSource(
+            "audio",
+            String.raw`const { model, prompt, options, utils } = params;
+const durNum = Number(options?.seconds || options?.duration_sec);
+const durationSec = Number.isFinite(durNum) && durNum > 0 ? durNum : 30;
+const createdRes = await utils.http.post("/generations", {
+    model_key: model,
+    media_type: "music",
+    prompt,
+    duration_sec: durationSec,
+});
+const created = createdRes?.data || createdRes;
+if (!created?.id) {
+    throw new Error(createdRes?.message || "云端配乐任务创建失败");
+}
+const mediaUrl = await utils.poll(
+    () => utils.http.get("/generations/" + encodeURIComponent(created.id)),
+    (res) => {
+        const task = res?.data || res;
+        if (task?.status === "failed") {
+            throw new Error(task.error_message || "云端配乐生成失败");
+        }
+        if (task?.status === "succeeded" && task.result_payload?.media_url) {
+            return task.result_payload.media_url;
+        }
+        return null;
+    },
+    { intervalMs: 1500, timeoutMs: 300000 },
+);
+return { url: mediaUrl };`,
+        ),
+    },
+    {
         id: "halo-official-audio",
         name: "哈喽官方云端 · 配音与语音协议",
         description: "通过哈喽官方云端网关生成口播配音音频。",

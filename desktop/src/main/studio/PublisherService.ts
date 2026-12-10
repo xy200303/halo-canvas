@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { SqliteCommercialStore } from '../commercial/SqliteCommercialStore';
+import { invokeGatewayModelSse, listGatewayModelsByCapability } from './VoiceCloneService';
 
 export type SocialPlatformId =
   | 'douyin'
@@ -58,9 +59,11 @@ export interface PublishTaskRecord {
 
 export class PublisherService {
   private readonly store: SqliteCommercialStore;
+  private readonly getGatewayUrl?: () => string;
 
-  constructor(store: SqliteCommercialStore) {
+  constructor(store: SqliteCommercialStore, getGatewayUrl?: () => string) {
     this.store = store;
+    this.getGatewayUrl = getGatewayUrl;
   }
 
   private readAccounts(): PublisherAccount[] {
@@ -216,5 +219,113 @@ export class PublisherService {
     target.publishedAt = new Date().toISOString();
     this.writeTasks(tasks);
     return target;
+  }
+
+  /**
+   * Generates real, platform-tailored publish copy & hashtags via the user's active LLM
+   * for Douyin, Xiaohongshu, Bilibili, and WeChat Channels (strictly respecting titleMax / descMax),
+   * paired with official creator center upload URLs.
+   */
+  async generatePlatformPublishKit(input: {
+    projectTitle: string;
+    scriptSummary: string;
+    textModelValue?: string;
+  }): Promise<{
+    usedModel: string;
+    items: Array<{
+      platform: SocialPlatformId;
+      platformName: string;
+      creatorUrl: string;
+      titleMax: number;
+      title: string;
+      description: string;
+      hashtags: string[];
+    }>;
+  }> {
+    if (!this.getGatewayUrl) {
+      throw new Error('本地模型网关未就绪');
+    }
+    const textModels = await listGatewayModelsByCapability(this.getGatewayUrl(), 'text');
+    if (textModels.length === 0) {
+      throw new Error('请先在「设置 → 模型渠道」配置可用的文本大模型后再生成宣发文案');
+    }
+    const target =
+      (input.textModelValue
+        ? textModels.find(
+            (m) => m.value === input.textModelValue || m.model === input.textModelValue,
+          )
+        : undefined) ?? textModels[0];
+
+    const targetIds: SocialPlatformId[] = ['douyin', 'xiaohongshu', 'bilibili', 'channels'];
+    const specs = targetIds
+      .map((id) => PLATFORM_SPECS.find((p) => p.id === id)!)
+      .filter(Boolean);
+
+    const prompt = [
+      '你是资深新媒体短视频运营总监。请根据以下短片工程标题与分镜脚本内容，为 4 个平台定制符合其算法调性与字数上限的发布文案包：',
+      `作品标题：${input.projectTitle || '未命名短片'}`,
+      `分镜与台词摘要：\n${input.scriptSummary || input.projectTitle}`,
+      '',
+      '平台字数硬性约束：',
+      '- douyin（抖音）：标题 <= 28 字（强悬念或痛点钩子），正文简短有互动感，3~5 个热门话题词；',
+      '- xiaohongshu（小红书）：标题 <= 18 字（高审美种草感），正文分段自然真实，4~6 个精准标签；',
+      '- bilibili（B站）：标题 <= 50 字（信息量足、有梗或专业感），正文含看点简介，4~6 个分区标签；',
+      '- channels（微信视频号）：标题 <= 15 字（简洁大气适合社交转发），正文温暖克制，3 个话题词。',
+      '',
+      '请严格只输出 JSON 数组，格式如下（不要包含任何额外解释）：',
+      '[{"platform":"douyin","title":"...","description":"...","hashtags":["话题1","话题2"]}]',
+    ].join('\n');
+
+    const raw = await invokeGatewayModelSse<string>(
+      this.getGatewayUrl(),
+      {
+        action: 'text',
+        call: {
+          groupId: target.groupId,
+          model: target.model,
+          scriptId: target.scriptId,
+        },
+        messages: [{ role: 'user', content: prompt }],
+      },
+      45000,
+    );
+
+    const arrMatch = String(raw || '').match(/\[[\s\S]*\]/);
+    if (!arrMatch) {
+      throw new Error('大模型返回的文案结构无法解析，请重试');
+    }
+    const parsed = JSON.parse(arrMatch[0]) as Array<{
+      platform?: string;
+      title?: string;
+      description?: string;
+      hashtags?: string[];
+    }>;
+
+    const items = specs.map((spec) => {
+      const found = parsed.find((p) => p.platform === spec.id) ?? {};
+      const rawTitle = String(found.title || input.projectTitle || '全新短片发布').trim();
+      const clampedTitle =
+        spec.titleMax > 0 ? Array.from(rawTitle).slice(0, spec.titleMax).join('') : '';
+      const hashtags = (Array.isArray(found.hashtags) ? found.hashtags : [])
+        .map((h) => String(h).replace(/^#/, '').trim())
+        .filter(Boolean)
+        .slice(0, 6);
+      const rawDesc = String(found.description || input.scriptSummary || '').trim();
+      const clampedDesc = Array.from(rawDesc).slice(0, Math.max(80, spec.descMax - 60)).join('');
+      return {
+        platform: spec.id,
+        platformName: spec.name,
+        creatorUrl: spec.creatorUrl,
+        titleMax: spec.titleMax,
+        title: clampedTitle,
+        description: clampedDesc,
+        hashtags,
+      };
+    });
+
+    return {
+      usedModel: `${target.model} (${target.isOfficial ? '哈喽官方云端' : target.channelName})`,
+      items,
+    };
   }
 }

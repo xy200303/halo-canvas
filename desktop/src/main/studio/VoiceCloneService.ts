@@ -389,66 +389,165 @@ export class VoiceCloneService {
   }
 
   /**
-   * Transcribes audio/video speech to text (HaloCanvas Cloud ASR when configured, or local fallback).
+   * Transcribes audio/video speech to text via:
+   * 1) User's configured local BYOK ASR / Whisper channel (`/v1/audio/transcriptions`), or
+   * 2) Live Official Cloud ASR model (`/api/v1/generations` with `media_type: "asr"` + `input_audio` polling),
+   * returning `transcribed: false` cleanly when no ASR channel is configured or video has no speech.
    */
   async transcribeAudio(input: { storageKey?: string; hintText?: string }): Promise<{
     text: string;
     engine: string;
+    transcribed: boolean;
     segments: Array<{ startMs: number; endMs: number; text: string }>;
   }> {
+    if (input.hintText?.trim()) {
+      const manual = input.hintText.trim();
+      return {
+        text: manual,
+        engine: 'manual',
+        transcribed: true,
+        segments: [{ startMs: 0, endMs: 4000, text: manual }],
+      };
+    }
+
+    const audioTrack =
+      input.storageKey && this.ffmpegSvc
+        ? await this.ffmpegSvc.extractAudioForAsr({ storageKey: input.storageKey, collection: 'media' })
+        : null;
+
+    if (!audioTrack) {
+      return {
+        text: '',
+        engine: 'none',
+        transcribed: false,
+        segments: [],
+      };
+    }
+
+    // 1. Check user's configured BYOK ASR channels (OpenAI Whisper / SiliconFlow SenseVoice / Groq)
+    try {
+      const chResp = await fetch(`${this.getGatewayUrl().replace(/\/+$/, '')}/api/channels`, {
+        headers: { 'x-canvas-client-id': 'halo-asr' },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (chResp.ok) {
+        const chPayload = (await chResp.json().catch(() => ({}))) as PublicChannelsPayload;
+        for (const ch of chPayload.channels ?? []) {
+          if (ch.id === 'halo-official' || !ch.baseUrl?.trim()) continue;
+          for (const grp of ch.groups ?? []) {
+            if (!grp.apiKey) continue;
+            const asrModel = (grp.models ?? []).find((m) => isAsrTranscriptionModel(m.name, m.scriptId));
+            if (!asrModel) continue;
+            const base = ch.baseUrl.replace(/\/+$/, '');
+            const endpoint = `${base.toLowerCase().endsWith('/v1') ? base : `${base}/v1`}/audio/transcriptions`;
+            const form = new FormData();
+            form.set('model', asrModel.name);
+            form.append('file', new Blob([new Uint8Array(audioTrack.bytes)], { type: 'audio/mpeg' }), 'audio.mp3');
+            const upResp = await fetch(endpoint, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${grp.apiKey}` },
+              body: form,
+              signal: AbortSignal.timeout(45000),
+            });
+            if (upResp.ok) {
+              const parsed = (await upResp.json().catch(() => ({}))) as { text?: string };
+              if (parsed.text?.trim()) {
+                const txt = parsed.text.trim();
+                return {
+                  text: txt,
+                  engine: `${asrModel.name} (${ch.name})`,
+                  transcribed: true,
+                  segments: [{ startMs: 0, endMs: 5000, text: txt }],
+                };
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall through to Official Cloud ASR check
+    }
+
+    // 2. Check live Official Cloud ASR model (`has_live_channel !== false`)
     const st = this.store.readState();
     if (st.accessToken && st.cloudApiBase) {
       try {
         const base = st.cloudApiBase.replace(/\/+$/, '');
-        let asrModelKey = 'sensevoice-asr-cloud';
-        try {
-          const modelsResp = await fetch(`${base}/api/v1/models`, {
-            headers: { Authorization: `Bearer ${st.accessToken}` },
-            signal: AbortSignal.timeout(3000),
-          });
-          if (modelsResp.ok) {
-            const mJson = (await modelsResp.json().catch(() => ({}))) as {
-              data?: Array<{ model_key: string; media_type: string; locked_by_tier?: boolean }>;
-            };
-            const firstAsr = (mJson.data ?? []).find((m) => m.media_type === 'asr' && !m.locked_by_tier);
-            if (firstAsr?.model_key) {
-              asrModelKey = firstAsr.model_key;
+        const modelsResp = await fetch(`${base}/api/v1/models`, {
+          headers: { Authorization: `Bearer ${st.accessToken}` },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (modelsResp.ok) {
+          const mJson = (await modelsResp.json().catch(() => ({}))) as {
+            data?: Array<{
+              model_key: string;
+              media_type: string;
+              locked_by_tier?: boolean;
+              has_live_channel?: boolean;
+            }>;
+          };
+          const liveAsr = (mJson.data ?? []).find(
+            (m) => m.media_type === 'asr' && !m.locked_by_tier && m.has_live_channel !== false,
+          );
+          if (liveAsr) {
+            const createResp = await fetch(`${base}/api/v1/generations`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${st.accessToken}`,
+              },
+              body: JSON.stringify({
+                model_key: liveAsr.model_key,
+                media_type: 'asr',
+                prompt: 'transcribe video voiceover',
+                input_audio: audioTrack.dataUrl,
+              }),
+              signal: AbortSignal.timeout(15000),
+            });
+            if (createResp.ok) {
+              const createdJson = (await createResp.json().catch(() => ({}))) as {
+                data?: { id?: string };
+              };
+              const taskId = createdJson.data?.id;
+              if (taskId) {
+                for (let attempt = 0; attempt < 25; attempt++) {
+                  await new Promise((r) => setTimeout(r, 900));
+                  const pollResp = await fetch(`${base}/api/v1/generations/${encodeURIComponent(taskId)}`, {
+                    headers: { Authorization: `Bearer ${st.accessToken}` },
+                    signal: AbortSignal.timeout(6000),
+                  });
+                  if (!pollResp.ok) break;
+                  const pollJson = (await pollResp.json().catch(() => ({}))) as {
+                    data?: { status?: string; result_payload?: { text_output?: string } };
+                  };
+                  if (pollJson.data?.status === 'failed') break;
+                  if (pollJson.data?.status === 'succeeded') {
+                    const txt = (pollJson.data.result_payload?.text_output || '').trim();
+                    if (txt && !txt.startsWith('已通过哈喽官方云端完成语音识别：')) {
+                      return {
+                        text: txt,
+                        engine: `${liveAsr.model_key} (哈喽官方云端)`,
+                        transcribed: true,
+                        segments: [{ startMs: 0, endMs: 5000, text: txt }],
+                      };
+                    }
+                    break;
+                  }
+                }
+              }
             }
           }
-        } catch {
-          // Use default sensevoice-asr-cloud fallback
-        }
-        const resp = await fetch(`${base}/api/v1/generations`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${st.accessToken}`,
-          },
-          body: JSON.stringify({
-            model_key: asrModelKey,
-            media_type: 'asr',
-            prompt: input.hintText || input.storageKey || 'audio-transcription',
-          }),
-          signal: AbortSignal.timeout(5000),
-        });
-        if (resp.ok) {
-          const text = input.hintText?.trim() || '已完成云端语音识别转写，可直接拆段生成分镜';
-          return {
-            text,
-            engine: asrModelKey,
-            segments: [{ startMs: 0, endMs: 4200, text }],
-          };
         }
       } catch {
-        // Fall back to local ASR response
+        // Cleanly fall through
       }
     }
 
-    const fallbackText = input.hintText?.trim() || '语音转写就绪。';
     return {
-      text: fallbackText,
-      engine: 'local-asr',
-      segments: [{ startMs: 0, endMs: 4000, text: fallbackText }],
+      text: '',
+      engine: 'unconfigured',
+      transcribed: false,
+      segments: [],
     };
   }
 }

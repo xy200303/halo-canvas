@@ -8,7 +8,6 @@ import {
 } from 'react';
 import { Link, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import {
-  Clapperboard,
   Crown,
   FileText,
   Globe,
@@ -25,7 +24,6 @@ import {
   Plus,
   Puzzle,
   Settings,
-  Sparkles,
   Sun,
   Zap,
 } from 'lucide-react';
@@ -349,40 +347,26 @@ export function HaloLayout({ children }: { children: ReactNode }) {
         to: '/',
         title: locale === 'en-US' ? 'Home' : '创作首页',
         icon: Home,
-        active: pathname === '/',
-      },
-      {
-        id: 'create',
-        to: '/create',
-        title: locale === 'en-US' ? 'Create' : '对话创作',
-        icon: Sparkles,
-        active: pathname.startsWith('/create'),
+        active: pathname === '/' || pathname.startsWith('/create'),
       },
       {
         id: 'canvas',
         to: '/canvas',
-        title: locale === 'en-US' ? 'Canvas' : '无限画布',
+        title: locale === 'en-US' ? 'My Canvases' : '我的画布',
         icon: LayoutGrid,
         active: pathname === '/canvas',
       },
       {
-        id: 'studio',
-        to: '/studio',
-        title: locale === 'en-US' ? 'Studio' : '创作工坊',
-        icon: Clapperboard,
-        active: pathname.startsWith('/studio'),
-      },
-      {
         id: 'assets',
         to: '/assets',
-        title: locale === 'en-US' ? 'Assets' : '我的资产',
+        title: locale === 'en-US' ? 'Assets & Voices' : '资产与音色',
         icon: Images,
         active: pathname.startsWith('/assets'),
       },
       {
         id: 'prompts',
         to: '/prompts',
-        title: locale === 'en-US' ? 'Prompts' : '提示词库',
+        title: locale === 'en-US' ? 'Prompt Library' : '提示词库',
         icon: FileText,
         active: pathname.startsWith('/prompts'),
       },
@@ -546,20 +530,24 @@ export function HaloLayout({ children }: { children: ReactNode }) {
               )}
             </div>
 
-            {/* Quick Create Canvas Action + Main Navigation */}
+            {/* Quick Create Blank Canvas Action + 4-Item Primary Navigation */}
             <div className="shrink-0 px-2 pt-2.5">
               <button
                 type="button"
                 onClick={handleCreateCanvas}
-                aria-label={locale === 'en-US' ? 'New Canvas' : '新建画布'}
-                title={locale === 'en-US' ? 'New Canvas' : '新建画布'}
+                aria-label={locale === 'en-US' ? 'New Blank Canvas' : '新建空白画布'}
+                title={locale === 'en-US' ? 'New Blank Canvas' : '新建空白画布'}
                 className={cn(
                   'flex h-9 w-full cursor-pointer items-center justify-center rounded-lg border border-border/80 bg-background text-sm font-medium text-foreground shadow-2xs transition-colors hover:border-foreground/25 hover:bg-foreground/[0.03]',
                   collapsed ? 'px-0' : 'gap-2 px-3',
                 )}
               >
                 <Plus className="size-4 shrink-0" />
-                {!collapsed && <span className="truncate">{locale === 'en-US' ? 'New Canvas' : '新建画布'}</span>}
+                {!collapsed && (
+                  <span className="truncate">
+                    {locale === 'en-US' ? 'Blank Canvas' : '新建空白画布'}
+                  </span>
+                )}
               </button>
             </div>
 
@@ -604,78 +592,20 @@ export function HaloLayout({ children }: { children: ReactNode }) {
               ))}
             </nav>
 
-            {/* Native History Sections (创作对话 + 画布历史) */}
+            {/* Compact Jump History (Zero Redundant Create Buttons) */}
             {!collapsed ? (
               <div className="thin-scrollbar mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
                 <section className="mt-4">
-                  <div className="flex h-8 items-center justify-between px-2">
-                    <h2 className="text-xs font-medium text-muted-foreground">
-                      {locale === 'en-US' ? 'Conversations' : '创作对话'}
+                  <div className="flex h-7 items-center justify-between px-2">
+                    <h2 className="text-[11px] font-medium tracking-wide text-muted-foreground">
+                      {locale === 'en-US' ? 'Recent Canvases' : '最近画布'}
                     </h2>
-                    <div className="flex items-center gap-1">
-                      <Link
-                        to="/create/history"
-                        className="rounded px-1.5 py-0.5 text-xs text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
-                      >
-                        {locale === 'en-US' ? 'All' : '全部'}
-                      </Link>
-                      <Link
-                        to="/create"
-                        aria-label="进入创作"
-                        title="进入创作"
-                        className="grid size-6 place-items-center rounded text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
-                      >
-                        <Plus className="size-3.5" />
-                      </Link>
-                    </div>
-                  </div>
-                  <div className="space-y-0.5">
-                    {!sessionsHydrated ? (
-                      <p className="px-2 py-1.5 text-xs text-muted-foreground/60">加载中…</p>
-                    ) : sessions.length > 0 ? (
-                      sessions.slice(0, RECENT_LIMIT).map((session) => (
-                        <Link
-                          key={session.id}
-                          to={`/create?session=${encodeURIComponent(session.id)}`}
-                          className={cn(
-                            'flex h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground',
-                            session.id === activeSession && 'bg-foreground/[0.07] font-medium text-foreground',
-                          )}
-                        >
-                          <MessageSquare className="size-3.5 shrink-0 opacity-55" />
-                          <span className="min-w-0 flex-1 truncate">{session.title || '新对话'}</span>
-                        </Link>
-                      ))
-                    ) : (
-                      <p className="px-2 py-1.5 text-xs text-muted-foreground/60">
-                        {locale === 'en-US' ? 'No conversations' : '暂无对话'}
-                      </p>
-                    )}
-                  </div>
-                </section>
-
-                <section className="mt-4">
-                  <div className="flex h-8 items-center justify-between px-2">
-                    <h2 className="text-xs font-medium text-muted-foreground">
-                      {locale === 'en-US' ? 'Recent Canvases' : '画布历史'}
-                    </h2>
-                    <div className="flex items-center gap-1">
-                      <Link
-                        to="/canvas"
-                        className="rounded px-1.5 py-0.5 text-xs text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
-                      >
-                        {locale === 'en-US' ? 'All' : '全部'}
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={handleCreateCanvas}
-                        aria-label="新建画布"
-                        title="新建画布"
-                        className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
-                      >
-                        <Plus className="size-3.5" />
-                      </button>
-                    </div>
+                    <Link
+                      to="/canvas"
+                      className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
+                    >
+                      {locale === 'en-US' ? 'All' : '全部'}
+                    </Link>
                   </div>
                   <div className="space-y-0.5">
                     {!projectsHydrated ? (
@@ -685,19 +615,55 @@ export function HaloLayout({ children }: { children: ReactNode }) {
                         <Link
                           key={project.id}
                           to={`/canvas/${encodeURIComponent(project.id)}`}
-                          className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground"
+                          className="flex h-8 items-center gap-2 rounded-md px-2 text-xs text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground"
                         >
                           <LayoutGrid className="size-3.5 shrink-0 opacity-55" />
-                          <span className="min-w-0 flex-1 truncate">{project.title || '未命名画布'}</span>
+                          <span className="min-w-0 flex-1 truncate">
+                            {project.title || '未命名画布'}
+                          </span>
                         </Link>
                       ))
                     ) : (
                       <p className="px-2 py-1.5 text-xs text-muted-foreground/60">
-                        {locale === 'en-US' ? 'No canvases' : '暂无画布'}
+                        {locale === 'en-US' ? 'No canvases yet' : '暂无画布'}
                       </p>
                     )}
                   </div>
                 </section>
+
+                {sessionsHydrated && sessions.length > 0 ? (
+                  <section className="mt-4">
+                    <div className="flex h-7 items-center justify-between px-2">
+                      <h2 className="text-[11px] font-medium tracking-wide text-muted-foreground">
+                        {locale === 'en-US' ? 'Quick Sessions' : '单品生成记录'}
+                      </h2>
+                      <Link
+                        to="/create/history"
+                        className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
+                      >
+                        {locale === 'en-US' ? 'All' : '全部'}
+                      </Link>
+                    </div>
+                    <div className="space-y-0.5">
+                      {sessions.slice(0, 4).map((session) => (
+                        <Link
+                          key={session.id}
+                          to={`/create?session=${encodeURIComponent(session.id)}`}
+                          className={cn(
+                            'flex h-8 items-center gap-2 rounded-md px-2 text-xs text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground',
+                            session.id === activeSession &&
+                              'bg-foreground/[0.07] font-medium text-foreground',
+                          )}
+                        >
+                          <MessageSquare className="size-3.5 shrink-0 opacity-55" />
+                          <span className="min-w-0 flex-1 truncate">
+                            {session.title || '新会话'}
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
               </div>
             ) : (
               <div className="flex-1" />

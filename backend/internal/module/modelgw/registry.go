@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"slices"
 	"strconv"
@@ -33,6 +34,7 @@ type UnifiedGenRequest struct {
 	Voice       string   `json:"voice,omitempty"`
 	Speed       float64  `json:"speed,omitempty"`
 	InputImages []string `json:"input_images,omitempty"`
+	InputAudio  string   `json:"input_audio,omitempty"`
 }
 
 type RouteAttempt struct {
@@ -164,6 +166,7 @@ type ModelCatalogItem struct {
 	PriceSyncSource         string              `json:"price_sync_source"`
 	PriceUpdatedAt          *time.Time          `json:"price_updated_at,omitempty"`
 	ActiveChannelCount      int                 `json:"active_channel_count"`
+	HasLiveChannel          bool                `json:"has_live_channel"`
 	BoundChannels           []BoundChannelBrief `json:"bound_channels"`
 	LockedByTier            bool                `json:"locked_by_tier"`
 	SortOrder               int                 `json:"sort_order"`
@@ -550,8 +553,100 @@ func (p *declarativeProvider) tryLiveHTTPInvoke(ctx context.Context, acc Provide
 			MediaURL:       dataURL,
 			Raw:            map[string]any{"provider": p.code, "live": true},
 		}, true, nil
+
+	case "asr":
+		rawAudio, fileName, decodeOK := decodeAudioInputBytes(ctx, httpc, req.InputAudio)
+		if !decodeOK || len(rawAudio) == 0 {
+			return nil, false, nil
+		}
+		var formBuf bytes.Buffer
+		mw := multipart.NewWriter(&formBuf)
+		_ = mw.WriteField("model", req.ModelKey)
+		fw, fErr := mw.CreateFormFile("file", fileName)
+		if fErr != nil {
+			return nil, false, fErr
+		}
+		_, _ = fw.Write(rawAudio)
+		_ = mw.Close()
+
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/audio/transcriptions", &formBuf)
+		if err != nil {
+			return nil, false, err
+		}
+		httpReq.Header.Set("Content-Type", mw.FormDataContentType())
+		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+		resp, err := httpc.Do(httpReq)
+		if err != nil {
+			return nil, false, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			return nil, false, errors.New("upstream asr HTTP " + strconv.Itoa(resp.StatusCode))
+		}
+		if resp.StatusCode >= 300 {
+			return nil, false, nil
+		}
+		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		var parsed struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(respBytes, &parsed) == nil && strings.TrimSpace(parsed.Text) != "" {
+			txt := strings.TrimSpace(parsed.Text)
+			return &ProviderResult{
+				UpstreamTaskID:   p.code + "_" + uuid.NewString()[:10],
+				TextOutput:       txt,
+				PromptTokens:     1,
+				CompletionTokens: max(1, utf8.RuneCountInString(txt)),
+				Raw:              map[string]any{"provider": p.code, "live": true, "text": txt},
+			}, true, nil
+		}
 	}
 	return nil, false, nil
+}
+
+func decodeAudioInputBytes(ctx context.Context, httpc *http.Client, raw string) ([]byte, string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, "", false
+	}
+	if strings.HasPrefix(trimmed, "data:") {
+		comma := strings.IndexByte(trimmed, ',')
+		if comma < 0 {
+			return nil, "", false
+		}
+		header := strings.ToLower(trimmed[:comma])
+		ext := "wav"
+		if strings.Contains(header, "mpeg") || strings.Contains(header, "mp3") {
+			ext = "mp3"
+		} else if strings.Contains(header, "mp4") || strings.Contains(header, "m4a") {
+			ext = "m4a"
+		}
+		decoded, err := base64.StdEncoding.DecodeString(trimmed[comma+1:])
+		if err != nil {
+			return nil, "", false
+		}
+		return decoded, "audio." + ext, true
+	}
+	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, trimmed, nil)
+		if err != nil {
+			return nil, "", false
+		}
+		resp, err := httpc.Do(req)
+		if err != nil {
+			return nil, "", false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			return nil, "", false
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 25<<20))
+		if err != nil || len(data) == 0 {
+			return nil, "", false
+		}
+		return data, "audio.wav", true
+	}
+	return nil, "", false
 }
 
 type Service struct {
@@ -871,6 +966,7 @@ func (s *Service) decorateModelLocked(m *ModelCatalogItem, now time.Time) ModelC
 
 	bound := make([]BoundChannelBrief, 0, 4)
 	activeCnt := 0
+	liveCnt := 0
 	for _, acc := range s.accounts {
 		if !accountSupportsModel(acc, m) {
 			continue
@@ -878,6 +974,12 @@ func (s *Service) decorateModelLocked(m *ModelCatalogItem, now time.Time) ModelC
 		hs := computeAccountHealth(acc, now)
 		if acc.IsActive {
 			activeCnt++
+			if plain, err := s.vault.Decrypt(acc.encryptedAPIKey); err == nil {
+				keys := splitPlainKeys(plain)
+				if len(keys) > 0 && keys[0] != "sk-seed-placeholder-configure-in-admin" && strings.HasPrefix(acc.BaseURL, "http") {
+					liveCnt++
+				}
+			}
 		}
 		cf := acc.CostFactor
 		if !cf.IsPositive() {
@@ -901,6 +1003,7 @@ func (s *Service) decorateModelLocked(m *ModelCatalogItem, now time.Time) ModelC
 	})
 	cp.BoundChannels = bound
 	cp.ActiveChannelCount = activeCnt
+	cp.HasLiveChannel = liveCnt > 0
 	if len(bound) > 0 && cp.ProviderCode == "" {
 		cp.ProviderCode = bound[0].Protocol
 	}

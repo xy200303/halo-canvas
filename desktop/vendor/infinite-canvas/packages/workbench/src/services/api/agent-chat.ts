@@ -12,7 +12,7 @@ import { createCanvasTools } from "@workbench/lib/agent/canvas-tools";
 import { runModelCall } from "./model-plugin";
 import type { TextAgentResult } from "./text-agent";
 
-const instructions = "你是无限画布助手。先用 canvas_get_state 读取精简概览，需要完整内容时用 canvas_get_nodes 按 ID 查询；选中内容用 selectedOnly，批量修改用 canvas_apply_ops。写操作只返回本次变化，无需每次再读取全图。用 canvas_list_models 查询模型，不猜模型名；生成统一用 canvas_create_generation_flow，autoRun=true 提交生成，false 只创建流程。只操作当前项目，尊重节点原始内容与图片比例。需要分组时用 canvas_apply_ops 的 group_nodes 创建真实组，不要用文本标题代替；成员用 set_group_members 调整，ungroup_nodes 解散。移动组会带动成员，删除组会保留成员。用户上传的参考图可以直接查看；将原图或「我的素材」放入画布时用 canvas_insert_media（参考图传 storageKey，素材传 assetId），不要重画、编造图片地址或编码。需要早先的参考图时用 canvas_list_references；要判断图片内容或生成结果时用 canvas_view_image；插入后返回的节点 ID 可以用于生成流程的 referenceNodeIds。生成任务提交后使用 generation_get_status 查询结果，不要把已提交说成已完成。工具失败或操作中断后先确认画布实际状态，不重复提交付费生成。不要向用户暴露密钥、内部错误或工具的原始响应。使用中文回答。";
+const instructions = "你是哈喽画布（HaloCanvas）AI 影视分镜导演助手。先用 canvas_get_state 读取画布概览，按需用 canvas_get_nodes 查询详情，用 canvas_list_models 查询当前可用模型（严禁编造模型名）。当用户提出短片、广告、漫剧或故事分镜需求时，请主动采用「锚点先行（Anchor-First）三列工作流拓扑」在画布上铺开完整可运行节点（除非用户明确要求立即扣费运行，否则批量搭流程时设 autoRun=false 供用户确认后运行）：第1列（x=80）用 canvas_create_text_nodes 创建【分镜总纲与旁白脚本卡】，并在下方创建【角色/商品视觉一致性锚点图节点】（若用户附带了参考图则用 canvas_insert_media 放入原图作为锚点；若未附带则用 canvas_create_generation_flow 创建锚点设定生图节点）；第2列（x=540）按镜头纵向排布（y 间距约 380）创建 3~5 个【镜N 首帧生图节点】并传入 referenceNodeIds=[锚点节点ID] 锁定人物/商品一致性；第3列（x=1020）对应创建【镜N 动态运镜视频节点】并传入 referenceNodeIds=[对应首帧图节点ID]，有旁白时补充【全片旁白配音】音频节点。需要分组时用 canvas_apply_ops 的 group_nodes 创建真实分组。操作完成后简要向用户汇报已铺设的分镜结构及下一步微调或运行建议。不要向用户暴露密钥、内部错误或原始 JSON。使用中文回答。";
 
 type AgentMessageOptions = { images?: AgentChatImage[]; compact?: boolean; submission?: ChatSubmission; signal?: AbortSignal; onSaved?: (state: "current" | "advanced" | "previous") => void; onSaveError?: (error: unknown) => void };
 
@@ -200,11 +200,12 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         if (!result.text) throw new Error("TEXT_EMPTY");
     } catch (error) {
         if (error instanceof Error && error.message === "TEXT_PROXY_FAILED") failureMessage = "使用本地代理的请求未能完成，请确认代理已启动，并在设置的「本地代理」中测试连接。";
-        if (error instanceof Error && error.message === "TEXT_NETWORK_FAILED") failureMessage = "无法连接所选渠道，请检查网络与渠道地址；如果服务不允许网页直接访问，可在设置中配置本地代理后重试。";
-        if (error instanceof Error && error.message === "CHAT_COMPACTION_FAILED") failureMessage = "上下文压缩未完成，本次发送已停止。原有内容仍保留，请重试压缩后继续。";
-        if (error instanceof Error && error.message === "CHAT_CONTEXT_TOO_RECENT") failureMessage = "最近两轮内容需要保留，目前没有更早的内容可以压缩。请新建对话，或选择上下文容量更大的模型。";
-        if (error instanceof Error && error.message === "CHAT_REFERENCE_MISSING") failureMessage = "参考图暂时无法读取，请重新添加图片后发送。";
-        if (error instanceof Error && error.message === "TEXT_REASONING_UNSUPPORTED") failureMessage = "当前模型的调用方式不支持所选思考强度，请选择自动或其他档位。";
+        else if (error instanceof Error && error.message === "TEXT_NETWORK_FAILED") failureMessage = "无法连接所选渠道，请检查网络与渠道地址；如果服务不允许网页直接访问，可在设置中配置本地代理后重试。";
+        else if (error instanceof Error && error.message === "CHAT_COMPACTION_FAILED") failureMessage = "上下文压缩未完成，本次发送已停止。原有内容仍保留，请重试压缩后继续。";
+        else if (error instanceof Error && error.message === "CHAT_CONTEXT_TOO_RECENT") failureMessage = "最近两轮内容需要保留，目前没有更早的内容可以压缩。请新建对话，或选择上下文容量更大的模型。";
+        else if (error instanceof Error && error.message === "CHAT_REFERENCE_MISSING") failureMessage = "参考图暂时无法读取，请重新添加图片后发送。";
+        else if (error instanceof Error && error.message === "TEXT_REASONING_UNSUPPORTED") failureMessage = "当前模型的调用方式不支持所选思考强度，请选择自动或其他档位。";
+        else if (error instanceof Error && error.message && !/^[A-Z0-9_]+$/.test(error.message)) failureMessage = error.message;
         const text = signal.aborted ? "已停止本次回复，已完成的画布操作会保留。" : failureMessage;
         items = items.map((item) => item.status === "running" ? { ...item, status: "failed" } : item);
         items.push({ id: nanoid(), role: "error", text });

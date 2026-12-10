@@ -166,7 +166,7 @@ export function AppConfigModal({ noticeOpen }: { noticeOpen: boolean }) {
         clearPromptContinue();
     }}>
         <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-[1000] flex items-center justify-center overflow-y-auto bg-black/55 px-3 backdrop-blur-[2px]">
+            <Dialog.Overlay className="fixed inset-0 z-[1000] flex items-center justify-center overflow-y-auto bg-black/55 p-4 backdrop-blur-[2px]">
                 <Dialog.Content ref={dialog} aria-describedby={undefined} className={`${styles.settings} ${styles.channels} workbench-dialog relative w-full max-w-[1280px] overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) outline-none`}
                     onOpenAutoFocus={() => { if (document.activeElement instanceof HTMLElement && !dialog.current?.contains(document.activeElement)) returnFocus.current = document.activeElement; }}
                     onCloseAutoFocus={(event) => {

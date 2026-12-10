@@ -28,9 +28,15 @@ export function AgentPanel() {
     const panelOpen = useAgentStore((state) => state.panelOpen);
     const panelClosing = useAgentStore((state) => state.panelClosing);
     const setAgentState = useAgentStore((state) => state.setAgentState);
-    // 进入或切换画布时收起助手面板，不在打开画布后自动占住右侧空间。
+    // 进入或切换画布时：若存在来自首页 AI 导演的待执行任务则自动展开面板，否则默认收起释放视野。
     useEffect(() => {
-        if (useAgentStore.getState().panelOpen) useAgentStore.getState().closePanel();
+        const state = useAgentStore.getState();
+        if (projectId && state.pendingTask?.projectId === projectId) {
+            state.setAgentState({ activeTab: "chat" });
+            state.openPanel();
+            return;
+        }
+        if (state.panelOpen) state.closePanel();
     }, [projectId]);
     const startResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
         event.preventDefault();

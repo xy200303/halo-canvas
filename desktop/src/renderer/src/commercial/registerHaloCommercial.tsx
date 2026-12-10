@@ -2,6 +2,7 @@ import { applicationActions, callScripts } from '@infinite-canvas/plugin-sdk/bui
 import { builtinPlugin } from '@workbench/lib/plugins/registry';
 import { registerHaloAgentTools } from '../studio/haloAgentTools';
 import { HALO_MODEL_PRESETS } from '../studio/haloModelPresets';
+import { HaloCanvasExportAction } from './HaloExportPublishModal';
 
 export interface HaloWindowBridgeState {
   isFullScreen: boolean;
@@ -38,13 +39,29 @@ export function registerHaloCommercialExtension(): void {
   if (contributed) return;
   contributed = true;
 
-  // 1. Prune external doc/github links; keep native theme toggle (and native Canvas Agent inside /canvas/:id)
+  // 1. Prune external doc/github links; inject FFmpeg Compose & Publish Kit into Canvas Topbar
   builtinPlugin.extensions.contribute(applicationActions, {
     id: 'builtin:halo-commercial-extension',
     value: {
       transform: ({ target, items }) => {
         if (target.region !== 'status') return [...items];
-        return items.filter((item) => !HIDDEN_UPSTREAM_ACTION_IDS.has(item.id));
+        const filtered = items.filter((item) => !HIDDEN_UPSTREAM_ACTION_IDS.has(item.id));
+        if (target.variant === 'canvas' && target.canvasScope) {
+          const agentIdx = filtered.findIndex((item) => item.id === 'builtin:agent');
+          const exportAction = {
+            id: 'builtin:halo-export-publish',
+            type: 'content' as const,
+            title: '合成与宣发',
+            content: <HaloCanvasExportAction />,
+          };
+          if (agentIdx >= 0) {
+            const copy = [...filtered];
+            copy.splice(agentIdx, 0, exportAction);
+            return copy;
+          }
+          return [...filtered, exportAction];
+        }
+        return filtered;
       },
     },
   });

@@ -10,6 +10,113 @@ import type {
 } from 'react';
 import type { ZodTypeAny } from 'zod';
 
+interface SharedCanvasNodeItem {
+  id: string;
+  type: string;
+  title: string;
+  width: number;
+  height: number;
+  position: { x: number; y: number };
+  metadata?: Record<string, unknown>;
+}
+
+interface SharedCanvasProject {
+  id: string;
+  title: string;
+  createdAt?: string;
+  updatedAt?: string;
+  nodes?: SharedCanvasNodeItem[];
+  connections?: Array<Record<string, unknown>>;
+  viewport?: { x: number; y: number; k: number };
+}
+
+interface SharedAiConfig {
+  model: string;
+  textModel: string;
+  imageModel: string;
+  videoModel: string;
+  audioModel: string;
+  size: string;
+  quality: string;
+  count: string;
+  vquality: string;
+  videoSize: string;
+  videoSeconds: string;
+  audioVoice: string;
+  audioFormat: string;
+  audioSpeed: string;
+  audioInstructions: string;
+  systemPrompt: string;
+  reasoningEffort: string;
+  channels: unknown[];
+}
+
+interface SharedAgentChatImage {
+  storageKey: string;
+  name: string;
+  width: number;
+  height: number;
+  bytes: number;
+  mimeType: string;
+}
+
+type SharedAsset =
+  | {
+      id: string;
+      kind: 'image';
+      title: string;
+      source: string;
+      note?: string;
+      coverUrl: string;
+      folderId?: string;
+      createdAt: string;
+      updatedAt: string;
+      metadata?: Record<string, unknown>;
+      data: {
+        storageKey: string;
+        dataUrl?: string;
+        width: number;
+        height: number;
+        bytes: number;
+        mimeType: string;
+      };
+    }
+  | {
+      id: string;
+      kind: 'video' | 'audio';
+      title: string;
+      source: string;
+      note?: string;
+      coverUrl: string;
+      folderId?: string;
+      createdAt: string;
+      updatedAt: string;
+      metadata?: Record<string, unknown>;
+      data: {
+        storageKey: string;
+        url?: string;
+        width: number;
+        height: number;
+        bytes: number;
+        mimeType: string;
+      };
+    }
+  | {
+      id: string;
+      kind: 'text';
+      title: string;
+      source: string;
+      note?: string;
+      coverUrl: string;
+      folderId?: string;
+      createdAt: string;
+      updatedAt: string;
+      metadata?: Record<string, unknown>;
+      data: {
+        content: string;
+      };
+    };
+
 declare module '@infinite-canvas/server' {
   export type WebHost = {
     middleware: RequestHandler;
@@ -121,7 +228,12 @@ declare module '@infinite-canvas/plugin-sdk/builtin' {
 
   export interface ApplicationActionsContribution {
     transform: (args: {
-      target: { region: string };
+      target: {
+        region: string;
+        variant?: 'default' | 'canvas';
+        showConfig?: boolean;
+        canvasScope?: { signal: AbortSignal };
+      };
       items: readonly ApplicationActionItem[];
     }) => ApplicationActionItem[];
   }
@@ -223,6 +335,54 @@ declare module '@infinite-canvas/plugin-sdk/ui/utils' {
   export function cn(...inputs: Array<string | false | null | undefined>): string;
 }
 
+declare module '@infinite-canvas/plugin-sdk/runtime' {
+  export interface ScopeBinding {
+    readonly signal: AbortSignal;
+    readonly projectId?: string;
+  }
+}
+
+declare module '@infinite-canvas/plugin-sdk/ui/popover' {
+  export function Popover(props: { open?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }): ReactNode;
+  export function PopoverTrigger(props: { asChild?: boolean; children: ReactNode }): ReactNode;
+  export function PopoverContent(props: {
+    align?: 'start' | 'center' | 'end';
+    side?: 'top' | 'right' | 'bottom' | 'left';
+    collisionPadding?: number;
+    className?: string;
+    onOpenAutoFocus?: (event: Event) => void;
+    children: ReactNode;
+  }): ReactNode;
+}
+
+declare module '@infinite-canvas/shared/canvas/tools/types' {
+  export type CanvasAgentOp =
+    | {
+        type: 'add_node';
+        id?: string;
+        nodeType?: 'text' | 'image' | 'video' | 'audio' | 'group';
+        title?: string;
+        position?: { x: number; y: number };
+        width?: number;
+        height?: number;
+        metadata?: Record<string, unknown>;
+      }
+    | {
+        type: 'connect_nodes';
+        id?: string;
+        fromNodeId: string;
+        toNodeId: string;
+      }
+    | {
+        type: 'select_nodes';
+        ids: string[];
+      }
+    | {
+        type: 'set_viewport';
+        viewport: { x: number; y: number; k: number };
+      };
+}
+
 declare module '@workbench/components/layout/app-top-bar' {
   export function AppTopBar(props: { notice?: ReactNode; actions: ReactNode }): ReactNode;
 }
@@ -237,16 +397,7 @@ declare module '@workbench/components/layout/user-status-actions' {
 }
 
 declare module '@workbench/components/canvas/canvas-project-card' {
-  export function CanvasProjectCard(props: {
-    project: {
-      id: string;
-      title: string;
-      createdAt?: string;
-      updatedAt?: string;
-      nodes?: Array<Record<string, unknown>>;
-      connections?: Array<Record<string, unknown>>;
-    };
-  }): ReactNode;
+  export function CanvasProjectCard(props: { project: SharedCanvasProject }): ReactNode;
 }
 
 declare module '@workbench/components/canvas/canvas-delete-projects-dialog' {
@@ -339,19 +490,14 @@ declare module '@workbench/components/layout/storage-notice' {
 }
 
 declare module '@workbench/stores/canvas/use-canvas-store' {
-  export interface CanvasProject {
-    id: string;
-    title: string;
-    createdAt?: string;
-    updatedAt?: string;
-    nodes?: Array<Record<string, unknown>>;
-    connections?: Array<Record<string, unknown>>;
-  }
+  export type CanvasNodeItem = SharedCanvasNodeItem;
+  export type CanvasProject = SharedCanvasProject;
   export interface CanvasStoreApi {
     hydrated: boolean;
     projects: CanvasProject[];
     load: () => Promise<void>;
     createProject: (title?: string) => string;
+    importProject: (project: Partial<CanvasProject>) => string;
     deleteProjects: (ids: string[]) => Promise<void>;
   }
   export const useCanvasStore: {
@@ -360,9 +506,23 @@ declare module '@workbench/stores/canvas/use-canvas-store' {
   };
 }
 
+declare module '@workbench/stores/canvas/use-canvas-ui-store' {
+  export interface CanvasUiStoreApi {
+    selectedProjectIds: string[];
+    setDeleteProjectIds: (ids: string[]) => void;
+  }
+  export const useCanvasUiStore: {
+    <T>(selector: (state: CanvasUiStoreApi) => T): T;
+    getState: () => CanvasUiStoreApi;
+  };
+}
+
 declare module '@workbench/stores/use-config-store' {
+  export type AiConfig = SharedAiConfig;
   export interface ConfigStoreApi {
+    config: AiConfig;
     isConfigOpen: boolean;
+    updateConfig: <K extends Exclude<keyof AiConfig, 'channels'>>(key: K, value: AiConfig[K]) => void;
     openConfigDialog: (shouldPromptContinue?: boolean, tab?: string, model?: string) => void;
     setConfigDialogOpen: (isOpen: boolean) => void;
   }
@@ -384,9 +544,20 @@ declare module '@workbench/stores/use-theme-store' {
   };
 }
 
+declare module '@workbench/stores/use-agent-chat-store' {
+  export type AgentChatImage = SharedAgentChatImage;
+}
+
 declare module '@workbench/stores/use-agent-store' {
+  export interface PendingCanvasAgentTask {
+    projectId: string;
+    prompt: string;
+    images?: SharedAgentChatImage[];
+  }
   export interface AgentStoreApi {
     panelOpen: boolean;
+    pendingTask: PendingCanvasAgentTask | null;
+    setPendingTask: (task: PendingCanvasAgentTask | null) => void;
     openPanel: () => void;
     closePanel: () => void;
     togglePanel: () => void;
@@ -472,4 +643,130 @@ declare module '@infinite-canvas/workbench/pages/not-found' {
 declare module '@infinite-canvas/workbench/pages/prompts' {
   const PromptsPage: ComponentType;
   export default PromptsPage;
+}
+
+declare module '@workbench/pages/canvas/canvas-library.css' {}
+
+declare module '@workbench/components/ui/sonner' {
+  export const workbenchMessageOptions: {
+    success: Record<string, unknown>;
+    error: Record<string, unknown>;
+    warning: Record<string, unknown>;
+  };
+}
+
+declare module '@workbench/components/model-picker' {
+  export function ModelPicker(props: {
+    config: SharedAiConfig;
+    value: string;
+    capability: 'text' | 'image' | 'video' | 'audio';
+    onChange: (model: string) => void;
+    className?: string;
+    onMissingConfig?: () => void;
+  }): ReactNode;
+}
+
+declare module '@workbench/components/image-thumbnail' {
+  export function ImageThumbnail(props: {
+    storageKey: string;
+    alt: string;
+    className?: string;
+  }): ReactNode;
+}
+
+declare module '@workbench/hooks/use-canvas-project-actions' {
+  import type { ScopeBinding } from '@infinite-canvas/plugin-sdk/runtime';
+  export function useCanvasProjectActions(scopeKey: string): {
+    scope: ScopeBinding | null;
+    createProject: (title?: string) => Promise<string | undefined>;
+    deleteProjects: (ids: string[]) => Promise<void>;
+    creating: boolean;
+  };
+}
+
+declare module '@workbench/hooks/use-project-export' {
+  export function useProjectExport(): (
+    projects: SharedCanvasProject[],
+    archiveName?: string,
+  ) => Promise<void>;
+}
+
+declare module '@workbench/lib/canvas/work-archive' {
+  export class ArchivePublishError extends Error {}
+  export function importProjectArchive(file: File, signal?: AbortSignal): Promise<string[]>;
+}
+
+declare module '@workbench/lib/canvas/canvas-agent-ops' {
+  import type { CanvasAgentOp } from '@infinite-canvas/shared/canvas/tools/types';
+  export interface CanvasAgentSnapshot {
+    projectId: string;
+    title: string;
+    nodes: SharedCanvasNodeItem[];
+    connections: Array<{ id: string; fromNodeId: string; toNodeId: string }>;
+    selectedNodeIds: string[];
+    viewport: { x: number; y: number; k: number };
+  }
+  export function prepareCanvasAgentOps(
+    snapshot: CanvasAgentSnapshot,
+    ops: CanvasAgentOp[],
+  ): {
+    snapshot: CanvasAgentSnapshot;
+    documentOps: Array<Record<string, unknown>>;
+    generations: Array<{ nodeId: string; mode: string; prompt: string }>;
+  };
+}
+
+declare module '@workbench/lib/canvas-theme' {
+  export interface CanvasThemeTokens {
+    toolbar: { panel: string; activeBg: string; border: string };
+    node: { panel: string; stroke: string; text: string };
+  }
+  export const canvasThemes: Record<'light' | 'dark', CanvasThemeTokens>;
+}
+
+declare module '@workbench/services/create/logs' {
+  export type CreateMode = 'agent' | 'image' | 'video' | 'audio';
+}
+
+declare module '@workbench/services/image-storage' {
+  export function getImagePreviewRevision(): number;
+  export function subscribeImagePreviews(listener: () => void): () => void;
+  export function loadImagePreview(storageKey?: string): Promise<void>;
+  export function imageBlobDimensions(
+    blob: Blob,
+    signal?: AbortSignal,
+  ): Promise<{ width: number; height: number }>;
+  export function saveImageBlob(blob: Blob): Promise<string>;
+}
+
+declare module '@workbench/stores/use-asset-store' {
+  export type Asset = SharedAsset;
+
+  export interface AssetStoreApi {
+    assets: Asset[];
+    updateAsset: (id: string, patch: Partial<Asset>) => void;
+  }
+
+  export function assetCoverUrl(asset: Asset): string;
+  export const useAssetStore: {
+    <T>(selector: (state: AssetStoreApi) => T): T;
+    getState: () => AssetStoreApi;
+  };
+}
+
+declare module '@workbench/services/asset-upload' {
+  export function saveMediaAsset(
+    source: Blob | string | null,
+    kind: 'image' | 'video' | 'audio',
+    details: {
+      title: string;
+      source: string;
+      note?: string;
+      coverUrl?: string;
+      folderId?: string;
+      metadata?: Record<string, unknown>;
+    },
+    signal?: AbortSignal,
+    target?: SharedAsset,
+  ): Promise<string>;
 }

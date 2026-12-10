@@ -1,5 +1,6 @@
-import { useCallback, useLayoutEffect, useMemo, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
+import { sendAgentMessage } from "@workbench/services/api/agent-chat";
 import type { CanvasAgentOp } from "@infinite-canvas/shared/canvas/tools/types";
 import { executeCanvasAgentOps, type CanvasAgentSnapshot } from "@workbench/lib/canvas/canvas-agent-ops";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
@@ -25,6 +26,17 @@ export function useAgentBridge({ session, title, setContextMenu }: AgentBridgePa
     useLayoutEffect(() => {
         if (!session.signal.aborted) setAgentCanvasContext({ signal: session.signal, snapshot: agentSnapshot, applyOps: applyAgentOps });
     }, [agentSnapshot, applyAgentOps, session, setAgentCanvasContext]);
+
+    const pendingTask = useAgentStore((state) => state.pendingTask);
+    useEffect(() => {
+        if (session.signal.aborted || !pendingTask || pendingTask.projectId !== session.projectId) return;
+        const ctx = useAgentStore.getState().canvasContext;
+        if (!ctx || ctx.snapshot.projectId !== session.projectId) return;
+        useAgentStore.getState().setPendingTask(null);
+        useAgentStore.getState().setAgentState({ activeTab: "chat" });
+        useAgentStore.getState().openPanel();
+        void sendAgentMessage(session.projectId, pendingTask.prompt, { images: pendingTask.images });
+    }, [pendingTask, session]);
     useLayoutEffect(() => {
         const close = () => {
             if (useAgentStore.getState().canvasContext?.signal === session.signal) setAgentCanvasContext(null);

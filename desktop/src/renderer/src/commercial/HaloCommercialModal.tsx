@@ -125,18 +125,18 @@ export function HaloCommercialModal() {
   return (
     <Dialog.Root open={open} onOpenChange={(next) => setOpen(next)}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[1000] flex items-center justify-center overflow-y-auto bg-black/55 px-3 backdrop-blur-[2px]">
+        <Dialog.Overlay className="fixed inset-0 z-[1000] flex items-center justify-center overflow-y-auto bg-black/55 p-4 backdrop-blur-[2px]">
           <Dialog.Content
             aria-describedby={undefined}
-            className="workbench-dialog relative w-full max-w-[1120px] overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) outline-none"
+            className="workbench-dialog relative w-full max-w-[1240px] overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) outline-none"
           >
-            <header className="flex items-center justify-between border-b border-border/60 py-[18px] pr-3 pl-6">
+            <header className="flex items-center justify-between border-b border-border/60 py-4 pr-3 pl-6">
               <Dialog.Title className="m-0 text-base leading-6 font-semibold">
                 {haloT(locale, 'modal.title')}
               </Dialog.Title>
               <Dialog.Close
                 aria-label={locale === 'en-US' ? 'Close' : '关闭'}
-                className="absolute top-3.5 right-3.5 grid size-8 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="absolute top-3 right-3.5 grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <X aria-hidden className="size-4" />
               </Dialog.Close>
@@ -144,7 +144,7 @@ export function HaloCommercialModal() {
 
             <Tabs.Root
               orientation="vertical"
-              className="flex h-[min(680px,calc(100dvh-128px))] min-h-0"
+              className="flex h-[min(680px,calc(100dvh-112px))] min-h-0"
               value={currentTabMeta.id}
               onValueChange={(v) => setTab(v as HaloCommercialTab)}
             >
@@ -160,7 +160,7 @@ export function HaloCommercialModal() {
                         key={item.id}
                         value={item.id}
                         title={item.title}
-                        className="flex min-w-0 shrink-0 cursor-pointer items-center gap-3 rounded-lg px-3 py-[11px] text-left text-sm transition-colors outline-none hover:bg-foreground/[0.06] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary data-[state=active]:bg-foreground/[0.08] data-[state=active]:font-medium"
+                        className="flex min-w-0 shrink-0 cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary data-[state=active]:bg-foreground/[0.09] data-[state=active]:font-medium data-[state=active]:text-foreground"
                       >
                         <Icon className="size-[18px] shrink-0" />
                         <span className="sr-only sm:not-sr-only">{item.title}</span>
@@ -175,17 +175,17 @@ export function HaloCommercialModal() {
                 value={currentTabMeta.id}
                 className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
               >
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
-                  <h2 className="m-0 mb-6 text-base font-semibold">{currentTabMeta.title}</h2>
+                <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6">
+                  <h2 className="m-0 mb-5 text-base font-semibold">{currentTabMeta.title}</h2>
 
                   {/* 1. 会员订阅 */}
                   {currentTabMeta.id === 'plans' ? (
-                    <div className="space-y-5">
-                      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/70 p-5">
-                        <div>
-                          <div className="flex items-center gap-2">
+                    <div className="space-y-4">
+                      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/70 px-5 py-4">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-semibold">{tierLabel(locale, planCode)}</span>
-                            <span className="rounded-md bg-foreground/[0.07] px-2 py-0.5 text-xs text-muted-foreground">
+                            <span className="shrink-0 whitespace-nowrap rounded-md bg-foreground/[0.07] px-2 py-0.5 text-xs text-muted-foreground">
                               {formatDiscountLabel(locale, entitlements.model_discount_rate)}
                             </span>
                           </div>
@@ -205,11 +205,11 @@ export function HaloCommercialModal() {
                       </section>
 
                       {activeQuote ? (
-                        <div className="rounded-xl border border-foreground/25 bg-foreground/[0.03] p-5 text-sm">
+                        <div className="rounded-xl border border-foreground/25 bg-foreground/[0.03] px-5 py-4 text-sm">
                           <div className="font-semibold">
                             {`升级折抵明细：${activeQuote.from_plan_code} → ${activeQuote.to_plan_code}`}
                           </div>
-                          <div className="mt-2 flex flex-wrap gap-6 text-xs tabular-nums text-muted-foreground">
+                          <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1.5 text-xs tabular-nums text-muted-foreground">
                             <span>{`新套餐原价：${formatCashYuan(activeQuote.original_yuan, { minDecimals: 2 })}`}</span>
                             <span>{`当前剩余折抵：-${formatCashYuan(activeQuote.prorated_credit_yuan, { minDecimals: 2 })}`}</span>
                             <span className="font-semibold text-foreground">
@@ -222,7 +222,7 @@ export function HaloCommercialModal() {
                         </div>
                       ) : null}
 
-                      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                      <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
                         {plans.map((p) => {
                           const hasPromo =
                             p.promo_price_yuan !== null &&
@@ -235,61 +235,103 @@ export function HaloCommercialModal() {
                           const isUpgrade = tierLevel > 0 && p.tier_level > tierLevel;
                           const isFeatured = p.duration_unit === 'lifetime';
 
+                          const cycleSuffix =
+                            p.duration_unit === 'lifetime'
+                              ? locale === 'en-US'
+                                ? '/ lifetime'
+                                : '/ 买断'
+                              : p.duration_unit === 'hour'
+                                ? locale === 'en-US'
+                                  ? `/ ${p.duration_value}h`
+                                  : `/ ${p.duration_value} 小时`
+                                : locale === 'en-US'
+                                  ? `/ ${p.duration_value}d`
+                                  : `/ ${p.duration_value} 天`;
+
+                          const grantPrimaryLine =
+                            p.duration_unit === 'lifetime'
+                              ? locale === 'en-US'
+                                ? `Includes ${formatComputeAmount(p.initial_grant_yuan, billingDisplay, locale)}`
+                                : `开卡首赠 ${formatComputeAmount(p.initial_grant_yuan, billingDisplay, locale)}`
+                              : toDecimal(p.cycle_grant_yuan).gt(0)
+                                ? locale === 'en-US'
+                                  ? `${formatComputeAmount(p.cycle_grant_yuan, billingDisplay, locale)} / 30d`
+                                  : `每 30 天赠 ${formatComputeAmount(p.cycle_grant_yuan, billingDisplay, locale)}`
+                                : locale === 'en-US'
+                                  ? `Includes ${formatComputeAmount(p.initial_grant_yuan, billingDisplay, locale)}`
+                                  : `首赠 ${formatComputeAmount(p.initial_grant_yuan, billingDisplay, locale)}`;
+
+                          const grantSecondaryLine =
+                            p.duration_unit === 'lifetime'
+                              ? locale === 'en-US'
+                                ? 'Lifetime software access · Never expires'
+                                : '软件权益终身有效 · 到账不过期'
+                              : locale === 'en-US'
+                                ? `${p.grant_cycles_limit} cycles total · Non-expiring`
+                                : `共发放 ${p.grant_cycles_limit} 期 · 到账不过期`;
+
                           return (
                             <div
                               key={p.code}
                               className={cn(
-                                'flex flex-col justify-between rounded-xl border p-5 transition',
+                                'flex min-w-0 flex-col justify-between rounded-xl border p-4 transition-colors sm:p-5',
                                 isFeatured
-                                  ? 'border-foreground/35 bg-foreground/[0.03]'
-                                  : 'border-border/70 bg-transparent',
+                                  ? 'border-foreground/30 bg-foreground/[0.03]'
+                                  : isSame
+                                    ? 'border-emerald-500/35 bg-emerald-500/[0.02]'
+                                    : 'border-border/70 bg-transparent',
                               )}
                             >
-                              <div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-sm font-semibold">{p.name}</span>
-                                  {hasPromo ? (
-                                    <span className="rounded-md bg-foreground/[0.08] px-2 py-0.5 text-xs text-foreground">
-                                      {`余 ${p.promo_limit - p.promo_sold} 席`}
+                              <div className="min-w-0">
+                                {/* Row 1: Single-line Title + Non-wrapping Status/Seats Pill */}
+                                <div className="flex min-h-6 items-center justify-between gap-2">
+                                  <span className="min-w-0 truncate text-sm font-semibold" title={p.name}>
+                                    {p.name}
+                                  </span>
+                                  {isSame ? (
+                                    <span className="shrink-0 whitespace-nowrap rounded-md bg-emerald-500/12 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                                      {locale === 'en-US' ? 'Active' : '生效中'}
+                                    </span>
+                                  ) : hasPromo ? (
+                                    <span className="shrink-0 whitespace-nowrap rounded-md bg-amber-500/14 px-2 py-0.5 text-xs font-medium tabular-nums text-amber-600 dark:text-amber-400">
+                                      {locale === 'en-US'
+                                        ? `${p.promo_limit - p.promo_sold} left`
+                                        : `余 ${p.promo_limit - p.promo_sold} 席`}
                                     </span>
                                   ) : null}
                                 </div>
-                                <div className="mt-4 text-3xl font-semibold tracking-tight tabular-nums">
-                                  {formatCashYuan(effPriceYuan)}
+
+                                {/* Row 2: Strictly Aligned Price Baseline */}
+                                <div className="mt-3 flex flex-wrap items-baseline gap-1.5 tabular-nums">
+                                  <span className="text-3xl font-semibold tracking-tight">
+                                    {formatCashYuan(effPriceYuan)}
+                                  </span>
                                   {hasPromo ? (
-                                    <span className="ml-2 text-xs font-normal text-muted-foreground line-through">
+                                    <span className="text-xs text-muted-foreground line-through">
                                       {formatCashYuan(p.price_yuan)}
                                     </span>
-                                  ) : null}
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground">{cycleSuffix}</span>
+                                  )}
                                 </div>
-                                <p className="mt-3 text-xs leading-5 text-muted-foreground">
-                                  {p.duration_unit === 'lifetime'
-                                    ? `软件会员权益终身有效，开卡附赠 ${formatComputeAmount(p.initial_grant_yuan, billingDisplay, locale)}`
-                                    : `每 30 天发放 ${formatComputeAmount(p.cycle_grant_yuan, billingDisplay, locale)}，共 ${p.grant_cycles_limit} 期`}
-                                </p>
+
+                                {/* Row 3: Two-line Non-wrapping Grant Summary */}
+                                <div className="mt-3.5 space-y-1 border-t border-border/60 pt-3.5 text-xs">
+                                  <div className="flex items-center gap-1.5 truncate font-medium text-foreground">
+                                    <Zap className="size-3.5 shrink-0 text-amber-500" />
+                                    <span className="truncate">{grantPrimaryLine}</span>
+                                  </div>
+                                  <div className="truncate text-muted-foreground">{grantSecondaryLine}</div>
+                                </div>
                               </div>
-                              <div className="mt-6 space-y-2">
-                                {isUpgrade ? (
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    className="w-full"
-                                    disabled={busy}
-                                    onClick={() => {
-                                      void fetchQuote(p.code).catch((err) =>
-                                        toast.error(err instanceof Error ? err.message : String(err)),
-                                      );
-                                    }}
-                                  >
-                                    {locale === 'en-US' ? 'Proration Quote' : '查看折抵明细'}
-                                  </Button>
-                                ) : null}
+
+                              {/* Row 4: Uniform Single CTA Button + Fixed 20px Sub-Action Slot */}
+                              <div className="mt-5">
                                 <Button
                                   type="button"
                                   size="sm"
                                   variant={isSame || isLower ? 'outline' : 'default'}
-                                  className="w-full"
+                                  className="w-full overflow-hidden text-ellipsis"
                                   disabled={busy || isSame || isLower}
                                   onClick={async () => {
                                     setBusy(true);
@@ -303,21 +345,58 @@ export function HaloCommercialModal() {
                                     }
                                   }}
                                 >
-                                  {isSame
-                                    ? haloT(locale, 'modal.sameTierBtn')
-                                    : isLower
-                                      ? haloT(locale, 'modal.lowerTierBtn')
-                                      : isUpgrade
-                                        ? haloT(locale, 'modal.upgradeBtn')
-                                        : haloT(locale, 'modal.buyBtn')}
+                                  <span className="truncate">
+                                    {isSame
+                                      ? haloT(locale, 'modal.sameTierBtn')
+                                      : isLower
+                                        ? haloT(locale, 'modal.lowerTierBtn')
+                                        : isUpgrade
+                                          ? haloT(locale, 'modal.upgradeBtn')
+                                          : haloT(locale, 'modal.buyBtn')}
+                                  </span>
                                 </Button>
+
+                                <div className="mt-2 flex h-5 items-center justify-center text-xs">
+                                  {isUpgrade ? (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        void fetchQuote(p.code).catch((err) =>
+                                          toast.error(err instanceof Error ? err.message : String(err)),
+                                        );
+                                      }}
+                                      className="cursor-pointer truncate text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:opacity-50"
+                                    >
+                                      {locale === 'en-US' ? 'View proration quote' : '查看升级折抵明细'}
+                                    </button>
+                                  ) : isSame ? (
+                                    <span className="truncate text-muted-foreground/75">
+                                      {locale === 'en-US' ? 'Renewable after expiry' : '到期后可续费'}
+                                    </span>
+                                  ) : isLower ? (
+                                    <span className="truncate text-muted-foreground/60">
+                                      {locale === 'en-US' ? 'Included in current plan' : '当前等级已覆盖'}
+                                    </span>
+                                  ) : (
+                                    <span className="truncate text-muted-foreground/75">
+                                      {p.duration_unit === 'lifetime'
+                                        ? locale === 'en-US'
+                                          ? 'One-time buyout'
+                                          : '一次买断无需续费'
+                                        : locale === 'en-US'
+                                          ? 'Instant activation'
+                                          : '开通即刻生效'}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           );
                         })}
                       </div>
 
-                      <div className="rounded-xl border border-border/70 bg-foreground/[0.02] px-5 py-4 text-xs leading-6 text-muted-foreground">
+                      <div className="rounded-xl border border-border/70 bg-foreground/[0.02] px-5 py-3.5 text-xs leading-6 text-muted-foreground">
                         {haloT(locale, 'modal.lifetimeRule')}
                       </div>
                     </div>
@@ -325,8 +404,8 @@ export function HaloCommercialModal() {
 
                   {/* 2. 算力充值（统一单钱包，到账不过期） */}
                   {currentTabMeta.id === 'packs' ? (
-                    <div className="space-y-6">
-                      <section className="flex flex-wrap items-center justify-between gap-6 rounded-xl border border-border/70 p-5 sm:p-6">
+                    <div className="space-y-5">
+                      <section className="flex flex-wrap items-center justify-between gap-6 rounded-xl border border-border/70 p-5">
                         <div>
                           <div className="text-xs text-muted-foreground">
                             {locale === 'en-US' ? 'Available Compute Balance' : '当前可用算力余额'}
@@ -344,21 +423,21 @@ export function HaloCommercialModal() {
                           </div>
                           <p className="mt-1.5 text-xs text-muted-foreground">
                             {locale === 'en-US'
-                              ? 'Unified non-expiring wallet — subscription grants, gift codes, and top-up packs never expire once credited.'
-                              : '统一单钱包核算 · 套餐发放、卡密核销与充值额度到账后均长期有效不过期。'}
+                              ? 'Unified non-expiring wallet — subscription grants, gift codes, and top-up packs never expire once credited'
+                              : '统一单钱包核算 · 套餐发放、卡密核销与充值额度到账后长期有效不过期'}
                           </p>
                         </div>
 
                         <div className="text-right text-xs text-muted-foreground">
                           {frozenDec.gt(0) ? (
-                            <div className="mb-1 tabular-nums text-foreground">
+                            <div className="mb-1.5 tabular-nums text-foreground">
                               {locale === 'en-US'
                                 ? `In-flight frozen: ${formatComputeAmount(frozenDec, billingDisplay, locale)}`
                                 : `生成任务预冻结中：${formatComputeAmount(frozenDec, billingDisplay, locale)}`}
                             </div>
                           ) : null}
                           {billingDisplay.mode === 'credits' ? (
-                            <span className="rounded-md bg-foreground/[0.06] px-2.5 py-1 tabular-nums">
+                            <span className="inline-block whitespace-nowrap rounded-md bg-foreground/[0.06] px-2.5 py-1 tabular-nums">
                               {locale === 'en-US'
                                 ? `1 CNY = ${billingDisplay.creditsPerYuan} Credits`
                                 : `换算基准：¥1 = ${billingDisplay.creditsPerYuan} 积分`}
@@ -377,13 +456,15 @@ export function HaloCommercialModal() {
                           return (
                             <div
                               key={pk.code}
-                              className="flex flex-col justify-between rounded-xl border border-border/70 p-5"
+                              className="flex min-w-0 flex-col justify-between rounded-xl border border-border/70 p-5"
                             >
-                              <div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-sm font-semibold">{pk.name}</span>
+                              <div className="min-w-0">
+                                <div className="flex min-h-6 items-center justify-between gap-2">
+                                  <span className="min-w-0 truncate text-sm font-semibold" title={pk.name}>
+                                    {pk.name}
+                                  </span>
                                   {bonusDec.gt(0) ? (
-                                    <span className="rounded-md bg-foreground/[0.07] px-2 py-0.5 text-xs text-foreground">
+                                    <span className="shrink-0 whitespace-nowrap rounded-md bg-amber-500/14 px-2 py-0.5 text-xs font-medium tabular-nums text-amber-600 dark:text-amber-400">
                                       {`赠 +${formatComputeAmount(bonusDec, billingDisplay, locale)}`}
                                     </span>
                                   ) : null}
@@ -399,7 +480,7 @@ export function HaloCommercialModal() {
                                     </span>
                                   ) : null}
                                 </div>
-                                <div className="mt-1.5 text-xs text-muted-foreground">
+                                <div className="mt-1.5 text-xs tabular-nums text-muted-foreground">
                                   {`到账不过期 · 售价 ${formatCashYuan(pk.price_yuan)}`}
                                 </div>
                               </div>
@@ -407,7 +488,7 @@ export function HaloCommercialModal() {
                                 type="button"
                                 size="sm"
                                 variant={lockedByTier ? 'outline' : 'default'}
-                                className="mt-5 w-full"
+                                className="mt-5 w-full overflow-hidden text-ellipsis"
                                 disabled={busy || lockedByTier}
                                 onClick={async () => {
                                   setBusy(true);
@@ -421,13 +502,15 @@ export function HaloCommercialModal() {
                                   }
                                 }}
                               >
-                                {lockedByTier
-                                  ? locale === 'en-US'
-                                    ? 'Members Only'
-                                    : '需开通会员解锁'
-                                  : locale === 'en-US'
-                                    ? 'Purchase'
-                                    : '立即购买'}
+                                <span className="truncate">
+                                  {lockedByTier
+                                    ? locale === 'en-US'
+                                      ? 'Members Only'
+                                      : '需开通会员解锁'
+                                    : locale === 'en-US'
+                                      ? 'Purchase'
+                                      : '立即购买'}
+                                </span>
                               </Button>
                             </div>
                           );

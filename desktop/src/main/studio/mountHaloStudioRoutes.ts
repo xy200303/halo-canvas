@@ -1,3 +1,4 @@
+import { shell } from 'electron';
 import express, { type Express } from 'express';
 import {
   deriveDeviceFingerprint,
@@ -41,9 +42,9 @@ export function mountHaloStudioRoutes(
   sqliteStore: SqliteCommercialStore,
 ): void {
   const ffmpegSvc = new FfmpegStudioService(workspaceDir, getGatewayUrl);
-  const replicaSvc = new ReplicaService(ffmpegSvc, getGatewayUrl);
-  const publisherSvc = new PublisherService(sqliteStore);
   const voiceSvc = new VoiceCloneService(sqliteStore, getGatewayUrl, ffmpegSvc);
+  const replicaSvc = new ReplicaService(ffmpegSvc, getGatewayUrl, voiceSvc);
+  const publisherSvc = new PublisherService(sqliteStore, getGatewayUrl);
   const poolBackupSvc = new PoolAndBackupService(sqliteStore, workspaceDir);
 
   // Trigger daily automatic canvas backup on startup (non-blocking)
@@ -114,7 +115,71 @@ export function mountHaloStudioRoutes(
     }
   });
 
-  // ---- 2. Link Import, Replica Shot Splitting (Face Anchor) & Tail Continuation ----
+  app.post('/api/halo/media/reveal-file', (req, res) => {
+    try {
+      const resolved = ffmpegSvc.resolveWorkspaceAssetPath({
+        storageKey: String(req.body?.storageKey ?? ''),
+        collection: req.body?.collection === 'images' ? 'images' : 'media',
+      });
+      if (!resolved) {
+        res.status(404).json({ ok: false, message: '未在本地工作区找到该媒体文件' });
+        return;
+      }
+      shell.showItemInFolder(resolved);
+      res.json({ ok: true, data: { resolvedPath: resolved } });
+    } catch (err) {
+      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/halo/media/open-external', async (req, res) => {
+    try {
+      const targetUrl = String(req.body?.url ?? '').trim();
+      if (!/^https?:\/\//i.test(targetUrl)) {
+        res.status(400).json({ ok: false, message: '仅支持打开 http/https 链接' });
+        return;
+      }
+      await shell.openExternal(targetUrl);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // ---- 2. Video Replica (Local Upload + Optional yt-dlp + FFmpeg Scene Cut + ASR + Vision LLM) ----
+  app.post(
+    '/api/halo/replica/upload-video',
+    express.raw({ type: '*/*', limit: '160mb' }),
+    async (req, res) => {
+      try {
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        const mime = String(
+          req.headers['x-media-content-type'] || req.headers['content-type'] || 'video/mp4',
+        );
+        const data = await ffmpegSvc.saveUploadedVideo(new Uint8Array(buf), mime);
+        res.json({ ok: true, data });
+      } catch (err) {
+        res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
+      }
+    },
+  );
+
+  app.post('/api/halo/replica/analyze-video', async (req, res) => {
+    try {
+      const data = await replicaSvc.analyzeReferenceVideo({
+        videoStorageKey: String(req.body?.videoStorageKey ?? ''),
+        adaptationGoal: String(req.body?.adaptationGoal ?? ''),
+        manualTranscript:
+          typeof req.body?.manualTranscript === 'string' ? req.body.manualTranscript : undefined,
+        textModelValue:
+          typeof req.body?.textModelValue === 'string' ? req.body.textModelValue : undefined,
+        maxShots: Number.isFinite(Number(req.body?.maxShots)) ? Number(req.body.maxShots) : 5,
+      });
+      res.json({ ok: true, data });
+    } catch (err) {
+      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
   app.post('/api/halo/replica/import-link', async (req, res) => {
     try {
       const data = await replicaSvc.importFromLink(String(req.body?.url || req.body?.text || ''));
@@ -186,6 +251,20 @@ export function mountHaloStudioRoutes(
     try {
       const task = publisherSvc.confirmPendingTask(req.params.id);
       res.json({ ok: true, data: task });
+    } catch (err) {
+      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/halo/publisher/generate-copy', async (req, res) => {
+    try {
+      const data = await publisherSvc.generatePlatformPublishKit({
+        projectTitle: String(req.body?.projectTitle ?? ''),
+        scriptSummary: String(req.body?.scriptSummary ?? ''),
+        textModelValue:
+          typeof req.body?.textModelValue === 'string' ? req.body.textModelValue : undefined,
+      });
+      res.json({ ok: true, data });
     } catch (err) {
       res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
     }

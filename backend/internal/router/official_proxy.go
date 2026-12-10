@@ -340,63 +340,93 @@ func handleOfficialChatCompletion(c *gin.Context, ct *Container) {
 			if !rt.IsLive {
 				continue
 			}
+			started := time.Now()
+			if rt.Protocol == "anthropic_messages" {
+				ok, statusCode, outTxt, pTok, cTok, anthErr := invokeAnthropicAsOpenAI(
+					c.Request.Context(),
+					c,
+					rt,
+					modelKey,
+					rawBody,
+					promptTokEst,
+				)
+				lat := max(1, int(time.Since(started).Milliseconds()))
+				if ok {
+					ct.ModelGW.RecordRouteOutcome(rt.ChannelID, true, lat)
+					attempts = append(attempts, modelgw.RouteAttempt{
+						ChannelID:   rt.ChannelID,
+						ChannelName: rt.ChannelName,
+						Protocol:    rt.Protocol,
+						Priority:    rt.Priority,
+						Weight:      rt.Weight,
+						Status:      "succeeded",
+						LatencyMs:   lat,
+					})
+					charged, upCost := settleChatHold(pTok, cTok, rt.CostFactor)
+					ct.Generation.RecordSyncCall(c.Request.Context(), generation.SyncCallRecord{
+						TaskID:           taskID,
+						UserID:           userID,
+						MediaType:        "text",
+						ModelKey:         modelKey,
+						Prompt:           lastUserPrompt,
+						OutputText:       outTxt,
+						Status:           "succeeded",
+						ChannelID:        rt.ChannelID,
+						ChannelName:      rt.ChannelName,
+						Protocol:         rt.Protocol,
+						UpstreamModelID:  rt.UpstreamModelID,
+						LatencyMs:        lat,
+						PromptTokens:     pTok,
+						CompletionTokens: cTok,
+						EstimatedYuan:    est.FinalYuan,
+						ChargedYuan:      charged,
+						UpstreamCostYuan: upCost,
+						DiscountRate:     discount,
+						PricingMode:      est.PricingMode,
+						RouteAttempts:    attempts,
+					})
+					return
+				}
+				errMsg := "HTTP " + strconv.Itoa(statusCode)
+				if anthErr != nil {
+					errMsg = anthErr.Error()
+				}
+				ct.ModelGW.RecordRouteOutcome(rt.ChannelID, false, lat)
+				attempts = append(attempts, modelgw.RouteAttempt{
+					ChannelID:   rt.ChannelID,
+					ChannelName: rt.ChannelName,
+					Protocol:    rt.Protocol,
+					Priority:    rt.Priority,
+					Weight:      rt.Weight,
+					Status:      "failed",
+					LatencyMs:   lat,
+					Error:       errMsg,
+				})
+				continue
+			}
+
 			var bodyMap map[string]any
 			_ = json.Unmarshal(rawBody, &bodyMap)
 			bodyMap["model"] = rt.UpstreamModelID
 			forwarded, _ := json.Marshal(bodyMap)
 
-			endpoint := rt.BaseURL + "/chat/completions"
+			endpoint := strings.TrimRight(rt.BaseURL, "/") + "/chat/completions"
 			if rt.Protocol == "openai_responses" {
-				endpoint = rt.BaseURL + "/responses"
-			} else if rt.Protocol == "anthropic_messages" {
-				endpoint = rt.BaseURL + "/messages"
+				endpoint = strings.TrimRight(rt.BaseURL, "/") + "/responses"
 			}
 
-			started := time.Now()
 			httpReq, reqErr := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, endpoint, bytes.NewReader(forwarded))
 			if reqErr == nil {
 				httpReq.Header.Set("Content-Type", "application/json")
-				if rt.Protocol == "anthropic_messages" {
-					httpReq.Header.Set("x-api-key", rt.APIKey)
-					httpReq.Header.Set("anthropic-version", "2023-06-01")
-				} else {
-					httpReq.Header.Set("Authorization", "Bearer "+rt.APIKey)
-				}
-				httpc := &http.Client{Timeout: 90 * time.Second}
+				httpReq.Header.Set("Authorization", "Bearer "+rt.APIKey)
+				httpc := &http.Client{Timeout: 120 * time.Second}
 				resp, doErr := httpc.Do(httpReq)
 				lat := max(1, int(time.Since(started).Milliseconds()))
 				if doErr == nil {
 					if resp.StatusCode < 300 {
-						c.Status(resp.StatusCode)
-						c.Header("Content-Type", resp.Header.Get("Content-Type"))
-						var captured bytes.Buffer
-						_, _ = io.Copy(io.MultiWriter(c.Writer, &captured), resp.Body)
+						outTxt, pTok, cTok := streamAndCaptureHTTPResponse(c, resp, promptTokEst)
 						_ = resp.Body.Close()
 
-						var usagePayload struct {
-							Choices []struct {
-								Message struct {
-									Content string `json:"content"`
-								} `json:"message"`
-							} `json:"choices"`
-							Usage struct {
-								PromptTokens     int `json:"prompt_tokens"`
-								CompletionTokens int `json:"completion_tokens"`
-							} `json:"usage"`
-						}
-						pTok, cTok := promptTokEst, max(32, utf8.RuneCount(captured.Bytes())/4)
-						outTxt := ""
-						if json.Unmarshal(captured.Bytes(), &usagePayload) == nil {
-							if len(usagePayload.Choices) > 0 {
-								outTxt = usagePayload.Choices[0].Message.Content
-							}
-							if usagePayload.Usage.PromptTokens > 0 || usagePayload.Usage.CompletionTokens > 0 {
-								pTok = usagePayload.Usage.PromptTokens
-								cTok = usagePayload.Usage.CompletionTokens
-							} else if outTxt != "" {
-								cTok = max(1, utf8.RuneCountInString(outTxt))
-							}
-						}
 						ct.ModelGW.RecordRouteOutcome(rt.ChannelID, true, lat)
 						attempts = append(attempts, modelgw.RouteAttempt{
 							ChannelID:   rt.ChannelID,
@@ -481,28 +511,11 @@ func handleOfficialChatCompletion(c *gin.Context, ct *Container) {
 		return
 	}
 
-	// Built-in official storyboard response when admin has not configured external LLM key yet
-	var chosen modelgw.ChatRouteCandidate
-	if len(routes) > 0 {
-		chosen = routes[0]
-		ct.ModelGW.RecordRouteOutcome(chosen.ChannelID, true, 42)
-	}
-	replyText := "【哈喽官方云端导演助手】已收到你的创作需求：「" + strings.TrimSpace(lastUserPrompt) + "」。\n\n建议分镜拆解：\n1. 开场特写镜头（2.5s）：建立核心主体光影质感与环境氛围；\n2. 中景推进镜头（3.5s）：展现人物动作或产品流体细节交互；\n3. 远景定格收尾（2.0s）：留出品牌视觉落版与自然呼吸气口。"
-	compTok := max(1, utf8.RuneCountInString(replyText))
-	charged, upCost := settleChatHold(promptTokEst, compTok, chosen.CostFactor)
-	var demoAttempts []modelgw.RouteAttempt
-	if chosen.ChannelID != "" {
-		demoAttempts = []modelgw.RouteAttempt{
-			{
-				ChannelID:   chosen.ChannelID,
-				ChannelName: chosen.ChannelName,
-				Protocol:    chosen.Protocol,
-				Priority:    chosen.Priority,
-				Weight:      chosen.Weight,
-				Status:      "succeeded",
-				LatencyMs:   42,
-			},
-		}
+	// Release balance hold and return explicit OpenAI-format error when no live upstream API key is configured
+	_ = ct.Billing.ReleaseTaskHold(c.Request.Context(), taskID, "model channel unconfigured")
+	unconfiguredMsg := "官方模型「" + modelKey + "」尚未在运营后台绑定真实上游 API Key，请在运营后台「模型管理 -> 渠道管理」填入密钥，或在客户端切换自有模型渠道。"
+	if response.Locale(c) == "en-US" {
+		unconfiguredMsg = "Official model '" + modelKey + "' has no live upstream API key configured in Web Admin. Please configure a channel key in Admin or switch to a custom BYOK model."
 	}
 	ct.Generation.RecordSyncCall(c.Request.Context(), generation.SyncCallRecord{
 		TaskID:           taskID,
@@ -510,72 +523,20 @@ func handleOfficialChatCompletion(c *gin.Context, ct *Container) {
 		MediaType:        "text",
 		ModelKey:         modelKey,
 		Prompt:           lastUserPrompt,
-		OutputText:       replyText,
-		Status:           "succeeded",
-		ChannelID:        chosen.ChannelID,
-		ChannelName:      chosen.ChannelName,
-		Protocol:         chosen.Protocol,
-		UpstreamModelID:  chosen.UpstreamModelID,
-		LatencyMs:        42,
-		PromptTokens:     promptTokEst,
-		CompletionTokens: compTok,
+		Status:           "failed",
+		ErrorCode:        "MODEL_CHANNEL_UNCONFIGURED",
+		ErrorMessage:     unconfiguredMsg,
 		EstimatedYuan:    est.FinalYuan,
-		ChargedYuan:      charged,
-		UpstreamCostYuan: upCost,
+		ChargedYuan:      decimal.Zero,
+		UpstreamCostYuan: decimal.Zero,
 		DiscountRate:     discount,
 		PricingMode:      est.PricingMode,
-		RouteAttempts:    demoAttempts,
 	})
-	chatID := "chatcmpl-" + uuid.NewString()[:12]
-	created := time.Now().Unix()
-
-	if parsed.Stream {
-		c.Header("Content-Type", "text/event-stream")
-		c.Header("Cache-Control", "no-store")
-		c.Status(http.StatusOK)
-		chunk, _ := json.Marshal(map[string]any{
-			"id":      chatID,
-			"object":  "chat.completion.chunk",
-			"created": created,
-			"model":   modelKey,
-			"choices": []map[string]any{
-				{
-					"index":         0,
-					"delta":         map[string]any{"role": "assistant", "content": replyText},
-					"finish_reason": nil,
-				},
-			},
-		})
-		_, _ = c.Writer.Write([]byte("data: " + string(chunk) + "\n\n"))
-		doneChunk, _ := json.Marshal(map[string]any{
-			"id":      chatID,
-			"object":  "chat.completion.chunk",
-			"created": created,
-			"model":   modelKey,
-			"choices": []map[string]any{
-				{
-					"index":         0,
-					"delta":         map[string]any{},
-					"finish_reason": "stop",
-				},
-			},
-		})
-		_, _ = c.Writer.Write([]byte("data: " + string(doneChunk) + "\n\ndata: [DONE]\n\n"))
-		c.Writer.Flush()
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"id":      chatID,
-		"object":  "chat.completion",
-		"created": created,
-		"model":   modelKey,
-		"choices": []gin.H{
-			{
-				"index":         0,
-				"message":       gin.H{"role": "assistant", "content": replyText},
-				"finish_reason": "stop",
-			},
+	c.JSON(http.StatusServiceUnavailable, gin.H{
+		"error": gin.H{
+			"code":    "model_channel_unconfigured",
+			"type":    "service_unavailable",
+			"message": unconfiguredMsg,
 		},
 	})
 }

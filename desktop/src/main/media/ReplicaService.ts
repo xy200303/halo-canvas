@@ -1,5 +1,9 @@
 import type { FfmpegStudioService, MediaLocator } from './FfmpegStudioService';
-import { invokeGatewayModelSse, listGatewayModelsByCapability } from '../studio/VoiceCloneService';
+import {
+  invokeGatewayModelSse,
+  listGatewayModelsByCapability,
+  type VoiceCloneService,
+} from '../studio/VoiceCloneService';
 
 export interface FaceCompositionAnchor {
   detector: 'yunet-2023mar-anchor';
@@ -32,8 +36,27 @@ export interface ImportedLinkResult {
   title: string;
   hashtags: string[];
   mediaKind: 'video' | 'image' | 'webpage';
+  videoResolved: boolean;
   mediaStorageKey?: string;
+  posterStorageKey?: string;
+  durationMs?: number;
+  width?: number;
+  height?: number;
+  guidanceMessage?: string;
   summaryText: string;
+}
+
+export interface AnalyzedReplicaShot {
+  shotIndex: number;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  keyframeStorageKey: string;
+  shotScale: string;
+  cameraMove: string;
+  adaptedImagePrompt: string;
+  adaptedVideoPrompt: string;
+  adaptedVoiceover: string;
 }
 
 function detectPlatform(rawUrl: string): ImportedLinkResult['platform'] {
@@ -50,15 +73,22 @@ function detectPlatform(rawUrl: string): ImportedLinkResult['platform'] {
 export class ReplicaService {
   private readonly ffmpegSvc: FfmpegStudioService;
   private readonly getGatewayUrl: () => string;
+  private readonly voiceSvc?: VoiceCloneService;
 
-  constructor(ffmpegSvc: FfmpegStudioService, getGatewayUrl: () => string) {
+  constructor(
+    ffmpegSvc: FfmpegStudioService,
+    getGatewayUrl: () => string,
+    voiceSvc?: VoiceCloneService,
+  ) {
     this.ffmpegSvc = ffmpegSvc;
     this.getGatewayUrl = getGatewayUrl;
+    this.voiceSvc = voiceSvc;
   }
 
   /**
-   * Parses pasted social share copy / link (`canvas_import_from_link`), extracts metadata/hashtags,
-   * and downloads direct media into workspace storage when publicly accessible.
+   * Parses pasted social share copy / direct media URL (`canvas_import_from_link`).
+   * Downloads direct video streams or resolves social video links via local `yt-dlp` when available;
+   * otherwise returns `videoResolved: false` with transparent guidance to drag & drop the local MP4 file.
    */
   async importFromLink(shareTextOrUrl: string): Promise<ImportedLinkResult> {
     const urlMatch = shareTextOrUrl.match(/https?:\/\/[^\s"'<>]+/i);
@@ -69,7 +99,9 @@ export class ReplicaService {
     const platform = detectPlatform(extractedUrl);
     const hashtags = Array.from(shareTextOrUrl.matchAll(/#([^\s#]{1,24})/g)).map((m) => m[1]);
 
-    let title = shareTextOrUrl.replace(extractedUrl, '').trim().slice(0, 60) || `${platform.toUpperCase()} 导入素材`;
+    let title =
+      shareTextOrUrl.replace(extractedUrl, '').trim().slice(0, 60) ||
+      `${platform.toUpperCase()} 参考视频`;
     let mediaKind: ImportedLinkResult['mediaKind'] = 'webpage';
     let mediaStorageKey: string | undefined;
 
@@ -77,18 +109,21 @@ export class ReplicaService {
       const resp = await fetch(extractedUrl, {
         method: 'GET',
         headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) HaloCanvas/1.0' },
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(15000),
       });
       const ct = (resp.headers.get('content-type') || '').toLowerCase();
 
       if (ct.startsWith('video/') || /\.(mp4|mov|webm)(\?|$)/i.test(extractedUrl)) {
         mediaKind = 'video';
         const buf = Buffer.from(await resp.arrayBuffer());
-        if (buf.byteLength > 0 && buf.byteLength <= 100 * 1024 * 1024) {
+        if (buf.byteLength > 0 && buf.byteLength <= 150 * 1024 * 1024) {
           const key = `import_vid_${Date.now()}`;
           await fetch(`${this.getGatewayUrl()}/api/assets/media/${key}`, {
             method: 'PUT',
-            headers: { 'Content-Type': ct.startsWith('video/') ? ct : 'video/mp4', 'x-canvas-client-id': 'halo-replica' },
+            headers: {
+              'Content-Type': ct.startsWith('video/') ? ct : 'video/mp4',
+              'x-canvas-client-id': 'halo-replica',
+            },
             body: new Uint8Array(buf),
           });
           mediaStorageKey = key;
@@ -100,20 +135,61 @@ export class ReplicaService {
           const key = `import_img_${Date.now()}`;
           await fetch(`${this.getGatewayUrl()}/api/assets/images/${key}`, {
             method: 'PUT',
-            headers: { 'Content-Type': ct.startsWith('image/') ? ct : 'image/png', 'x-canvas-client-id': 'halo-replica' },
+            headers: {
+              'Content-Type': ct.startsWith('image/') ? ct : 'image/png',
+              'x-canvas-client-id': 'halo-replica',
+            },
             body: new Uint8Array(buf),
           });
           mediaStorageKey = key;
         }
       } else if (ct.includes('text/html')) {
         const html = (await resp.text()).slice(0, 120000);
-        const ogTitle = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1]
-          ?? html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1];
+        const ogTitle =
+          html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1] ??
+          html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1];
         if (ogTitle) title = ogTitle.trim().slice(0, 80);
       }
     } catch {
-      // Preserve extracted share copy metadata even when target platform blocks anonymous scraping
+      // Fall through to optional yt-dlp extraction
     }
+
+    // If direct HTTP fetch returned an HTML page instead of raw video bytes, try optional local yt-dlp resolver
+    if (mediaKind === 'webpage' && !mediaStorageKey) {
+      const ytdlpVideo = await this.ffmpegSvc.downloadVideoViaYtDlp(extractedUrl);
+      if (ytdlpVideo?.storageKey) {
+        mediaKind = 'video';
+        mediaStorageKey = ytdlpVideo.storageKey;
+      }
+    }
+
+    if (mediaKind === 'video' && mediaStorageKey) {
+      const probe = await this.ffmpegSvc.probeMedia(
+        { storageKey: mediaStorageKey, collection: 'media' },
+        15000,
+      );
+      const poster = await this.ffmpegSvc.extractVideoFrame(
+        { storageKey: mediaStorageKey, collection: 'media' },
+        { mode: 'timestamp', timestampSec: Math.min(1.0, Math.max(0.1, probe.durationMs / 4000)) },
+      );
+      return {
+        platform,
+        extractedUrl,
+        title,
+        hashtags,
+        mediaKind: 'video',
+        videoResolved: true,
+        mediaStorageKey,
+        posterStorageKey: poster.storageKey,
+        durationMs: probe.durationMs,
+        width: probe.width,
+        height: probe.height,
+        summaryText: `已成功拉取原片视频流（${(probe.durationMs / 1000).toFixed(1)}s · ${probe.width}×${probe.height}），可直接运行 FFmpeg 切镜与 AI 拆镜。`,
+      };
+    }
+
+    const guidanceMessage =
+      '该分享链接受平台反爬保护无法直接拉取视频流（本机未安装 yt-dlp 解析插件）。请先将对标视频保存至本地电脑，直接拖入下方视频框即可 100% 稳定拆镜。';
 
     return {
       platform,
@@ -121,8 +197,190 @@ export class ReplicaService {
       title,
       hashtags,
       mediaKind,
+      videoResolved: false,
       mediaStorageKey,
-      summaryText: `【${platform.toUpperCase()} 导入】${title}\n源链接：${extractedUrl}${hashtags.length ? `\n话题：#${hashtags.join(' #')}` : ''}`,
+      guidanceMessage,
+      summaryText: guidanceMessage,
+    };
+  }
+
+  /**
+   * Full 4-Stage Video Replica Analyzer:
+   * 1) FFmpeg visual scene-cut detection + keyframe extraction;
+   * 2) FFmpeg 16kHz audio extraction + real ASR transcription (Official Cloud or BYOK Whisper/SenseVoice);
+   * 3) Multimodal Vision / Text LLM shot breakdown & adaptation rewrite;
+   * 4) Returns editable shot specs ready for 1-click Infinite Canvas materialization.
+   */
+  async analyzeReferenceVideo(options: {
+    videoStorageKey: string;
+    adaptationGoal: string;
+    manualTranscript?: string;
+    textModelValue?: string;
+    maxShots?: number;
+  }): Promise<{
+    durationMs: number;
+    width: number;
+    height: number;
+    aspectRatio: '9:16' | '16:9' | '1:1';
+    transcript: string;
+    asrEngine: string;
+    usedModel: string;
+    shots: AnalyzedReplicaShot[];
+  }> {
+    if (!options.videoStorageKey?.trim()) {
+      throw new Error('请先上传或导入对标参考视频');
+    }
+
+    const locator: MediaLocator = {
+      storageKey: options.videoStorageKey.trim(),
+      collection: 'media',
+    };
+    const probe = await this.ffmpegSvc.probeMedia(locator, 15000);
+    const aspectRatio: '9:16' | '16:9' | '1:1' =
+      probe.height > probe.width * 1.15
+        ? '9:16'
+        : probe.width > probe.height * 1.15
+          ? '16:9'
+          : '1:1';
+
+    const [sceneShots, asrRes, textModels] = await Promise.all([
+      this.ffmpegSvc.detectSceneShots(locator, Math.min(8, Math.max(2, options.maxShots ?? 5))),
+      this.voiceSvc
+        ? this.voiceSvc.transcribeAudio({
+            storageKey: options.videoStorageKey.trim(),
+            hintText: options.manualTranscript,
+          })
+        : Promise.resolve({
+            text: options.manualTranscript?.trim() || '',
+            engine: options.manualTranscript?.trim() ? 'manual' : 'none',
+            transcribed: Boolean(options.manualTranscript?.trim()),
+            segments: [],
+          }),
+      listGatewayModelsByCapability(this.getGatewayUrl(), 'text'),
+    ]);
+
+    if (textModels.length === 0) {
+      throw new Error('当前未配置可用的文本/多模态大模型，请先前往「设置 → 模型渠道」配置后再执行 AI 拆镜改写');
+    }
+
+    const targetModel =
+      (options.textModelValue
+        ? textModels.find(
+            (m) => m.value === options.textModelValue || m.model === options.textModelValue,
+          )
+        : undefined) ?? textModels[0];
+
+    const goal =
+      options.adaptationGoal?.trim() ||
+      '保留原片的镜头景别切换节奏与视觉构图张力，改写为全新原创的高质感商业分镜方案';
+    const transcriptNote = asrRes.text
+      ? `原片识别口播台词：「${asrRes.text}」`
+      : '原片无明显人声口播（或为纯配乐镜头），请按改编主题创作贴合各镜头时长的自然旁白。';
+
+    const schemaInstruction = [
+      '你是资深影视拆镜导演与 AI 视频提示词专家。我已通过 FFmpeg 对参考视频完成了真实场景切镜抽帧。',
+      `原片参数：总时长 ${(probe.durationMs / 1000).toFixed(1)} 秒，画幅 ${aspectRatio}，共切出 ${sceneShots.length} 个镜头：`,
+      sceneShots
+        .map(
+          (s) =>
+            `- 镜头 ${s.shotIndex}：${s.startSec}s ~ ${s.endSec}s（时长 ${s.durationSec}s）`,
+        )
+        .join('\n'),
+      transcriptNote,
+      `用户的二创复刻目标：${goal}`,
+      '',
+      `请严格输出长度为 ${sceneShots.length} 的 JSON 数组（不要包裹任何额外说明文字），每个元素包含以下字段：`,
+      '[{"shotIndex":1,"shotScale":"景别(如微距特写/中近景/全景)","cameraMove":"运镜(如缓慢推镜/环绕/固定机位)","adaptedImagePrompt":"用于生成该镜首帧图的详细画面提示词(无文字水印)","adaptedVideoPrompt":"用于图生视频的动态运镜与主体动作提示词","adaptedVoiceover":"匹配该镜头秒数的精炼改编口播词(每秒约4字)"}]',
+    ].join('\n');
+
+    const visionImages = sceneShots
+      .map((s) => s.visionDataUrl)
+      .filter((u): u is string => Boolean(u));
+
+    let rawReply = '';
+    if (visionImages.length > 0) {
+      try {
+        rawReply = await invokeGatewayModelSse<string>(
+          this.getGatewayUrl(),
+          {
+            action: 'text',
+            call: {
+              groupId: targetModel.groupId,
+              model: targetModel.model,
+              scriptId: targetModel.scriptId,
+            },
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: schemaInstruction },
+                  ...visionImages.map((url) => ({
+                    type: 'image_url',
+                    image_url: { url },
+                  })),
+                ],
+              },
+            ],
+          },
+          60000,
+        );
+      } catch {
+        // Selected LLM may be text-only (e.g. DeepSeek Chat); retry cleanly without image_url blocks
+        rawReply = '';
+      }
+    }
+
+    if (!rawReply) {
+      rawReply = await invokeGatewayModelSse<string>(
+        this.getGatewayUrl(),
+        {
+          action: 'text',
+          call: {
+            groupId: targetModel.groupId,
+            model: targetModel.model,
+            scriptId: targetModel.scriptId,
+          },
+          messages: [{ role: 'user', content: schemaInstruction }],
+        },
+        60000,
+      );
+    }
+
+    const jsonMatch = String(rawReply || '').match(/\[[\s\S]*\]/);
+    if (!jsonMatch) {
+      throw new Error('大模型返回的分镜格式无法解析，请重试或更换编剧模型');
+    }
+
+    const parsedArr = JSON.parse(jsonMatch[0]) as Array<Partial<AnalyzedReplicaShot>>;
+    const shots: AnalyzedReplicaShot[] = sceneShots.map((scene, idx) => {
+      const item = parsedArr[idx] ?? {};
+      return {
+        shotIndex: scene.shotIndex,
+        startSec: scene.startSec,
+        endSec: scene.endSec,
+        durationSec: scene.durationSec,
+        keyframeStorageKey: scene.keyframeStorageKey,
+        shotScale: String(item.shotScale || '中近景').trim(),
+        cameraMove: String(item.cameraMove || '平稳推镜').trim(),
+        adaptedImagePrompt: String(
+          item.adaptedImagePrompt || `${goal}，第 ${scene.shotIndex} 镜高清电影感首帧画面，无水印`,
+        ).trim(),
+        adaptedVideoPrompt: String(
+          item.adaptedVideoPrompt || `${goal}，自然流畅镜头推进，光影细腻真实`,
+        ).trim(),
+        adaptedVoiceover: String(item.adaptedVoiceover || '').trim(),
+      };
+    });
+
+    return {
+      durationMs: probe.durationMs,
+      width: probe.width,
+      height: probe.height,
+      aspectRatio,
+      transcript: asrRes.text,
+      asrEngine: asrRes.engine,
+      usedModel: `${targetModel.model} (${targetModel.isOfficial ? '哈喽官方云端' : targetModel.channelName})`,
+      shots,
     };
   }
 

@@ -23,6 +23,7 @@ export interface CloudOfficialModelItem {
   provider_code: string;
   min_tier_level: number;
   locked_by_tier: boolean;
+  has_live_channel?: boolean;
   pricing_rule?: OfficialModelPricingRule;
 }
 
@@ -240,7 +241,7 @@ export function mountHaloCommercial(
       if (supported.length === 0) return [];
 
       const unlockedModels = supported
-        .filter((m) => !m.locked_by_tier)
+        .filter((m) => !m.locked_by_tier && m.has_live_channel !== false)
         .map((m) => {
           const capability: 'image' | 'video' | 'audio' | 'text' =
             m.media_type === 'tts' || m.media_type === 'music' || m.media_type === 'audio'

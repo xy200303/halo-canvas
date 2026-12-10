@@ -61,28 +61,30 @@ function safeAssetFilenameBase(key: string): string {
 export class FfmpegStudioService {
   private readonly workspaceDir: string;
   private readonly getGatewayUrl: () => string;
-  private cachedBins: { ffmpeg: string | null; ffprobe: string | null } | null = null;
+  private cachedBins: { ffmpeg: string | null; ffprobe: string | null; ytdlp: string | null } | null = null;
 
   constructor(workspaceDir: string, getGatewayUrl: () => string) {
     this.workspaceDir = workspaceDir;
     this.getGatewayUrl = getGatewayUrl;
   }
 
-  async detectBinaries(): Promise<{ ffmpeg: string | null; ffprobe: string | null }> {
+  async detectBinaries(): Promise<{ ffmpeg: string | null; ffprobe: string | null; ytdlp: string | null }> {
     if (this.cachedBins) return this.cachedBins;
     const ext = process.platform === 'win32' ? '.exe' : '';
     const resBin = process.resourcesPath ? join(process.resourcesPath, 'bin') : '';
+    const homeBin = join(process.env.USERPROFILE || process.env.HOME || '', '.halocanvas', 'bin');
 
-    const findBin = async (envVar: string | undefined, name: string): Promise<string | null> => {
+    const findBin = async (envVar: string | undefined, name: string, versionFlag = '-version'): Promise<string | null> => {
       const candidates = [
         envVar,
+        homeBin ? join(homeBin, `${name}${ext}`) : '',
         resBin ? join(resBin, `${name}${ext}`) : '',
         `${name}${ext}`,
       ].filter((v): v is string => Boolean(v && v.trim()));
 
       for (const candidate of candidates) {
         try {
-          await execFileAsync(candidate, ['-version'], { timeout: 4000, windowsHide: true });
+          await execFileAsync(candidate, [versionFlag], { timeout: 4000, windowsHide: true });
           return candidate;
         } catch {
           // try next candidate
@@ -91,11 +93,12 @@ export class FfmpegStudioService {
       return null;
     };
 
-    const [ffmpeg, ffprobe] = await Promise.all([
-      findBin(process.env.FFMPEG_PATH, 'ffmpeg'),
-      findBin(process.env.FFPROBE_PATH, 'ffprobe'),
+    const [ffmpeg, ffprobe, ytdlp] = await Promise.all([
+      findBin(process.env.FFMPEG_PATH, 'ffmpeg', '-version'),
+      findBin(process.env.FFPROBE_PATH, 'ffprobe', '-version'),
+      findBin(process.env.YTDLP_PATH, 'yt-dlp', '--version'),
     ]);
-    this.cachedBins = { ffmpeg, ffprobe };
+    this.cachedBins = { ffmpeg, ffprobe, ytdlp };
     return this.cachedBins;
   }
 
@@ -488,6 +491,206 @@ export class FfmpegStudioService {
       return { storageKey, ffmpegUsed: true };
     } finally {
       rmSync(tmpPng, { force: true });
+    }
+  }
+
+  async saveUploadedVideo(rawBytes: Uint8Array, mimeType = 'video/mp4'): Promise<{
+    storageKey: string;
+    posterStorageKey: string;
+    durationMs: number;
+    width: number;
+    height: number;
+    hasAudio: boolean;
+    ffmpegAvailable: boolean;
+  }> {
+    if (rawBytes.byteLength === 0) {
+      throw new Error('上传的视频文件为空');
+    }
+    const cleanMime = (mimeType || 'video/mp4').split(';')[0].trim().toLowerCase() || 'video/mp4';
+    const storageKey = await this.saveBufferToWorkspace('media', cleanMime, Buffer.from(rawBytes));
+    const probe = await this.probeMedia({ storageKey, collection: 'media' }, 15000);
+    const poster = await this.extractVideoFrame(
+      { storageKey, collection: 'media' },
+      { mode: 'timestamp', timestampSec: Math.min(1.0, Math.max(0.1, probe.durationMs / 4000)) },
+    );
+    return {
+      storageKey,
+      posterStorageKey: poster.storageKey,
+      durationMs: probe.durationMs,
+      width: probe.width,
+      height: probe.height,
+      hasAudio: probe.hasAudio,
+      ffmpegAvailable: probe.ffmpegAvailable,
+    };
+  }
+
+  async downloadVideoViaYtDlp(targetUrl: string): Promise<{ storageKey: string } | null> {
+    const bins = await this.detectBinaries();
+    if (!bins.ytdlp) return null;
+    const tmpDir = join(tmpdir(), `halocanvas-ytdlp-${randomUUID()}`);
+    mkdirSync(tmpDir, { recursive: true });
+    const outPath = join(tmpDir, 'resolved.mp4');
+    try {
+      await execFileAsync(
+        bins.ytdlp,
+        [
+          '--no-playlist',
+          '--max-filesize',
+          '120M',
+          '-f',
+          'mp4/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+          '--merge-output-format',
+          'mp4',
+          '-o',
+          outPath,
+          targetUrl,
+        ],
+        { timeout: 60000, windowsHide: true },
+      );
+      if (!existsSync(outPath)) return null;
+      const bytes = readFileSync(outPath);
+      if (bytes.byteLength < 1024) return null;
+      const storageKey = await this.saveBufferToWorkspace('media', 'video/mp4', bytes);
+      return { storageKey };
+    } catch {
+      return null;
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * Uses FFmpeg visual scene-change filter (`select='gt(scene,0.28)',showinfo`) to detect actual shot cuts,
+   * clamping between 1.8s and 10s (max 8 shots) and extracting a representative keyframe + Vision thumbnail DataURL per shot.
+   */
+  async detectSceneShots(
+    locator: MediaLocator,
+    maxShots = 6,
+  ): Promise<
+    Array<{
+      shotIndex: number;
+      startSec: number;
+      endSec: number;
+      durationSec: number;
+      keyframeStorageKey: string;
+      visionDataUrl?: string;
+    }>
+  > {
+    const probe = await this.probeMedia(locator, 15000);
+    const totalSec = Math.max(2, Number((probe.durationMs / 1000).toFixed(2)));
+    const bins = await this.detectBinaries();
+    const src = probe.resolvedPath;
+
+    let cutPoints: number[] = [0];
+    if (bins.ffmpeg && src && existsSync(src)) {
+      try {
+        const { stderr } = await execFileAsync(
+          bins.ffmpeg,
+          ['-hide_banner', '-i', src, '-vf', "select='gt(scene,0.28)',showinfo", '-f', 'null', '-'],
+          { timeout: 45000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+        );
+        const matches = Array.from(stderr.matchAll(/pts_time:([0-9]+(?:\.[0-9]+)?)/g));
+        for (const m of matches) {
+          const pt = Number(m[1]);
+          const prev = cutPoints[cutPoints.length - 1] ?? 0;
+          if (Number.isFinite(pt) && pt - prev >= 1.8 && totalSec - pt >= 1.5) {
+            cutPoints.push(Number(pt.toFixed(2)));
+          }
+          if (cutPoints.length >= maxShots) break;
+        }
+      } catch {
+        // Fall back to uniform shot slicing if scene filter exits non-zero
+      }
+    }
+
+    // If video is a continuous take (0 detected cuts), slice evenly into ~4.5s shots
+    if (cutPoints.length <= 1 && totalSec >= 5) {
+      const targetCount = Math.min(maxShots, Math.max(2, Math.round(totalSec / 4.5)));
+      const step = totalSec / targetCount;
+      cutPoints = Array.from({ length: targetCount }, (_, idx) => Number((idx * step).toFixed(2)));
+    }
+
+    const ranges: Array<{ startSec: number; endSec: number }> = [];
+    for (let i = 0; i < cutPoints.length; i++) {
+      const s = cutPoints[i];
+      const e = i + 1 < cutPoints.length ? cutPoints[i + 1] : totalSec;
+      if (e - s >= 0.8) {
+        ranges.push({ startSec: s, endSec: Number(e.toFixed(2)) });
+      }
+    }
+    if (ranges.length === 0) {
+      ranges.push({ startSec: 0, endSec: totalSec });
+    }
+
+    const results: Array<{
+      shotIndex: number;
+      startSec: number;
+      endSec: number;
+      durationSec: number;
+      keyframeStorageKey: string;
+      visionDataUrl?: string;
+    }> = [];
+
+    for (let i = 0; i < ranges.length; i++) {
+      const r = ranges[i];
+      const mid = Number(((r.startSec + r.endSec) / 2).toFixed(2));
+      const frame = await this.extractVideoFrame(locator, { mode: 'timestamp', timestampSec: mid });
+      let visionDataUrl: string | undefined;
+      if (bins.ffmpeg && src && existsSync(src) && i < 4) {
+        const tmpJpg = join(tmpdir(), `halocanvas-vis-${randomUUID()}.jpg`);
+        try {
+          await execFileAsync(
+            bins.ffmpeg,
+            ['-y', '-ss', String(mid), '-i', src, '-vf', "scale='min(512,iw)':-2", '-frames:v', '1', '-q:v', '6', tmpJpg],
+            { timeout: 15000, windowsHide: true },
+          );
+          if (existsSync(tmpJpg)) {
+            visionDataUrl = `data:image/jpeg;base64,${readFileSync(tmpJpg).toString('base64')}`;
+          }
+        } catch {
+          // Optional vision thumbnail skipped
+        } finally {
+          rmSync(tmpJpg, { force: true });
+        }
+      }
+      results.push({
+        shotIndex: i + 1,
+        startSec: r.startSec,
+        endSec: r.endSec,
+        durationSec: Math.max(1, Number((r.endSec - r.startSec).toFixed(1))),
+        keyframeStorageKey: frame.storageKey,
+        visionDataUrl,
+      });
+    }
+    return results;
+  }
+
+  /**
+   * Extracts a compact 16kHz mono MP3 audio buffer + DataURL from a video file for real ASR speech-to-text.
+   */
+  async extractAudioForAsr(locator: MediaLocator): Promise<{ bytes: Buffer; dataUrl: string } | null> {
+    const probe = await this.probeMedia(locator);
+    if (!probe.hasAudio || !probe.resolvedPath || !existsSync(probe.resolvedPath)) return null;
+    const bins = await this.detectBinaries();
+    if (!bins.ffmpeg) return null;
+    const tmpMp3 = join(tmpdir(), `halocanvas-asr-${randomUUID()}.mp3`);
+    try {
+      await execFileAsync(
+        bins.ffmpeg,
+        ['-y', '-i', probe.resolvedPath, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', '-t', '180', tmpMp3],
+        { timeout: 45000, windowsHide: true },
+      );
+      if (!existsSync(tmpMp3)) return null;
+      const bytes = readFileSync(tmpMp3);
+      if (bytes.byteLength < 256) return null;
+      return {
+        bytes,
+        dataUrl: `data:audio/mpeg;base64,${bytes.toString('base64')}`,
+      };
+    } catch {
+      return null;
+    } finally {
+      rmSync(tmpMp3, { force: true });
     }
   }
 }

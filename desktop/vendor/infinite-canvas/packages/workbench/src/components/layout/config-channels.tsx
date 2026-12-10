@@ -39,6 +39,7 @@ interface OfficialCatalogModel {
     media_type: string;
     min_tier_level: number;
     locked_by_tier: boolean;
+    has_live_channel?: boolean;
     pricing_rule?: {
         mode: string;
         base_price_yuan?: string;
@@ -849,7 +850,7 @@ function OfficialCloudChannelPanel({
         : "标准算力费率";
 
     const formattedBalance = formatOfficialUnitVal(toDec(availableYuan, "0"), billingDisplay, true);
-    const readyCount = models.filter((m) => !m.locked_by_tier).length;
+    const readyCount = models.filter((m) => !m.locked_by_tier && m.has_live_channel !== false).length;
 
     const categoryTabs = useMemo(() => {
         const counts = new Map<Exclude<OfficialCategoryKey, "all">, number>();
@@ -1041,6 +1042,13 @@ function OfficialCloudChannelPanel({
                                                 <Lock className="size-3" />
                                                 <span>升级解锁</span>
                                             </Button>
+                                        ) : item.has_live_channel === false ? (
+                                            <span
+                                                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400"
+                                                title="运营后台尚未为该模型绑定真实上游 API 密钥，你可先在左侧配置自有渠道直接调用"
+                                            >
+                                                <span>待配通道</span>
+                                            </span>
                                         ) : (
                                             <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
                                                 <Check className="size-3.5" />
