@@ -23,10 +23,25 @@ export interface CloudOfficialModelItem {
   display_name: string;
   media_type: 'video' | 'image' | 'audio' | 'tts' | 'music' | 'asr' | 'text';
   provider_code: string;
+  protocol?: string;
   min_tier_level: number;
   locked_by_tier: boolean;
   has_live_channel?: boolean;
   pricing_rule?: OfficialModelPricingRule;
+}
+
+export function resolveOfficialTextScriptId(protocolRaw?: string): string {
+  switch ((protocolRaw ?? '').trim().toLowerCase()) {
+    case 'openai_responses':
+      return 'openai-text';
+    case 'anthropic_messages':
+      return 'anthropic-text';
+    case 'gemini_generate':
+      return 'gemini-text';
+    case 'openai_chat':
+    default:
+      return 'openai-chat-text';
+  }
 }
 
 class CloudHttpError extends Error {
@@ -259,7 +274,7 @@ export function mountHaloCommercial(
                   ? 'halo-official-music'
                   : capability === 'audio'
                     ? 'halo-official-tts'
-                    : 'openai-chat-text';
+                    : resolveOfficialTextScriptId(m.protocol || m.provider_code);
           return {
             name: m.model_key,
             capability,

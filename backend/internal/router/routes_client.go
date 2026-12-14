@@ -790,7 +790,20 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 	})
 
 	authed.POST("/chat/completions", func(c *gin.Context) {
-		handleOfficialChatCompletion(c, ct)
+		handleNativeLLMProxy(c, ct, "openai_chat")
+	})
+	authed.POST("/responses", func(c *gin.Context) {
+		handleNativeLLMProxy(c, ct, "openai_responses")
+	})
+	authed.POST("/messages", func(c *gin.Context) {
+		handleNativeLLMProxy(c, ct, "anthropic_messages")
+	})
+	authed.POST("/models/*modelAction", func(c *gin.Context) {
+		handleNativeLLMProxy(c, ct, "gemini_generate")
+	})
+	v1betaAuthed := r.Group("/api/v1beta", ct.Access.RequireUser())
+	v1betaAuthed.POST("/models/*modelAction", func(c *gin.Context) {
+		handleNativeLLMProxy(c, ct, "gemini_generate")
 	})
 
 	authed.POST("/generations", func(c *gin.Context) {

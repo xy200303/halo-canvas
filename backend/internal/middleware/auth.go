@@ -142,10 +142,18 @@ func PermsSubset(operatorPerms, grantedPerms []string) error {
 }
 
 func (a *Access) parseBearer(c *gin.Context) (*crypto.SessionClaims, error) {
-	header := strings.TrimSpace(c.GetHeader("Authorization"))
-	if !strings.HasPrefix(header, "Bearer ") {
+	token := ""
+	if header := strings.TrimSpace(c.GetHeader("Authorization")); strings.HasPrefix(header, "Bearer ") {
+		token = strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+	} else if xAPIKey := strings.TrimSpace(c.GetHeader("x-api-key")); xAPIKey != "" {
+		token = xAPIKey
+	} else if gAPIKey := strings.TrimSpace(c.GetHeader("x-goog-api-key")); gAPIKey != "" {
+		token = gAPIKey
+	} else if qKey := strings.TrimSpace(c.Query("key")); qKey != "" {
+		token = qKey
+	}
+	if token == "" {
 		return nil, crypto.ErrInvalidToken
 	}
-	token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
 	return crypto.VerifyHS256(a.jwtSecret, token, time.Now())
 }

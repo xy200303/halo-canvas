@@ -64,6 +64,8 @@ export interface HaloOfficialModelSummary {
   model_key: string;
   display_name: string;
   media_type: string;
+  provider_code?: string;
+  protocol?: string;
   min_tier_level: number;
   locked_by_tier: boolean;
   has_live_channel?: boolean;
@@ -258,7 +260,7 @@ function buildOfficialChannelSignature(
   const modelDigest = models
     .map(
       (m) =>
-        `${m.model_key}:${m.media_type}:${m.locked_by_tier ? '1' : '0'}:${m.has_live_channel === false ? '0' : '1'}`,
+        `${m.model_key}:${m.media_type}:${m.protocol ?? m.provider_code ?? ''}:${m.locked_by_tier ? '1' : '0'}:${m.has_live_channel === false ? '0' : '1'}`,
     )
     .join(',');
   return `${tierLevel}|${modelDigest}`;

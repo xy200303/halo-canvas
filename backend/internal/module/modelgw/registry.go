@@ -153,6 +153,7 @@ type ModelCatalogItem struct {
 	MediaType               string              `json:"media_type"`
 	ProviderAccountID       string              `json:"provider_account_id"`
 	ProviderCode            string              `json:"provider_code"`
+	Protocol                string              `json:"protocol"`
 	UpstreamModelID         string              `json:"upstream_model_id"`
 	MinTierLevel            int                 `json:"min_tier_level"`
 	AllowedPlanCodes        []string            `json:"allowed_plan_codes"`
@@ -666,6 +667,9 @@ func (s *Service) decorateModelLocked(m *ModelCatalogItem, now time.Time) ModelC
 	bound := make([]BoundChannelBrief, 0, 4)
 	activeCnt := 0
 	liveCnt := 0
+	bestLiveProtocol := ""
+	bestLivePri := -1 << 30
+	bestLiveWeight := -1 << 30
 	for _, acc := range s.accounts {
 		if !accountSupportsModel(acc, m) {
 			continue
@@ -677,6 +681,11 @@ func (s *Service) decorateModelLocked(m *ModelCatalogItem, now time.Time) ModelC
 				keys := splitPlainKeys(plain)
 				if len(keys) > 0 && keys[0] != "sk-seed-placeholder-configure-in-admin" && strings.HasPrefix(acc.BaseURL, "http") {
 					liveCnt++
+					if acc.Priority > bestLivePri || (acc.Priority == bestLivePri && acc.Weight > bestLiveWeight) {
+						bestLivePri = acc.Priority
+						bestLiveWeight = acc.Weight
+						bestLiveProtocol = acc.ProviderCode
+					}
 				}
 			}
 		}
@@ -703,8 +712,16 @@ func (s *Service) decorateModelLocked(m *ModelCatalogItem, now time.Time) ModelC
 	cp.BoundChannels = bound
 	cp.ActiveChannelCount = activeCnt
 	cp.HasLiveChannel = liveCnt > 0
-	if len(bound) > 0 && cp.ProviderCode == "" {
-		cp.ProviderCode = bound[0].Protocol
+	if bestLiveProtocol != "" {
+		cp.ProviderCode = bestLiveProtocol
+		cp.Protocol = bestLiveProtocol
+	} else if len(bound) > 0 {
+		if cp.ProviderCode == "" {
+			cp.ProviderCode = bound[0].Protocol
+		}
+		cp.Protocol = bound[0].Protocol
+	} else {
+		cp.Protocol = cp.ProviderCode
 	}
 	return cp
 }
@@ -1597,8 +1614,9 @@ func (s *Service) InvokeProvider(ctx context.Context, req UnifiedGenRequest) (*P
 
 func (s *Service) ResolveChatRoutes(_ context.Context, modelKey string) ([]ChatRouteCandidate, error) {
 	now := time.Now().UTC()
+	cleanKey := strings.TrimPrefix(strings.TrimSpace(modelKey), "models/")
 	s.mu.RLock()
-	item, ok := s.models[modelKey]
+	item, ok := s.models[cleanKey]
 	if !ok {
 		item = s.models["deepseek-v3-storyboard"]
 	}
