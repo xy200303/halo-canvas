@@ -3,6 +3,8 @@ package router
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,10 +21,12 @@ import (
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/async"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/config"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/crypto"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/mailer"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/payment"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/ratelimit"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/redisx"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/response"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/sms"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/storage"
 	"gorm.io/gorm"
@@ -188,6 +192,51 @@ func BuildEngineWithDB(cfg config.Config, db *gorm.DB) (*gin.Engine, *Container,
 
 	registerClientRoutes(r, ct)
 	registerAdminRoutes(r, ct)
+	mountSPADist(r, cfg.SPADistPath)
 
 	return r, ct, nil
+}
+
+func mountSPADist(r *gin.Engine, distDir string) {
+	trimmed := strings.TrimSpace(distDir)
+	if trimmed == "" {
+		return
+	}
+	absDist, err := filepath.Abs(trimmed)
+	if err != nil {
+		return
+	}
+	indexFile := filepath.Join(absDist, "index.html")
+	if info, statErr := os.Stat(indexFile); statErr != nil || info.IsDir() {
+		return
+	}
+	cleanPrefix := absDist + string(filepath.Separator)
+
+	r.NoRoute(func(c *gin.Context) {
+		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+			response.Fail(c, errs.NotFound())
+			return
+		}
+		reqPath := c.Request.URL.Path
+		if strings.HasPrefix(reqPath, "/api/") || strings.HasPrefix(reqPath, "/webhooks/") {
+			response.Fail(c, errs.NotFound())
+			return
+		}
+		rel := strings.TrimPrefix(filepath.Clean("/"+reqPath), "/")
+		rel = strings.TrimPrefix(rel, `\`)
+		if rel != "" && rel != "." {
+			candidate := filepath.Join(absDist, rel)
+			if strings.HasPrefix(candidate, cleanPrefix) {
+				if st, sErr := os.Stat(candidate); sErr == nil && !st.IsDir() {
+					if strings.HasPrefix(reqPath, "/assets/") {
+						c.Header("Cache-Control", "public, max-age=31536000, immutable")
+					}
+					c.File(candidate)
+					return
+				}
+			}
+		}
+		c.Header("Cache-Control", "no-cache")
+		c.File(indexFile)
+	})
 }
