@@ -1,5 +1,6 @@
 # HaloCanvas (哈喽画布) 生产多阶段单端口镜像（Go 1.26 云端商业后端 + React 19 Antd 6 运营管理台 SPA）
-# 构建示例：docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+# 构建启动（在项目根目录执行）：
+#   docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml up -d --build
 ARG GOPROXY=https://goproxy.cn,direct
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 ARG ALPINE_MIRROR=mirrors.aliyun.com

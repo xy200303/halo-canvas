@@ -1,5 +1,6 @@
 # 哈喽画布（HaloCanvas）生产环境容器编排：PostgreSQL 18 + Redis 8 + 单端口后端/运营后台
-# 启动命令：docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+# 在项目根目录执行：
+#   docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml up -d --build
 name: halocanvas-prod
 
 services:
@@ -45,11 +46,11 @@ services:
 
   app:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: deploy/Dockerfile
       target: prod
     container_name: halocanvas-prod-app
-    env_file: .env.prod
+    env_file: ../.env.prod
     environment:
       APP_ENV: prod
       HTTP_ADDR: ":8080"
