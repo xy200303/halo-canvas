@@ -267,6 +267,19 @@ export function ContentDomainPage() {
                   setModalOpen(true);
                 },
               }}
+              onBatchDelete={async (ids) => {
+                if (!token) return;
+                await Promise.all(
+                  ids.map((id) =>
+                    adminRequest(`/admin/api/v1/prompts/${encodeURIComponent(id)}`, {
+                      method: 'DELETE',
+                      token,
+                    }),
+                  ),
+                );
+                setViewTarget(null);
+                await loadData();
+              }}
               columns={[
                 {
                   title: '分类',
@@ -322,6 +335,29 @@ export function ContentDomainPage() {
                       <Button size="small" icon={<EditOutlined />} onClick={() => openEditPromptModal(r)}>
                         编辑
                       </Button>
+                      <Popconfirm
+                        title="确认删除该提示词模板？"
+                        onConfirm={async () => {
+                          if (!token) return;
+                          try {
+                            await adminRequest(`/admin/api/v1/prompts/${encodeURIComponent(r.id)}`, {
+                              method: 'DELETE',
+                              token,
+                            });
+                            if (viewTarget?.kind === 'prompt' && viewTarget.data.id === r.id) {
+                              setViewTarget(null);
+                            }
+                            void message.success('已删除提示词模板');
+                            await loadData();
+                          } catch (err) {
+                            void message.error(err instanceof Error ? err.message : '删除模板失败');
+                          }
+                        }}
+                      >
+                        <Button size="small" danger>
+                          删除
+                        </Button>
+                      </Popconfirm>
                     </Space>
                   ),
                 },
@@ -363,6 +399,19 @@ export function ContentDomainPage() {
                   });
                   setSourceModalOpen(true);
                 },
+              }}
+              onBatchDelete={async (ids) => {
+                if (!token) return;
+                await Promise.all(
+                  ids.map((id) =>
+                    adminRequest(`/admin/api/v1/prompt-sources/${encodeURIComponent(id)}`, {
+                      method: 'DELETE',
+                      token,
+                    }),
+                  ),
+                );
+                setViewTarget(null);
+                await loadData();
               }}
               columns={[
                 {
@@ -502,6 +551,19 @@ export function ContentDomainPage() {
           data={moderations}
           serverTotal={totalCount}
           onRefresh={loadData}
+          onBatchDelete={async (ids) => {
+            if (!token) return;
+            await Promise.all(
+              ids.map((id) =>
+                adminRequest(`/admin/api/v1/moderation/${encodeURIComponent(id)}`, {
+                  method: 'DELETE',
+                  token,
+                }),
+              ),
+            );
+            setViewTarget(null);
+            await loadData();
+          }}
           batchActions={[
             {
               key: 'batch-approve',
@@ -571,6 +633,29 @@ export function ContentDomainPage() {
                       误判放行
                     </Button>
                   ) : null}
+                  <Popconfirm
+                    title="确认删除该审核记录？"
+                    onConfirm={async () => {
+                      if (!token) return;
+                      try {
+                        await adminRequest(`/admin/api/v1/moderation/${encodeURIComponent(r.id)}`, {
+                          method: 'DELETE',
+                          token,
+                        });
+                        if (viewTarget?.kind === 'moderation' && viewTarget.data.id === r.id) {
+                          setViewTarget(null);
+                        }
+                        void message.success('已删除审核记录');
+                        await loadData();
+                      } catch (err) {
+                        void message.error(err instanceof Error ? err.message : '删除审核记录失败');
+                      }
+                    }}
+                  >
+                    <Button size="small" danger>
+                      删除
+                    </Button>
+                  </Popconfirm>
                 </Space>
               ),
             },
@@ -592,6 +677,19 @@ export function ContentDomainPage() {
               form.setFieldsValue({ title: '', content: '', isActive: true });
               setModalOpen(true);
             },
+          }}
+          onBatchDelete={async (ids) => {
+            if (!token) return;
+            await Promise.all(
+              ids.map((id) =>
+                adminRequest(`/admin/api/v1/announcements/${encodeURIComponent(id)}`, {
+                  method: 'DELETE',
+                  token,
+                }),
+              ),
+            );
+            setViewTarget(null);
+            await loadData();
           }}
           columns={[
             { title: '公告标题', dataIndex: 'title', render: (v: string) => <strong>{v}</strong> },
@@ -638,6 +736,29 @@ export function ContentDomainPage() {
                   <Button size="small" icon={<EditOutlined />} onClick={() => openEditAnnouncementModal(r)}>
                     编辑
                   </Button>
+                  <Popconfirm
+                    title="确认删除该系统公告？"
+                    onConfirm={async () => {
+                      if (!token) return;
+                      try {
+                        await adminRequest(`/admin/api/v1/announcements/${encodeURIComponent(r.id)}`, {
+                          method: 'DELETE',
+                          token,
+                        });
+                        if (viewTarget?.kind === 'announcement' && viewTarget.data.id === r.id) {
+                          setViewTarget(null);
+                        }
+                        void message.success('已删除系统公告');
+                        await loadData();
+                      } catch (err) {
+                        void message.error(err instanceof Error ? err.message : '删除公告失败');
+                      }
+                    }}
+                  >
+                    <Button size="small" danger>
+                      删除
+                    </Button>
+                  </Popconfirm>
                 </Space>
               ),
             },
@@ -677,6 +798,19 @@ export function ContentDomainPage() {
               setModalOpen(true);
             },
           }}
+          onBatchDelete={async (ids) => {
+            if (!token) return;
+            await Promise.all(
+              ids.map((id) =>
+                adminRequest(`/admin/api/v1/releases/${encodeURIComponent(id)}`, {
+                  method: 'DELETE',
+                  token,
+                }),
+              ),
+            );
+            setViewTarget(null);
+            await loadData();
+          }}
           columns={[
             {
               title: '平台',
@@ -708,6 +842,29 @@ export function ContentDomainPage() {
                   <Button size="small" icon={<EditOutlined />} onClick={() => openEditReleaseModal(r)}>
                     编辑
                   </Button>
+                  <Popconfirm
+                    title={`确认删除 ${r.platform} v${r.version} 版本记录？`}
+                    onConfirm={async () => {
+                      if (!token) return;
+                      try {
+                        await adminRequest(`/admin/api/v1/releases/${encodeURIComponent(r.id)}`, {
+                          method: 'DELETE',
+                          token,
+                        });
+                        if (viewTarget?.kind === 'release' && viewTarget.data.id === r.id) {
+                          setViewTarget(null);
+                        }
+                        void message.success('已删除版本记录');
+                        await loadData();
+                      } catch (err) {
+                        void message.error(err instanceof Error ? err.message : '删除版本记录失败');
+                      }
+                    }}
+                  >
+                    <Button size="small" danger>
+                      删除
+                    </Button>
+                  </Popconfirm>
                 </Space>
               ),
             },
@@ -760,7 +917,7 @@ export function ContentDomainPage() {
                 token,
                 body: {
                   ...(editingPrompt ?? {}),
-                  id: editingPrompt?.id || `tpl_${Date.now()}`,
+                  id: editingPrompt?.id || '',
                   category: vals.category || '影视分镜',
                   title: String(vals.title).trim(),
                   prompt: String(vals.content).trim(),
@@ -774,7 +931,7 @@ export function ContentDomainPage() {
                 token,
                 body: {
                   ...(editingAnnouncement ?? {}),
-                  id: editingAnnouncement?.id || `ann_${Date.now()}`,
+                  id: editingAnnouncement?.id || '',
                   title: String(vals.title).trim(),
                   content: String(vals.content).trim(),
                   is_active: vals.isActive !== false,
@@ -786,7 +943,7 @@ export function ContentDomainPage() {
                 token,
                 body: {
                   ...(editingRelease ?? {}),
-                  id: editingRelease?.id || `rel_${Date.now()}`,
+                  id: editingRelease?.id || '',
                   platform: vals.platform || 'win32',
                   version: String(vals.version).trim(),
                   min_version: String(vals.minVersion || vals.version).trim(),

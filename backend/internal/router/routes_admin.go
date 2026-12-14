@@ -107,6 +107,16 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		response.OK(c, saved)
 	})
 
+	adm.DELETE("/plans/:code", ct.Access.Require("billing:write"), func(c *gin.Context) {
+		code := c.Param("code")
+		if err := ct.Billing.DeletePlan(c.Request.Context(), code); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_plan", "plan", code, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "code": code})
+	})
+
 	adm.GET("/credit-packs", ct.Access.Require("billing:read"), func(c *gin.Context) {
 		_, packs, err := ct.Billing.ListCatalog(c.Request.Context(), response.Locale(c), true)
 		if err != nil {
@@ -131,9 +141,29 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		response.OK(c, saved)
 	})
 
+	adm.DELETE("/credit-packs/:code", ct.Access.Require("billing:write"), func(c *gin.Context) {
+		code := c.Param("code")
+		if err := ct.Billing.DeleteCreditPack(c.Request.Context(), code); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_credit_pack", "credit_pack", code, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "code": code})
+	})
+
 	adm.GET("/subscriptions", ct.Access.Require("billing:read"), func(c *gin.Context) {
 		subs, _ := ct.Billing.ListAllSubscriptions(c.Request.Context())
 		paginateSlice(c, subs)
+	})
+
+	adm.DELETE("/subscriptions/:id", ct.Access.Require("billing:write"), func(c *gin.Context) {
+		id := c.Param("id")
+		if err := ct.Billing.DeleteSubscriptionAdmin(c.Request.Context(), id); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_subscription", "subscription", id, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "id": id})
 	})
 
 	adm.GET("/orders", ct.Access.Require("billing:read"), func(c *gin.Context) {
@@ -182,6 +212,16 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		response.OK(c, gin.H{"refunded": true, "refund_tx_id": rfRes.RefundTxID})
 	})
 
+	adm.DELETE("/orders/:orderNo", ct.Access.Require("billing:write"), func(c *gin.Context) {
+		orderNo := c.Param("orderNo")
+		if err := ct.Billing.DeleteOrderAdmin(c.Request.Context(), orderNo); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_order", "order", orderNo, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "order_no": orderNo})
+	})
+
 	adm.GET("/redeem-codes", ct.Access.Require("billing:read"), func(c *gin.Context) {
 		list, _ := ct.Billing.ListAllRedeemCodesAdmin(c.Request.Context())
 		paginateSlice(c, list)
@@ -206,6 +246,16 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		}
 		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "create_redeem_batch", "redeem_batch", body.BatchNo, c.ClientIP(), map[string]any{"count": len(codes), "grant_yuan": body.GrantYuan.String()})
 		response.OK(c, gin.H{"codes": codes})
+	})
+
+	adm.DELETE("/redeem-codes/:id", ct.Access.Require("billing:write"), func(c *gin.Context) {
+		id := c.Param("id")
+		if err := ct.Billing.DeleteRedeemCodeAdmin(c.Request.Context(), id); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_redeem_code", "redeem_code", id, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "id": id})
 	})
 
 	adm.GET("/ledger", ct.Access.Require("billing:read"), func(c *gin.Context) {
@@ -306,6 +356,16 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 			"email_sent": inv.EmailSent,
 		})
 		response.OK(c, inv)
+	})
+
+	adm.DELETE("/invoices/:id", ct.Access.Require("billing:write"), func(c *gin.Context) {
+		id := c.Param("id")
+		if err := ct.Billing.DeleteInvoiceAdmin(c.Request.Context(), id); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_invoice", "invoice", id, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "id": id})
 	})
 
 	// 3. 模型管理（多渠道智能负载均衡 + 公开成本库自动同步 + 全模态调用明细）
@@ -504,6 +564,16 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		response.OK(c, gin.H{"refunded": true})
 	})
 
+	adm.DELETE("/tasks/:id", ct.Access.Require("models:write"), func(c *gin.Context) {
+		id := c.Param("id")
+		if err := ct.Generation.DeleteTaskAdmin(c.Request.Context(), id); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_generation_task", "generation_task", id, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "id": id})
+	})
+
 	// 4. 内容运营
 	adm.GET("/prompts", ct.Access.Require("content:read"), func(c *gin.Context) {
 		list, _ := ct.Content.ListPrompts(c.Request.Context(), response.Locale(c))
@@ -517,7 +587,18 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 			return
 		}
 		saved, _ := ct.Content.UpsertPrompt(c.Request.Context(), tpl)
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "upsert_prompt", "prompt_template", saved.ID, c.ClientIP(), map[string]any{"title": saved.Title})
 		response.OK(c, saved)
+	})
+
+	adm.DELETE("/prompts/:id", ct.Access.Require("content:write"), func(c *gin.Context) {
+		id := c.Param("id")
+		if err := ct.Content.DeletePrompt(c.Request.Context(), id); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_prompt", "prompt_template", id, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "id": id})
 	})
 
 	adm.GET("/prompt-sources", ct.Access.Require("content:read"), func(c *gin.Context) {
@@ -580,6 +661,16 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		response.OK(c, rec)
 	})
 
+	adm.DELETE("/moderation/:id", ct.Access.Require("content:write"), func(c *gin.Context) {
+		id := c.Param("id")
+		if err := ct.Content.DeleteModerationRecord(c.Request.Context(), id); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_moderation_record", "moderation_record", id, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "id": id})
+	})
+
 	adm.GET("/announcements", ct.Access.Require("content:read"), func(c *gin.Context) {
 		list, _ := ct.Content.ListAnnouncements(c.Request.Context(), response.Locale(c), false)
 		paginateSlice(c, list)
@@ -592,7 +683,18 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 			return
 		}
 		saved, _ := ct.Content.UpsertAnnouncement(c.Request.Context(), ann)
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "upsert_announcement", "announcement", saved.ID, c.ClientIP(), map[string]any{"title": saved.Title})
 		response.OK(c, saved)
+	})
+
+	adm.DELETE("/announcements/:id", ct.Access.Require("content:write"), func(c *gin.Context) {
+		id := c.Param("id")
+		if err := ct.Content.DeleteAnnouncement(c.Request.Context(), id); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_announcement", "announcement", id, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "id": id})
 	})
 
 	adm.GET("/releases", ct.Access.Require("content:read"), func(c *gin.Context) {
@@ -609,6 +711,16 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		saved, _ := ct.Content.UpsertRelease(c.Request.Context(), rel)
 		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "upsert_release", "release", saved.Version, c.ClientIP(), nil)
 		response.OK(c, saved)
+	})
+
+	adm.DELETE("/releases/:id", ct.Access.Require("content:write"), func(c *gin.Context) {
+		id := c.Param("id")
+		if err := ct.Content.DeleteRelease(c.Request.Context(), id); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_release", "release", id, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "id": id})
 	})
 
 	adm.GET("/community/canvases", ct.Access.Require("content:read"), func(c *gin.Context) {
@@ -744,6 +856,32 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		}
 		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "create_user", "user", created.Phone, c.ClientIP(), nil)
 		response.OK(c, created)
+	})
+
+	adm.DELETE("/users/:phone", ct.Access.Require("system:write"), func(c *gin.Context) {
+		operatorPhone := c.GetString(middleware.CtxKeyUserID)
+		targetPhone := strings.TrimSpace(c.Param("phone"))
+		if err := ct.IAM.ValidateRoleGrant(
+			operatorPhone,
+			c.GetString(middleware.CtxKeyRole),
+			"user",
+			nil,
+			targetPhone,
+		); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		if ct.Billing.HasPaidOrders(c.Request.Context(), targetPhone) {
+			response.Fail(c, errs.Conflict(errs.CodePaidOrderProtected, nil))
+			return
+		}
+		if err := ct.IAM.DeleteUserAdmin(c.Request.Context(), operatorPhone, targetPhone); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Billing.PurgeUnpaidUserBilling(c.Request.Context(), targetPhone)
+		ct.Admin.RecordAudit(operatorPhone, "delete_user", "user", targetPhone, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "phone": targetPhone})
 	})
 
 	adm.POST("/users/:phone/reset-password", ct.Access.Require("system:write"), func(c *gin.Context) {

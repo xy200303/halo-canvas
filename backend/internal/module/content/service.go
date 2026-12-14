@@ -91,6 +91,7 @@ type Contract interface {
 	ListPrompts(ctx context.Context, locale string) ([]PromptTemplate, error)
 	SearchPrompts(ctx context.Context, locale, category, keyword string) ([]PromptTemplate, error)
 	UpsertPrompt(ctx context.Context, tpl PromptTemplate) (PromptTemplate, error)
+	DeletePrompt(ctx context.Context, id string) error
 	ListPromptSources(ctx context.Context) ([]PromptSource, error)
 	UpsertPromptSource(ctx context.Context, src PromptSource) (PromptSource, error)
 	DeletePromptSource(ctx context.Context, id string) error
@@ -98,10 +99,13 @@ type Contract interface {
 	GetPromptFeed(ctx context.Context, locale, category, keyword string) ([]PromptFeedItem, error)
 	ListModerationRecords(ctx context.Context) ([]ModerationRecord, error)
 	ReviewModerationRecord(ctx context.Context, id, decision string) (*ModerationRecord, error)
+	DeleteModerationRecord(ctx context.Context, id string) error
 	ListAnnouncements(ctx context.Context, locale string, activeOnly bool) ([]Announcement, error)
 	UpsertAnnouncement(ctx context.Context, ann Announcement) (Announcement, error)
+	DeleteAnnouncement(ctx context.Context, id string) error
 	ListReleases(ctx context.Context) ([]AppRelease, error)
 	UpsertRelease(ctx context.Context, rel AppRelease) (AppRelease, error)
+	DeleteRelease(ctx context.Context, id string) error
 	ListCommunityCanvases(ctx context.Context, filter CommunityListFilter) ([]CommunityCanvas, error)
 	GetCommunityCanvas(ctx context.Context, idOrShareCode, viewerPhone string, isAdmin bool) (*CommunityCanvas, error)
 	PublishCommunityCanvas(ctx context.Context, authorPhone, authorName string, in PublishCommunityCanvasInput) (*CommunityCanvas, error)
@@ -349,6 +353,20 @@ func (s *Service) UpsertPrompt(_ context.Context, tpl PromptTemplate) (PromptTem
 	s.prompts = append(s.prompts, tpl)
 	s.persistPromptLocked(tpl)
 	return tpl, nil
+}
+
+func (s *Service) DeletePrompt(_ context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.prompts {
+		if s.prompts[i].ID == id {
+			s.prompts = append(s.prompts[:i], s.prompts[i+1:]...)
+			s.deletePersistedPromptLocked(id)
+			return nil
+		}
+	}
+	return errs.NotFound()
 }
 
 func (s *Service) ListPromptSources(_ context.Context) ([]PromptSource, error) {
@@ -672,6 +690,20 @@ func (s *Service) ReviewModerationRecord(_ context.Context, id, decision string)
 	return nil, errs.NotFound()
 }
 
+func (s *Service) DeleteModerationRecord(_ context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.moderations {
+		if s.moderations[i].ID == id {
+			s.moderations = append(s.moderations[:i], s.moderations[i+1:]...)
+			s.deletePersistedModerationLocked(id)
+			return nil
+		}
+	}
+	return errs.NotFound()
+}
+
 func (s *Service) ListAnnouncements(_ context.Context, locale string, activeOnly bool) ([]Announcement, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -691,6 +723,7 @@ func (s *Service) ListAnnouncements(_ context.Context, locale string, activeOnly
 func (s *Service) UpsertAnnouncement(_ context.Context, ann Announcement) (Announcement, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ann.ID = strings.TrimSpace(ann.ID)
 	if ann.ID == "" {
 		ann.ID = uuid.NewString()
 		ann.CreatedAt = time.Now()
@@ -710,9 +743,29 @@ func (s *Service) UpsertAnnouncement(_ context.Context, ann Announcement) (Annou
 			return ann, nil
 		}
 	}
+	if _, err := uuid.Parse(ann.ID); err != nil {
+		ann.ID = uuid.NewString()
+	}
+	if ann.CreatedAt.IsZero() {
+		ann.CreatedAt = time.Now()
+	}
 	s.announcements = append(s.announcements, ann)
 	s.persistAnnouncementLocked(ann)
 	return ann, nil
+}
+
+func (s *Service) DeleteAnnouncement(_ context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.announcements {
+		if s.announcements[i].ID == id {
+			s.announcements = append(s.announcements[:i], s.announcements[i+1:]...)
+			s.deletePersistedAnnouncementLocked(id)
+			return nil
+		}
+	}
+	return errs.NotFound()
 }
 
 func (s *Service) ListReleases(_ context.Context) ([]AppRelease, error) {
@@ -726,6 +779,7 @@ func (s *Service) ListReleases(_ context.Context) ([]AppRelease, error) {
 func (s *Service) UpsertRelease(_ context.Context, rel AppRelease) (AppRelease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	rel.ID = strings.TrimSpace(rel.ID)
 	if rel.ID == "" {
 		rel.ID = uuid.NewString()
 		rel.PublishedAt = time.Now()
@@ -743,7 +797,27 @@ func (s *Service) UpsertRelease(_ context.Context, rel AppRelease) (AppRelease, 
 			return rel, nil
 		}
 	}
+	if _, err := uuid.Parse(rel.ID); err != nil {
+		rel.ID = uuid.NewString()
+	}
+	if rel.PublishedAt.IsZero() {
+		rel.PublishedAt = time.Now()
+	}
 	s.releases = append(s.releases, rel)
 	s.persistReleaseLocked(rel)
 	return rel, nil
+}
+
+func (s *Service) DeleteRelease(_ context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.releases {
+		if s.releases[i].ID == id {
+			s.releases = append(s.releases[:i], s.releases[i+1:]...)
+			s.deletePersistedReleaseLocked(id)
+			return nil
+		}
+	}
+	return errs.NotFound()
 }

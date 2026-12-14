@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/crypto"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/database"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -313,10 +314,15 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		return err
 	}
 	if len(pkRows) == 0 {
-		for _, pk := range s.packs {
-			s.persistPackWithTxLocked(db, pk)
+		if database.ClaimSeedOnce(db, "credit_packs") {
+			for _, pk := range s.packs {
+				s.persistPackWithTxLocked(db, pk)
+			}
+		} else {
+			s.packs = make(map[string]*CreditPack)
 		}
 	} else {
+		_ = database.ClaimSeedOnce(db, "credit_packs")
 		s.packs = make(map[string]*CreditPack, len(pkRows))
 		for _, r := range pkRows {
 			var nMap map[string]string

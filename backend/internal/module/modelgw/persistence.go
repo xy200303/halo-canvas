@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/database"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -90,10 +91,15 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		return err
 	}
 	if len(accRows) == 0 {
-		for _, acc := range s.accounts {
-			s.persistProviderAccountLocked(acc)
+		if database.ClaimSeedOnce(db, "provider_accounts") {
+			for _, acc := range s.accounts {
+				s.persistProviderAccountLocked(acc)
+			}
+		} else {
+			s.accounts = make(map[string]*ProviderAccount)
 		}
 	} else {
+		_ = database.ClaimSeedOnce(db, "provider_accounts")
 		s.accounts = make(map[string]*ProviderAccount, len(accRows))
 		for _, r := range accRows {
 			var sup []string
@@ -153,10 +159,15 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		return err
 	}
 	if len(mcRows) == 0 {
-		for _, m := range s.models {
-			s.persistModelLocked(m)
+		if database.ClaimSeedOnce(db, "model_catalog") {
+			for _, m := range s.models {
+				s.persistModelLocked(m)
+			}
+		} else {
+			s.models = make(map[string]*ModelCatalogItem)
 		}
 	} else {
+		_ = database.ClaimSeedOnce(db, "model_catalog")
 		s.models = make(map[string]*ModelCatalogItem, len(mcRows))
 		for _, r := range mcRows {
 			var nameI18n map[string]string
@@ -253,6 +264,7 @@ func (s *Service) deletePersistedProviderLocked(id string) {
 	if s.db == nil {
 		return
 	}
+	_ = s.db.Model(&modelCatalogRow{}).Where("provider_account_id = ?", id).Update("provider_account_id", nil).Error
 	_ = s.db.Where("id = ?", id).Delete(&providerAccountRow{}).Error
 }
 

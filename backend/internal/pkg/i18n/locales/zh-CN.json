@@ -48,5 +48,10 @@
   "COMMUNITY_COMMENT_EMPTY": "评论内容不能为空且不能超过 500 字",
   "PAYMENT_CHANNEL_UNCONFIGURED": "支付渠道（{channel}）尚未配置真实商户收款密钥，请在后端配置支付宝当面付或微信收单凭据",
   "PAYMENT_GATEWAY_ERROR": "上游支付网关请求失败，请核对应用密钥或签约状态后重试",
-  "PAYMENT_MOCK_DISABLED": "系统已全局禁止模拟支付，请通过真实支付网关完成扫码收款"
+  "PAYMENT_MOCK_DISABLED": "系统已全局禁止模拟支付，请通过真实支付网关完成扫码收款",
+  "SELF_DELETE_FORBIDDEN": "不能删除当前登录账号自身",
+  "BUILTIN_PLAN_PROTECTED": "系统基础免费套餐不可删除",
+  "RESOURCE_IN_USE": "该配置已有生效或历史业务记录关联，请将其停用下架而非直接删除",
+  "PAID_ORDER_PROTECTED": "已支付订单或含实付交易的账号不可直接物理删除，请先执行退款流程",
+  "TASK_STILL_RUNNING": "排队或执行中的任务不可直接删除，请等待完成或先退回冻结款"
 }

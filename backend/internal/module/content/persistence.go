@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/database"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -153,10 +154,15 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		return err
 	}
 	if len(ptRows) == 0 {
-		for _, tpl := range s.prompts {
-			s.persistPromptLocked(tpl)
+		if database.ClaimSeedOnce(db, "prompt_templates") {
+			for _, tpl := range s.prompts {
+				s.persistPromptLocked(tpl)
+			}
+		} else {
+			s.prompts = []PromptTemplate{}
 		}
 	} else {
+		_ = database.ClaimSeedOnce(db, "prompt_templates")
 		s.prompts = make([]PromptTemplate, 0, len(ptRows))
 		for _, r := range ptRows {
 			var i18nMap map[string]string
@@ -182,10 +188,15 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		return err
 	}
 	if len(psRows) == 0 {
-		for _, src := range s.sources {
-			s.persistPromptSourceLocked(src)
+		if database.ClaimSeedOnce(db, "prompt_sources") {
+			for _, src := range s.sources {
+				s.persistPromptSourceLocked(src)
+			}
+		} else {
+			s.sources = []PromptSource{}
 		}
 	} else {
+		_ = database.ClaimSeedOnce(db, "prompt_sources")
 		s.sources = make([]PromptSource, 0, len(psRows))
 		for _, r := range psRows {
 			synced := ""
@@ -229,10 +240,15 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		return err
 	}
 	if len(annRows) == 0 {
-		for _, a := range s.announcements {
-			s.persistAnnouncementLocked(a)
+		if database.ClaimSeedOnce(db, "announcements") {
+			for _, a := range s.announcements {
+				s.persistAnnouncementLocked(a)
+			}
+		} else {
+			s.announcements = []Announcement{}
 		}
 	} else {
+		_ = database.ClaimSeedOnce(db, "announcements")
 		s.announcements = make([]Announcement, 0, len(annRows))
 		for _, r := range annRows {
 			var tMap, cMap map[string]string
@@ -256,10 +272,15 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		return err
 	}
 	if len(relRows) == 0 {
-		for _, rel := range s.releases {
-			s.persistReleaseLocked(rel)
+		if database.ClaimSeedOnce(db, "app_releases") {
+			for _, rel := range s.releases {
+				s.persistReleaseLocked(rel)
+			}
+		} else {
+			s.releases = []AppRelease{}
 		}
 	} else {
+		_ = database.ClaimSeedOnce(db, "app_releases")
 		s.releases = make([]AppRelease, 0, len(relRows))
 		for _, r := range relRows {
 			s.releases = append(s.releases, AppRelease{
@@ -281,13 +302,20 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		return err
 	}
 	if len(ccRows) == 0 {
-		for _, item := range s.community {
-			s.persistCommunityCanvasLocked(item)
-			for _, cm := range s.communityComments[item.ID] {
-				s.persistCommunityCommentLocked(cm)
+		if database.ClaimSeedOnce(db, "community_canvases") {
+			for _, item := range s.community {
+				s.persistCommunityCanvasLocked(item)
+				for _, cm := range s.communityComments[item.ID] {
+					s.persistCommunityCommentLocked(cm)
+				}
 			}
+		} else {
+			s.community = []*CommunityCanvas{}
+			s.communityLikes = make(map[string]map[string]bool)
+			s.communityComments = make(map[string][]CommunityComment)
 		}
 	} else {
+		_ = database.ClaimSeedOnce(db, "community_canvases")
 		s.community = make([]*CommunityCanvas, 0, len(ccRows))
 		s.communityLikes = make(map[string]map[string]bool)
 		s.communityComments = make(map[string][]CommunityComment)
@@ -570,4 +598,32 @@ func (s *Service) deletePersistedCommunityCommentLocked(commentID string) {
 		return
 	}
 	_ = s.db.Where("id = ?", commentID).Delete(&communityCommentRow{}).Error
+}
+
+func (s *Service) deletePersistedPromptLocked(id string) {
+	if s.db == nil {
+		return
+	}
+	_ = s.db.Where("id = ?", id).Delete(&promptTemplateRow{}).Error
+}
+
+func (s *Service) deletePersistedModerationLocked(id string) {
+	if s.db == nil {
+		return
+	}
+	_ = s.db.Where("id = ?", id).Delete(&moderationRow{}).Error
+}
+
+func (s *Service) deletePersistedAnnouncementLocked(id string) {
+	if s.db == nil {
+		return
+	}
+	_ = s.db.Where("id = ?", id).Delete(&announcementRow{}).Error
+}
+
+func (s *Service) deletePersistedReleaseLocked(id string) {
+	if s.db == nil {
+		return
+	}
+	_ = s.db.Where("id = ?", id).Delete(&appReleaseRow{}).Error
 }

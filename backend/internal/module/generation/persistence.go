@@ -193,3 +193,10 @@ func (s *Service) persistTaskLocked(t *Task) {
 	row := toGenerationTaskRow(t)
 	_ = s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
 }
+
+func (s *Service) deletePersistedTaskLocked(taskID string) {
+	if s.db == nil {
+		return
+	}
+	_ = s.db.Where("id = ?", taskID).Delete(&generationTaskRow{}).Error
+}

@@ -231,4 +231,12 @@ type Contract interface {
 	ListAllSubscriptions(ctx context.Context) ([]Subscription, error)
 	ListAllOrders(ctx context.Context) ([]Order, error)
 	ListAllLedger(ctx context.Context) ([]LedgerEntry, error)
+	DeletePlan(ctx context.Context, code string) error
+	DeleteCreditPack(ctx context.Context, code string) error
+	DeleteSubscriptionAdmin(ctx context.Context, id string) error
+	DeleteOrderAdmin(ctx context.Context, orderNo string) error
+	DeleteInvoiceAdmin(ctx context.Context, id string) error
+	DeleteRedeemCodeAdmin(ctx context.Context, id string) error
+	HasPaidOrders(ctx context.Context, userID string) bool
+	PurgeUnpaidUserBilling(ctx context.Context, userID string)
 }

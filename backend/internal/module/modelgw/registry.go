@@ -1398,6 +1398,11 @@ func (s *Service) DeleteProvider(_ context.Context, id string) error {
 	if _, ok := s.accounts[id]; !ok {
 		return errs.NotFound()
 	}
+	for _, m := range s.models {
+		if m.ProviderAccountID == id {
+			m.ProviderAccountID = ""
+		}
+	}
 	delete(s.accounts, id)
 	s.deletePersistedProviderLocked(id)
 	return nil

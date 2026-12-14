@@ -108,3 +108,23 @@ func SeedBaseline(ctx context.Context, db *gorm.DB, cfg config.Config) error {
 
 	return nil
 }
+
+// ClaimSeedOnce records a one-time initial seed marker in sys_configs.
+// It returns true only the first time seedKey is claimed on a database,
+// ensuring that if an admin later deletes all seeded rows, they will not respawn on restart.
+func ClaimSeedOnce(db *gorm.DB, seedKey string) bool {
+	if db == nil || strings.TrimSpace(seedKey) == "" {
+		return false
+	}
+	key := "seed_init:" + strings.TrimSpace(seedKey)
+	var count int64
+	if err := db.Table("sys_configs").Where("key = ?", key).Count(&count).Error; err == nil && count > 0 {
+		return false
+	}
+	_ = db.Exec(`
+		INSERT INTO sys_configs (key, value_text, description)
+		VALUES ($1, '1', 'one-time initial seed marker')
+		ON CONFLICT (key) DO NOTHING
+	`, key).Error
+	return true
+}

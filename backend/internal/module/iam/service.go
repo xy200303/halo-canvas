@@ -168,6 +168,7 @@ type Contract interface {
 	ListUsers(ctx context.Context, query string) ([]User, error)
 	CreateUserAdmin(ctx context.Context, phone, password, nickname string) (*User, error)
 	ResetUserPasswordAdmin(ctx context.Context, phone, newPassword string) error
+	DeleteUserAdmin(ctx context.Context, operatorPhone, targetPhone string) error
 	ListAdmins(ctx context.Context) ([]AdminUser, error)
 	CreateAdminAccount(ctx context.Context, phone, password, name, role string) (*AdminUser, error)
 	HasPermission(roleCode, permCode string) bool
@@ -1222,6 +1223,28 @@ func (s *Service) ResetUserPasswordAdmin(_ context.Context, phone, newPassword s
 		adm.passwordHash = string(hash)
 		s.persistAdminLocked(adm)
 	}
+	return nil
+}
+
+func (s *Service) DeleteUserAdmin(_ context.Context, operatorPhone, targetPhone string) error {
+	operatorPhone = strings.TrimSpace(operatorPhone)
+	targetPhone = strings.TrimSpace(targetPhone)
+	if targetPhone == "" {
+		return errs.BadRequest()
+	}
+	if operatorPhone != "" && operatorPhone == targetPhone {
+		return errs.Forbidden(errs.CodeSelfDeleteForbidden)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, uExists := s.users[targetPhone]
+	_, admExists := s.admins[targetPhone]
+	if !uExists && !admExists {
+		return errs.NotFound()
+	}
+	delete(s.users, targetPhone)
+	delete(s.admins, targetPhone)
+	s.deletePersistedUserLocked(targetPhone)
 	return nil
 }
 

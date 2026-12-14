@@ -1115,6 +1115,19 @@ export function ModelsDomainPage() {
               icon: <PlusOutlined />,
               onClick: openCreateProvider,
             }}
+            onBatchDelete={async (ids) => {
+              if (!token) return;
+              await Promise.all(
+                ids.map((id) =>
+                  adminRequest(`/admin/api/v1/providers/${encodeURIComponent(id)}`, {
+                    method: 'DELETE',
+                    token,
+                  }),
+                ),
+              );
+              setViewingProvider(null);
+              await loadData();
+            }}
             columns={[
               {
                 title: '渠道名称',
@@ -1345,6 +1358,19 @@ export function ModelsDomainPage() {
               icon: <PlusOutlined />,
               onClick: openCreateModel,
             }}
+            onBatchDelete={async (keys) => {
+              if (!token) return;
+              await Promise.all(
+                keys.map((mk) =>
+                  adminRequest(`/admin/api/v1/models/${encodeURIComponent(mk)}`, {
+                    method: 'DELETE',
+                    token,
+                  }),
+                ),
+              );
+              setViewingModel(null);
+              await loadData();
+            }}
             columns={[
               { title: '模型标识', dataIndex: 'model_key', render: (v: string) => <code>{v}</code> },
               {
@@ -1527,6 +1553,23 @@ export function ModelsDomainPage() {
             headerTitle={t('menu.modelsTasks')}
             data={tasks}
             serverTotal={tasksTotal}
+            onBatchDelete={async (_, rows) => {
+              if (!token) return;
+              const deletable = rows.filter((r) => r.status !== 'running' && r.status !== 'queued');
+              if (deletable.length === 0) {
+                throw new Error('运行中或排队中的任务不可直接删除');
+              }
+              await Promise.all(
+                deletable.map((r) =>
+                  adminRequest(`/admin/api/v1/tasks/${encodeURIComponent(r.id)}`, {
+                    method: 'DELETE',
+                    token,
+                  }),
+                ),
+              );
+              setViewingTask(null);
+              await loadData();
+            }}
             batchActions={[
               {
                 key: 'batch-retry',
@@ -1756,6 +1799,31 @@ export function ModelsDomainPage() {
                       >
                         <Button size="small" danger>
                           退回
+                        </Button>
+                      </Popconfirm>
+                    )}
+                    {r.status !== 'running' && r.status !== 'queued' && (
+                      <Popconfirm
+                        title="确认删除该调用明细记录？"
+                        onConfirm={async () => {
+                          if (!token) return;
+                          try {
+                            await adminRequest(`/admin/api/v1/tasks/${encodeURIComponent(r.id)}`, {
+                              method: 'DELETE',
+                              token,
+                            });
+                            if (viewingTask?.id === r.id) {
+                              setViewingTask(null);
+                            }
+                            void message.success('已删除调用记录');
+                            await loadData();
+                          } catch (err) {
+                            void message.error(err instanceof Error ? err.message : '删除调用记录失败');
+                          }
+                        }}
+                      >
+                        <Button size="small" danger>
+                          删除
                         </Button>
                       </Popconfirm>
                     )}

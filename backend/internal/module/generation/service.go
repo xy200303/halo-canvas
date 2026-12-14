@@ -95,6 +95,7 @@ type Contract interface {
 	ListAllTasksAdmin(ctx context.Context, statusFilter string) ([]Task, error)
 	RetryTaskAdmin(ctx context.Context, taskID string) (*Task, error)
 	ForceRefundTaskAdmin(ctx context.Context, taskID string) error
+	DeleteTaskAdmin(ctx context.Context, taskID string) error
 	MarkTasksTimedOut(ctx context.Context, taskIDs []string)
 }
 
@@ -417,6 +418,25 @@ func (s *Service) ForceRefundTaskAdmin(ctx context.Context, taskID string) error
 	s.persistTaskLocked(t)
 	s.mu.Unlock()
 	return s.billingSvc.ReleaseTaskHold(ctx, taskID, "admin forced refund")
+}
+
+func (s *Service) DeleteTaskAdmin(_ context.Context, taskID string) error {
+	taskID = strings.TrimSpace(taskID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[taskID]
+	if !ok {
+		return errs.NotFound()
+	}
+	if t.Status == "running" || t.Status == "queued" {
+		return errs.Conflict(errs.CodeTaskStillRunning)
+	}
+	if t.IdempotencyKey != "" {
+		delete(s.byIdem, t.UserID+":"+t.IdempotencyKey)
+	}
+	delete(s.tasks, taskID)
+	s.deletePersistedTaskLocked(taskID)
+	return nil
 }
 
 func (s *Service) MarkTasksTimedOut(_ context.Context, taskIDs []string) {

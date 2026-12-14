@@ -466,6 +466,21 @@ export function BillingDomainPage() {
             label: t('billing.createPlan'),
             onClick: openCreatePlan,
           }}
+          getCheckboxProps={(r) => ({ disabled: r.code === 'free' })}
+          onBatchDelete={async (codes) => {
+            if (!token) return;
+            const deletable = codes.filter((c) => c !== 'free');
+            await Promise.all(
+              deletable.map((code) =>
+                adminRequest(`/admin/api/v1/plans/${encodeURIComponent(code)}`, {
+                  method: 'DELETE',
+                  token,
+                }),
+              ),
+            );
+            setViewTarget(null);
+            await loadData();
+          }}
           columns={[
             { title: t('billing.colCode'), dataIndex: 'code', render: (v: string) => <code>{v}</code> },
             {
@@ -564,6 +579,31 @@ export function BillingDomainPage() {
                   <Button size="small" icon={<EditOutlined />} onClick={() => openEditPlan(r)}>
                     编辑
                   </Button>
+                  {r.code !== 'free' ? (
+                    <Popconfirm
+                      title={`确认删除套餐「${r.name}」？`}
+                      onConfirm={async () => {
+                        if (!token) return;
+                        try {
+                          await adminRequest(`/admin/api/v1/plans/${encodeURIComponent(r.code)}`, {
+                            method: 'DELETE',
+                            token,
+                          });
+                          if (viewTarget?.kind === 'plan' && viewTarget.data.code === r.code) {
+                            setViewTarget(null);
+                          }
+                          void message.success(`已删除套餐 ${r.name}`);
+                          await loadData();
+                        } catch (err) {
+                          void message.error(err instanceof Error ? err.message : '删除套餐失败');
+                        }
+                      }}
+                    >
+                      <Button size="small" danger>
+                        删除
+                      </Button>
+                    </Popconfirm>
+                  ) : null}
                 </Space>
               ),
             },
@@ -584,6 +624,19 @@ export function BillingDomainPage() {
           primaryAction={{
             label: '新建充值套餐',
             onClick: openCreatePack,
+          }}
+          onBatchDelete={async (codes) => {
+            if (!token) return;
+            await Promise.all(
+              codes.map((code) =>
+                adminRequest(`/admin/api/v1/credit-packs/${encodeURIComponent(code)}`, {
+                  method: 'DELETE',
+                  token,
+                }),
+              ),
+            );
+            setViewTarget(null);
+            await loadData();
           }}
           columns={[
             { title: '编码', dataIndex: 'code', render: (v: string) => <code>{v}</code> },
@@ -655,6 +708,29 @@ export function BillingDomainPage() {
                   <Button size="small" icon={<EditOutlined />} onClick={() => openEditPack(r)}>
                     编辑
                   </Button>
+                  <Popconfirm
+                    title={`确认删除充值套餐「${r.name}」？`}
+                    onConfirm={async () => {
+                      if (!token) return;
+                      try {
+                        await adminRequest(`/admin/api/v1/credit-packs/${encodeURIComponent(r.code)}`, {
+                          method: 'DELETE',
+                          token,
+                        });
+                        if (viewTarget?.kind === 'pack' && viewTarget.data.code === r.code) {
+                          setViewTarget(null);
+                        }
+                        void message.success(`已删除充值套餐 ${r.name}`);
+                        await loadData();
+                      } catch (err) {
+                        void message.error(err instanceof Error ? err.message : '删除充值套餐失败');
+                      }
+                    }}
+                  >
+                    <Button size="small" danger>
+                      删除
+                    </Button>
+                  </Popconfirm>
                 </Space>
               ),
             },
@@ -670,6 +746,25 @@ export function BillingDomainPage() {
           serverTotal={totalCount}
           onRefresh={loadData}
           exportFileName="halocanvas_subscriptions"
+          getCheckboxProps={(r) => ({
+            disabled: r.status === 'active' && toDecimal(r.paid_amount_yuan ?? '0').gt(0),
+          })}
+          onBatchDelete={async (_, rows) => {
+            if (!token) return;
+            const deletable = rows.filter(
+              (r) => !(r.status === 'active' && toDecimal(r.paid_amount_yuan ?? '0').gt(0)),
+            );
+            await Promise.all(
+              deletable.map((r) =>
+                adminRequest(`/admin/api/v1/subscriptions/${encodeURIComponent(r.id)}`, {
+                  method: 'DELETE',
+                  token,
+                }),
+              ),
+            );
+            setViewTarget(null);
+            await loadData();
+          }}
           filterFields={[
             { name: 'phone', label: '用户手机号', width: 180 },
             {
@@ -723,9 +818,36 @@ export function BillingDomainPage() {
               key: 'actions',
               fixed: 'right',
               render: (_, r) => (
-                <Button size="small" icon={<EyeOutlined />} onClick={() => setViewTarget({ kind: 'sub', data: r })}>
-                  查看
-                </Button>
+                <Space size={6}>
+                  <Button size="small" icon={<EyeOutlined />} onClick={() => setViewTarget({ kind: 'sub', data: r })}>
+                    查看
+                  </Button>
+                  {!(r.status === 'active' && toDecimal(r.paid_amount_yuan ?? '0').gt(0)) ? (
+                    <Popconfirm
+                      title="确认删除该订阅记录？"
+                      onConfirm={async () => {
+                        if (!token) return;
+                        try {
+                          await adminRequest(`/admin/api/v1/subscriptions/${encodeURIComponent(r.id)}`, {
+                            method: 'DELETE',
+                            token,
+                          });
+                          if (viewTarget?.kind === 'sub' && viewTarget.data.id === r.id) {
+                            setViewTarget(null);
+                          }
+                          void message.success('已删除订阅记录');
+                          await loadData();
+                        } catch (err) {
+                          void message.error(err instanceof Error ? err.message : '删除订阅记录失败');
+                        }
+                      }}
+                    >
+                      <Button size="small" danger>
+                        删除
+                      </Button>
+                    </Popconfirm>
+                  ) : null}
+                </Space>
               ),
             },
           ]}
@@ -738,6 +860,23 @@ export function BillingDomainPage() {
           headerTitle={t('menu.billingOrders')}
           data={orders}
           serverTotal={totalCount}
+          onBatchDelete={async (_, rows) => {
+            if (!token) return;
+            const deletable = rows.filter((o) => o.status !== 'paid');
+            if (deletable.length === 0) {
+              throw new Error('已支付订单不可直接删除，请先执行退款');
+            }
+            await Promise.all(
+              deletable.map((o) =>
+                adminRequest(`/admin/api/v1/orders/${encodeURIComponent(o.order_no)}`, {
+                  method: 'DELETE',
+                  token,
+                }),
+              ),
+            );
+            setViewTarget(null);
+            await loadData();
+          }}
           batchActions={[
             {
               key: 'batch-refund',
@@ -827,7 +966,31 @@ export function BillingDomainPage() {
                         退款倒扣
                       </Button>
                     </Popconfirm>
-                  ) : null}
+                  ) : (
+                    <Popconfirm
+                      title={`确认删除订单 ${r.order_no}？`}
+                      onConfirm={async () => {
+                        if (!token) return;
+                        try {
+                          await adminRequest(`/admin/api/v1/orders/${encodeURIComponent(r.order_no)}`, {
+                            method: 'DELETE',
+                            token,
+                          });
+                          if (viewTarget?.kind === 'order' && viewTarget.data.order_no === r.order_no) {
+                            setViewTarget(null);
+                          }
+                          void message.success(`已删除订单 ${r.order_no}`);
+                          await loadData();
+                        } catch (err) {
+                          void message.error(err instanceof Error ? err.message : '删除订单失败');
+                        }
+                      }}
+                    >
+                      <Button size="small" danger>
+                        删除
+                      </Button>
+                    </Popconfirm>
+                  )}
                 </Space>
               ),
             },
@@ -844,6 +1007,18 @@ export function BillingDomainPage() {
             serverTotal={totalCount}
             onRefresh={loadData}
             exportFileName="halocanvas_invoices"
+            onBatchDelete={async (ids) => {
+              if (!token) return;
+              await Promise.all(
+                ids.map((id) =>
+                  adminRequest(`/admin/api/v1/invoices/${encodeURIComponent(id)}`, {
+                    method: 'DELETE',
+                    token,
+                  }),
+                ),
+              );
+              await loadData();
+            }}
             filterFields={[
               { name: 'phone', label: '用户手机号', width: 160 },
               { name: 'order_no', label: '订单号', width: 190 },
@@ -923,6 +1098,26 @@ export function BillingDomainPage() {
                     >
                       {r.status === 'issued' ? '重开 / 重发' : '开具发票'}
                     </Button>
+                    <Popconfirm
+                      title={`确认删除订单 ${r.order_no} 的发票记录？`}
+                      onConfirm={async () => {
+                        if (!token) return;
+                        try {
+                          await adminRequest(`/admin/api/v1/invoices/${encodeURIComponent(r.id)}`, {
+                            method: 'DELETE',
+                            token,
+                          });
+                          void message.success('已删除发票记录');
+                          await loadData();
+                        } catch (err) {
+                          void message.error(err instanceof Error ? err.message : '删除发票记录失败');
+                        }
+                      }}
+                    >
+                      <Button size="small" danger>
+                        删除
+                      </Button>
+                    </Popconfirm>
                   </Space>
                 ),
               },
@@ -1018,6 +1213,19 @@ export function BillingDomainPage() {
               label: '批量生成兑换卡密',
               onClick: () => setRedeemModalOpen(true),
             }}
+            onBatchDelete={async (ids) => {
+              if (!token) return;
+              await Promise.all(
+                ids.map((id) =>
+                  adminRequest(`/admin/api/v1/redeem-codes/${encodeURIComponent(id)}`, {
+                    method: 'DELETE',
+                    token,
+                  }),
+                ),
+              );
+              setViewTarget(null);
+              await loadData();
+            }}
             columns={[
               { title: '批次号', dataIndex: 'batch_no' },
               { title: '奖励类型', dataIndex: 'reward_type' },
@@ -1044,9 +1252,34 @@ export function BillingDomainPage() {
                 key: 'actions',
                 fixed: 'right',
                 render: (_, r) => (
-                  <Button size="small" icon={<EyeOutlined />} onClick={() => setViewTarget({ kind: 'redeem', data: r })}>
-                    查看
-                  </Button>
+                  <Space size={6}>
+                    <Button size="small" icon={<EyeOutlined />} onClick={() => setViewTarget({ kind: 'redeem', data: r })}>
+                      查看
+                    </Button>
+                    <Popconfirm
+                      title="确认删除该兑换卡密？"
+                      onConfirm={async () => {
+                        if (!token) return;
+                        try {
+                          await adminRequest(`/admin/api/v1/redeem-codes/${encodeURIComponent(r.id)}`, {
+                            method: 'DELETE',
+                            token,
+                          });
+                          if (viewTarget?.kind === 'redeem' && viewTarget.data.id === r.id) {
+                            setViewTarget(null);
+                          }
+                          void message.success('已删除兑换卡密');
+                          await loadData();
+                        } catch (err) {
+                          void message.error(err instanceof Error ? err.message : '删除卡密失败');
+                        }
+                      }}
+                    >
+                      <Button size="small" danger>
+                        删除
+                      </Button>
+                    </Popconfirm>
+                  </Space>
                 ),
               },
             ]}
@@ -1058,6 +1291,7 @@ export function BillingDomainPage() {
         <EnterpriseTable<LedgerDTO>
           rowKey="id"
           headerTitle={t('menu.billingLedger')}
+          enableSelection={false}
           data={ledger}
           serverTotal={totalCount}
           onRefresh={loadData}

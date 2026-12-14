@@ -276,6 +276,7 @@ export function SystemDomainPage() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const token = useAdminStore((s) => s.token);
+  const currentPhone = useAdminStore((s) => s.phone);
   const currentRole = useAdminStore((s) => s.role);
   const refreshProfile = useAdminStore((s) => s.refreshProfile);
 
@@ -608,6 +609,24 @@ export function SystemDomainPage() {
               setCreateUserOpen(true);
             },
           }}
+          getCheckboxProps={(r) => ({ disabled: r.phone === currentPhone })}
+          onBatchDelete={async (_, rows) => {
+            if (!token) return;
+            const deletable = rows.filter((r) => r.phone !== currentPhone);
+            if (deletable.length === 0) {
+              throw new Error('不可删除当前登录管理员自身账号');
+            }
+            await Promise.all(
+              deletable.map((r) =>
+                adminRequest(`/admin/api/v1/users/${encodeURIComponent(r.phone)}`, {
+                  method: 'DELETE',
+                  token,
+                }),
+              ),
+            );
+            setViewingUser(null);
+            await loadData();
+          }}
           batchActions={[
             {
               key: 'batch-role-user',
@@ -718,6 +737,31 @@ export function SystemDomainPage() {
                   >
                     <Button size="small">重置密码</Button>
                   </Popconfirm>
+                  {r.phone !== currentPhone ? (
+                    <Popconfirm
+                      title={`确认删除用户 ${r.phone}？`}
+                      onConfirm={async () => {
+                        if (!token) return;
+                        try {
+                          await adminRequest(`/admin/api/v1/users/${encodeURIComponent(r.phone)}`, {
+                            method: 'DELETE',
+                            token,
+                          });
+                          if (viewingUser?.phone === r.phone) {
+                            setViewingUser(null);
+                          }
+                          void message.success(`已删除用户 ${r.phone}`);
+                          await loadData();
+                        } catch (err) {
+                          void message.error(err instanceof Error ? err.message : '删除用户失败');
+                        }
+                      }}
+                    >
+                      <Button size="small" danger>
+                        删除
+                      </Button>
+                    </Popconfirm>
+                  ) : null}
                 </Space>
               ),
             },
@@ -733,6 +777,7 @@ export function SystemDomainPage() {
           data={roles}
           onRefresh={loadData}
           exportFileName="halocanvas_roles"
+          getCheckboxProps={(r) => ({ disabled: r.is_builtin })}
           filterFields={[{ name: 'kw', label: '角色', placeholder: '编码或名称', width: 180 }]}
           matchFilter={(row, filters) => {
             const kw = (filters.kw || '').toLowerCase();
@@ -1288,6 +1333,7 @@ export function SystemDomainPage() {
         <EnterpriseTable<AuditLogDTO>
           rowKey="id"
           headerTitle={t('menu.systemAuditLogs')}
+          enableSelection={false}
           data={audits}
           serverTotal={auditsTotal}
           onRefresh={loadData}

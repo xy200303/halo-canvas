@@ -308,3 +308,12 @@ func (s *Service) deletePersistedRoleLocked(code string) {
 	}
 	_ = s.db.Where("code = ?", code).Delete(&sysRoleRow{}).Error
 }
+
+func (s *Service) deletePersistedUserLocked(phone string) {
+	if s.db == nil {
+		return
+	}
+	_ = s.db.Where("user_phone = ?", phone).Delete(&sysUserRoleRow{}).Error
+	_ = s.db.Where("phone = ?", phone).Delete(&adminUserRow{}).Error
+	_ = s.db.Where("phone = ?", phone).Delete(&userRow{}).Error
+}
