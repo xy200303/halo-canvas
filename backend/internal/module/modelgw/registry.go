@@ -1,14 +1,9 @@
 package modelgw
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"io"
 	"math"
-	"mime/multipart"
 	"net/http"
 	"slices"
 	"strconv"
@@ -317,298 +312,23 @@ func (p *declarativeProvider) Execute(ctx context.Context, acc ProviderAccount, 
 
 func (p *declarativeProvider) tryLiveHTTPInvoke(ctx context.Context, acc ProviderAccount, apiKey string, req UnifiedGenRequest) (*ProviderResult, bool, error) {
 	base := strings.TrimRight(acc.BaseURL, "/")
-	httpc := &http.Client{Timeout: 45 * time.Second}
 
 	switch NormalizeModality(req.MediaType) {
 	case "text":
-		if p.code == "gemini_generate" {
-			gBase := base
-			if !strings.Contains(gBase, "/v1") {
-				gBase += "/v1beta"
-			}
-			cleanModel := strings.TrimPrefix(req.ModelKey, "models/")
-			payload, _ := json.Marshal(map[string]any{
-				"contents": []map[string]any{
-					{"role": "user", "parts": []map[string]any{{"text": req.Prompt}}},
-				},
-			})
-			httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, gBase+"/models/"+cleanModel+":generateContent?key="+apiKey, bytes.NewReader(payload))
-			if err != nil {
-				return nil, false, err
-			}
-			httpReq.Header.Set("Content-Type", "application/json")
-			httpReq.Header.Set("x-goog-api-key", apiKey)
-			resp, err := httpc.Do(httpReq)
-			if err != nil {
-				return nil, false, err
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-				return nil, false, errors.New("upstream gemini HTTP " + strconv.Itoa(resp.StatusCode))
-			}
-			if resp.StatusCode >= 300 {
-				return nil, false, nil
-			}
-			rawBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-			var parsed struct {
-				Candidates []struct {
-					Content struct {
-						Parts []struct {
-							Text string `json:"text"`
-						} `json:"parts"`
-					} `json:"content"`
-				} `json:"candidates"`
-				UsageMetadata struct {
-					PromptTokenCount     int `json:"promptTokenCount"`
-					CandidatesTokenCount int `json:"candidatesTokenCount"`
-				} `json:"usageMetadata"`
-			}
-			if json.Unmarshal(rawBytes, &parsed) == nil && len(parsed.Candidates) > 0 && len(parsed.Candidates[0].Content.Parts) > 0 {
-				var sb strings.Builder
-				for _, pt := range parsed.Candidates[0].Content.Parts {
-					sb.WriteString(pt.Text)
-				}
-				txt := sb.String()
-				if txt != "" {
-					return &ProviderResult{
-						UpstreamTaskID:   "gemini_" + uuid.NewString()[:10],
-						TextOutput:       txt,
-						PromptTokens:     max(1, parsed.UsageMetadata.PromptTokenCount),
-						CompletionTokens: max(1, parsed.UsageMetadata.CandidatesTokenCount),
-						Raw:              map[string]any{"provider": p.code, "live": true},
-					}, true, nil
-				}
-			}
-			return nil, false, nil
-		}
-
-		if p.code == "anthropic_messages" {
-			payload, _ := json.Marshal(map[string]any{
-				"model":      req.ModelKey,
-				"max_tokens": 2048,
-				"messages": []map[string]string{
-					{"role": "user", "content": req.Prompt},
-				},
-			})
-			httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/messages", bytes.NewReader(payload))
-			if err != nil {
-				return nil, false, err
-			}
-			httpReq.Header.Set("Content-Type", "application/json")
-			httpReq.Header.Set("x-api-key", apiKey)
-			httpReq.Header.Set("anthropic-version", "2023-06-01")
-			resp, err := httpc.Do(httpReq)
-			if err != nil {
-				return nil, false, err
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-				return nil, false, errors.New("upstream anthropic HTTP " + strconv.Itoa(resp.StatusCode))
-			}
-			if resp.StatusCode >= 300 {
-				return nil, false, nil
-			}
-			rawBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-			var parsed struct {
-				ID      string `json:"id"`
-				Content []struct {
-					Text string `json:"text"`
-				} `json:"content"`
-				Usage struct {
-					InputTokens  int `json:"input_tokens"`
-					OutputTokens int `json:"output_tokens"`
-				} `json:"usage"`
-			}
-			if json.Unmarshal(rawBytes, &parsed) == nil && len(parsed.Content) > 0 {
-				txt := parsed.Content[0].Text
-				return &ProviderResult{
-					UpstreamTaskID:   parsed.ID,
-					TextOutput:       txt,
-					PromptTokens:     max(1, parsed.Usage.InputTokens),
-					CompletionTokens: max(1, parsed.Usage.OutputTokens),
-					Raw:              map[string]any{"provider": p.code, "live": true},
-				}, true, nil
-			}
-			return nil, false, nil
-		}
-
-		endpoint := base + "/chat/completions"
-		bodyObj := map[string]any{
-			"model": req.ModelKey,
-			"messages": []map[string]string{
-				{"role": "user", "content": req.Prompt},
-			},
-		}
-		if p.code == "openai_responses" {
-			endpoint = base + "/responses"
-			bodyObj = map[string]any{
-				"model": req.ModelKey,
-				"input": req.Prompt,
-			}
-		}
-		payload, _ := json.Marshal(bodyObj)
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-		if err != nil {
-			return nil, false, err
-		}
-		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
-		resp, err := httpc.Do(httpReq)
-		if err != nil {
-			return nil, false, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			return nil, false, errors.New("upstream HTTP " + strconv.Itoa(resp.StatusCode))
-		}
-		if resp.StatusCode >= 300 {
-			return nil, false, nil
-		}
-		rawBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-		var parsed struct {
-			ID         string `json:"id"`
-			OutputText string `json:"output_text"`
-			Choices    []struct {
-				Message struct {
-					Content string `json:"content"`
-				} `json:"message"`
-			} `json:"choices"`
-			Usage struct {
-				PromptTokens     int `json:"prompt_tokens"`
-				CompletionTokens int `json:"completion_tokens"`
-				InputTokens      int `json:"input_tokens"`
-				OutputTokens     int `json:"output_tokens"`
-			} `json:"usage"`
-		}
-		if json.Unmarshal(rawBytes, &parsed) == nil {
-			content := parsed.OutputText
-			if content == "" && len(parsed.Choices) > 0 {
-				content = parsed.Choices[0].Message.Content
-			}
-			if content != "" {
-				pTok := max(parsed.Usage.PromptTokens, parsed.Usage.InputTokens)
-				cTok := max(parsed.Usage.CompletionTokens, parsed.Usage.OutputTokens)
-				if pTok <= 0 {
-					pTok = max(1, utf8.RuneCountInString(strings.TrimSpace(req.Prompt)))
-				}
-				if cTok <= 0 {
-					cTok = max(1, utf8.RuneCountInString(content))
-				}
-				return &ProviderResult{
-					UpstreamTaskID:   parsed.ID,
-					TextOutput:       content,
-					PromptTokens:     pTok,
-					CompletionTokens: cTok,
-					Raw:              map[string]any{"provider": p.code, "live": true},
-				}, true, nil
-			}
-		}
-
+		return p.invokeLiveText(ctx, base, apiKey, req)
 	case "image":
 		return p.invokeLiveImage(ctx, base, apiKey, req)
-
 	case "video":
 		return p.invokeLiveVideo(ctx, base, apiKey, req)
-
 	case "music":
 		return p.invokeLiveMusic(ctx, base, apiKey, req)
-
 	case "tts":
 		return p.invokeLiveTTS(ctx, base, apiKey, req)
-
 	case "asr":
-		rawAudio, fileName, decodeOK := decodeAudioInputBytes(ctx, httpc, req.InputAudio)
-		if !decodeOK || len(rawAudio) == 0 {
-			return nil, false, nil
-		}
-		var formBuf bytes.Buffer
-		mw := multipart.NewWriter(&formBuf)
-		_ = mw.WriteField("model", req.ModelKey)
-		fw, fErr := mw.CreateFormFile("file", fileName)
-		if fErr != nil {
-			return nil, false, fErr
-		}
-		_, _ = fw.Write(rawAudio)
-		_ = mw.Close()
-
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/audio/transcriptions", &formBuf)
-		if err != nil {
-			return nil, false, err
-		}
-		httpReq.Header.Set("Content-Type", mw.FormDataContentType())
-		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
-		resp, err := httpc.Do(httpReq)
-		if err != nil {
-			return nil, false, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			return nil, false, errors.New("upstream asr HTTP " + strconv.Itoa(resp.StatusCode))
-		}
-		if resp.StatusCode >= 300 {
-			return nil, false, nil
-		}
-		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-		var parsed struct {
-			Text string `json:"text"`
-		}
-		if json.Unmarshal(respBytes, &parsed) == nil && strings.TrimSpace(parsed.Text) != "" {
-			txt := strings.TrimSpace(parsed.Text)
-			return &ProviderResult{
-				UpstreamTaskID:   p.code + "_" + uuid.NewString()[:10],
-				TextOutput:       txt,
-				PromptTokens:     1,
-				CompletionTokens: max(1, utf8.RuneCountInString(txt)),
-				Raw:              map[string]any{"provider": p.code, "live": true, "text": txt},
-			}, true, nil
-		}
+		return p.invokeLiveASR(ctx, base, apiKey, req)
+	default:
+		return nil, false, nil
 	}
-	return nil, false, nil
-}
-
-func decodeAudioInputBytes(ctx context.Context, httpc *http.Client, raw string) ([]byte, string, bool) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return nil, "", false
-	}
-	if strings.HasPrefix(trimmed, "data:") {
-		comma := strings.IndexByte(trimmed, ',')
-		if comma < 0 {
-			return nil, "", false
-		}
-		header := strings.ToLower(trimmed[:comma])
-		ext := "wav"
-		if strings.Contains(header, "mpeg") || strings.Contains(header, "mp3") {
-			ext = "mp3"
-		} else if strings.Contains(header, "mp4") || strings.Contains(header, "m4a") {
-			ext = "m4a"
-		}
-		decoded, err := base64.StdEncoding.DecodeString(trimmed[comma+1:])
-		if err != nil {
-			return nil, "", false
-		}
-		return decoded, "audio." + ext, true
-	}
-	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, trimmed, nil)
-		if err != nil {
-			return nil, "", false
-		}
-		resp, err := httpc.Do(req)
-		if err != nil {
-			return nil, "", false
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode >= 300 {
-			return nil, "", false
-		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 25<<20))
-		if err != nil || len(data) == 0 {
-			return nil, "", false
-		}
-		return data, "audio.wav", true
-	}
-	return nil, "", false
 }
 
 type Service struct {
@@ -1852,7 +1572,9 @@ func (s *Service) InvokeProvider(ctx context.Context, req UnifiedGenRequest) (*P
 		errMsg := "upstream invoke failed"
 		if execErr != nil {
 			errMsg = execErr.Error()
-			lastErr = execErr
+			if lastErr == nil || !strings.HasPrefix(errMsg, "MODEL_CHANNEL_UNCONFIGURED:") {
+				lastErr = execErr
+			}
 		}
 		s.RecordRouteOutcome(accSnap.ID, false, lat)
 		attempts = append(attempts, RouteAttempt{

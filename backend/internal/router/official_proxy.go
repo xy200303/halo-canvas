@@ -459,6 +459,9 @@ func handleOfficialChatCompletion(c *gin.Context, ct *Container) {
 			var bodyMap map[string]any
 			_ = json.Unmarshal(rawBody, &bodyMap)
 			bodyMap["model"] = rt.UpstreamModelID
+			if parsed.Stream && bodyMap["stream_options"] == nil {
+				bodyMap["stream_options"] = map[string]any{"include_usage": true}
+			}
 			forwarded, _ := json.Marshal(bodyMap)
 
 			endpoint := strings.TrimRight(rt.BaseURL, "/") + "/chat/completions"

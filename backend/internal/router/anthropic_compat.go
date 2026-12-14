@@ -1,232 +1,182 @@
 package router
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/anthropics/anthropic-sdk-go"
+	anthropicopt "github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/modelgw"
 )
 
-type openAIToolCall struct {
-	Index    int    `json:"index,omitempty"`
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
+// normalizeAnthropicSDKBase strips a trailing "/v1" because anthropic-sdk-go appends "/v1/messages" itself.
+func normalizeAnthropicSDKBase(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if strings.HasSuffix(strings.ToLower(trimmed), "/v1") {
+		trimmed = trimmed[:len(trimmed)-3]
+	}
+	return trimmed
 }
 
-// buildAnthropicMessagesRequest converts an OpenAI Chat Completions request (including tools & tool_calls)
-// into an Anthropic /v1/messages JSON payload.
-func buildAnthropicMessagesRequest(rawOpenAI []byte, upstreamModel string) ([]byte, bool, error) {
-	var src struct {
-		Stream      bool    `json:"stream"`
-		MaxTokens   int     `json:"max_tokens"`
-		Temperature *float64 `json:"temperature,omitempty"`
-		Messages    []struct {
-			Role       string           `json:"role"`
-			Content    any              `json:"content"`
-			ToolCallID string           `json:"tool_call_id,omitempty"`
-			ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
-		} `json:"messages"`
-		Tools []struct {
-			Type     string `json:"type"`
-			Function struct {
-				Name        string         `json:"name"`
-				Description string         `json:"description,omitempty"`
-				Parameters  map[string]any `json:"parameters,omitempty"`
-			} `json:"function"`
-		} `json:"tools,omitempty"`
-	}
+func buildAnthropicSDKParams(rawOpenAI []byte, upstreamModel string) (anthropic.MessageNewParams, bool, error) {
+	var src parsedOpenAIChatRequest
 	if err := json.Unmarshal(rawOpenAI, &src); err != nil {
-		return nil, false, err
+		return anthropic.MessageNewParams{}, false, err
 	}
 
-	var systemParts []string
-	anthMessages := make([]map[string]any, 0, len(src.Messages))
-
-	extractText := func(content any) string {
-		switch v := content.(type) {
-		case string:
-			return v
-		case []any:
-			var sb strings.Builder
-			for _, part := range v {
-				if pm, ok := part.(map[string]any); ok {
-					if txt, ok := pm["text"].(string); ok {
-						sb.WriteString(txt)
-					}
-				}
-			}
-			return sb.String()
-		default:
-			if v == nil {
-				return ""
-			}
-			b, _ := json.Marshal(v)
-			return string(b)
-		}
-	}
+	var systemBlocks []anthropic.TextBlockParam
+	messages := make([]anthropic.MessageParam, 0, len(src.Messages))
 
 	for _, msg := range src.Messages {
 		switch msg.Role {
 		case "system", "developer":
-			if txt := strings.TrimSpace(extractText(msg.Content)); txt != "" {
-				systemParts = append(systemParts, txt)
+			if txt := strings.TrimSpace(extractOpenAIMessageText(msg.Content)); txt != "" {
+				systemBlocks = append(systemBlocks, anthropic.TextBlockParam{Text: txt})
 			}
+
 		case "user":
-			blocks := make([]map[string]any, 0, 2)
-			switch v := msg.Content.(type) {
-			case string:
-				if v != "" {
-					blocks = append(blocks, map[string]any{"type": "text", "text": v})
-				}
-			case []any:
-				for _, part := range v {
-					pm, ok := part.(map[string]any)
-					if !ok {
-						continue
+			parts := parseOpenAIMessageParts(msg.Content)
+			blocks := make([]anthropic.ContentBlockParamUnion, 0, max(1, len(parts)))
+			for _, pt := range parts {
+				switch pt.Kind {
+				case "text":
+					if pt.Text != "" {
+						blocks = append(blocks, anthropic.NewTextBlock(pt.Text))
 					}
-					pType, _ := pm["type"].(string)
-					if pType == "text" {
-						if txt, _ := pm["text"].(string); txt != "" {
-							blocks = append(blocks, map[string]any{"type": "text", "text": txt})
-						}
-					} else if pType == "image_url" {
-						if imgObj, ok := pm["image_url"].(map[string]any); ok {
-							if u, _ := imgObj["url"].(string); strings.HasPrefix(u, "data:") {
-								if comma := strings.IndexByte(u, ','); comma > 5 {
-									meta := u[5:comma]
-									mediaType := strings.Split(meta, ";")[0]
-									blocks = append(blocks, map[string]any{
-										"type": "image",
-										"source": map[string]any{
-											"type":       "base64",
-											"media_type": mediaType,
-											"data":       u[comma+1:],
-										},
-									})
-								}
-							} else if strings.HasPrefix(u, "http") {
-								blocks = append(blocks, map[string]any{
-									"type": "image",
-									"source": map[string]any{
-										"type": "url",
-										"url":  u,
-									},
-								})
-							}
-						}
+				case "image_base64":
+					if pt.DataB64 != "" {
+						blocks = append(blocks, anthropic.NewImageBlockBase64(pt.MimeType, pt.DataB64))
+					}
+				case "image_url":
+					if pt.URL != "" {
+						blocks = append(blocks, anthropic.NewImageBlock(anthropic.URLImageSourceParam{URL: pt.URL}))
 					}
 				}
 			}
 			if len(blocks) == 0 {
-				blocks = append(blocks, map[string]any{"type": "text", "text": " "})
+				blocks = append(blocks, anthropic.NewTextBlock(" "))
 			}
-			anthMessages = append(anthMessages, map[string]any{"role": "user", "content": blocks})
+			messages = append(messages, anthropic.NewUserMessage(blocks...))
 
 		case "assistant":
-			blocks := make([]map[string]any, 0, 1+len(msg.ToolCalls))
-			if txt := extractText(msg.Content); strings.TrimSpace(txt) != "" {
-				blocks = append(blocks, map[string]any{"type": "text", "text": txt})
+			blocks := make([]anthropic.ContentBlockParamUnion, 0, 1+len(msg.ToolCalls))
+			if txt := extractOpenAIMessageText(msg.Content); strings.TrimSpace(txt) != "" {
+				blocks = append(blocks, anthropic.NewTextBlock(txt))
 			}
 			for _, tc := range msg.ToolCalls {
-				var inputObj map[string]any
+				var inputObj any = map[string]any{}
 				if strings.TrimSpace(tc.Function.Arguments) != "" {
-					_ = json.Unmarshal([]byte(tc.Function.Arguments), &inputObj)
-				}
-				if inputObj == nil {
-					inputObj = map[string]any{}
+					var parsedMap map[string]any
+					if json.Unmarshal([]byte(tc.Function.Arguments), &parsedMap) == nil && parsedMap != nil {
+						inputObj = parsedMap
+					}
 				}
 				tcID := tc.ID
 				if tcID == "" {
 					tcID = "toolu_" + uuid.NewString()[:12]
 				}
-				blocks = append(blocks, map[string]any{
-					"type":  "tool_use",
-					"id":    tcID,
-					"name":  tc.Function.Name,
-					"input": inputObj,
-				})
+				blocks = append(blocks, anthropic.NewToolUseBlock(tcID, inputObj, tc.Function.Name))
 			}
 			if len(blocks) > 0 {
-				anthMessages = append(anthMessages, map[string]any{"role": "assistant", "content": blocks})
+				messages = append(messages, anthropic.NewAssistantMessage(blocks...))
 			}
 
 		case "tool":
-			resultBlock := map[string]any{
-				"type":        "tool_result",
-				"tool_use_id": msg.ToolCallID,
-				"content":     extractText(msg.Content),
-			}
-			// Merge consecutive tool results into one user turn as required by Anthropic Messages API
-			if n := len(anthMessages); n > 0 && anthMessages[n-1]["role"] == "user" {
-				if prevBlocks, ok := anthMessages[n-1]["content"].([]map[string]any); ok && len(prevBlocks) > 0 && prevBlocks[0]["type"] == "tool_result" {
-					anthMessages[n-1]["content"] = append(prevBlocks, resultBlock)
-					continue
-				}
-			}
-			anthMessages = append(anthMessages, map[string]any{
-				"role":    "user",
-				"content": []map[string]any{resultBlock},
-			})
-		}
-	}
-
-	maxTok := src.MaxTokens
-	if maxTok <= 0 {
-		maxTok = 4096
-	}
-	out := map[string]any{
-		"model":      upstreamModel,
-		"max_tokens": maxTok,
-		"messages":   anthMessages,
-		"stream":     false, // Fetch complete message and emit OpenAI JSON or SSE chunks cleanly
-	}
-	if len(systemParts) > 0 {
-		out["system"] = strings.Join(systemParts, "\n\n")
-	}
-	if src.Temperature != nil {
-		out["temperature"] = *src.Temperature
-	}
-	if len(src.Tools) > 0 {
-		anthTools := make([]map[string]any, 0, len(src.Tools))
-		for _, t := range src.Tools {
-			if t.Function.Name == "" {
+			resBlock := anthropic.NewToolResultBlock(msg.ToolCallID, extractOpenAIMessageText(msg.Content), false)
+			// Merge consecutive tool_result messages into one user turn per Anthropic Messages API spec
+			if n := len(messages); n > 0 && messages[n-1].Role == anthropic.MessageParamRoleUser &&
+				len(messages[n-1].Content) > 0 && messages[n-1].Content[0].OfToolResult != nil {
+				messages[n-1].Content = append(messages[n-1].Content, resBlock)
 				continue
 			}
-			schema := t.Function.Parameters
-			if schema == nil {
-				schema = map[string]any{"type": "object", "properties": map[string]any{}}
-			}
-			if _, hasType := schema["type"]; !hasType {
-				schema["type"] = "object"
-			}
-			anthTools = append(anthTools, map[string]any{
-				"name":         t.Function.Name,
-				"description":  t.Function.Description,
-				"input_schema": schema,
-			})
-		}
-		if len(anthTools) > 0 {
-			out["tools"] = anthTools
+			messages = append(messages, anthropic.NewUserMessage(resBlock))
 		}
 	}
 
-	encoded, err := json.Marshal(out)
-	return encoded, src.Stream, err
+	if len(messages) == 0 {
+		messages = append(messages, anthropic.NewUserMessage(anthropic.NewTextBlock(" ")))
+	}
+
+	params := anthropic.MessageNewParams{
+		Model:     anthropic.Model(upstreamModel),
+		MaxTokens: int64(src.effectiveMaxTokens(4096)),
+		Messages:  messages,
+	}
+	if len(systemBlocks) > 0 {
+		params.System = systemBlocks
+	}
+	if src.Temperature != nil {
+		params.Temperature = anthropic.Float(*src.Temperature)
+	}
+	if len(src.Tools) > 0 {
+		tools := make([]anthropic.ToolUnionParam, 0, len(src.Tools))
+		for _, t := range src.Tools {
+			if strings.TrimSpace(t.Function.Name) == "" {
+				continue
+			}
+			schema := anthropic.ToolInputSchemaParam{}
+			if t.Function.Parameters != nil {
+				if props, hasProps := t.Function.Parameters["properties"]; hasProps {
+					schema.Properties = props
+				}
+				if reqRaw, hasReq := t.Function.Parameters["required"]; hasReq {
+					switch rv := reqRaw.(type) {
+					case []string:
+						schema.Required = rv
+					case []any:
+						reqs := make([]string, 0, len(rv))
+						for _, el := range rv {
+							if s, ok := el.(string); ok && s != "" {
+								reqs = append(reqs, s)
+							}
+						}
+						schema.Required = reqs
+					}
+				}
+				extra := make(map[string]any)
+				for k, v := range t.Function.Parameters {
+					if k != "type" && k != "properties" && k != "required" {
+						extra[k] = v
+					}
+				}
+				if len(extra) > 0 {
+					schema.ExtraFields = extra
+				}
+			}
+			tp := anthropic.ToolParam{
+				Name:        t.Function.Name,
+				InputSchema: schema,
+			}
+			if t.Function.Description != "" {
+				tp.Description = anthropic.String(t.Function.Description)
+			}
+			tools = append(tools, anthropic.ToolUnionParam{OfTool: &tp})
+		}
+		if len(tools) > 0 {
+			params.Tools = tools
+		}
+	}
+
+	return params, src.Stream, nil
 }
 
+func extractAnthropicStatusCode(err error) int {
+	var apiErr *anthropic.Error
+	if errors.As(err, &apiErr) && apiErr.StatusCode > 0 {
+		return apiErr.StatusCode
+	}
+	return http.StatusBadGateway
+}
+
+// invokeAnthropicAsOpenAI uses official anthropic-sdk-go to run streaming or non-streaming Claude Messages
+// and emits real-time OpenAI Chat Completions SSE chunks or JSON.
 func invokeAnthropicAsOpenAI(
 	ctx context.Context,
 	c *gin.Context,
@@ -235,267 +185,137 @@ func invokeAnthropicAsOpenAI(
 	rawOpenAI []byte,
 	promptTokEst int,
 ) (ok bool, statusCode int, outText string, pTok int, cTok int, err error) {
-	anthPayload, wantStream, err := buildAnthropicMessagesRequest(rawOpenAI, rt.UpstreamModelID)
+	params, wantStream, err := buildAnthropicSDKParams(rawOpenAI, rt.UpstreamModelID)
 	if err != nil {
-		return false, 400, "", 0, 0, err
-	}
-	endpoint := strings.TrimRight(rt.BaseURL, "/") + "/messages"
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(anthPayload))
-	if err != nil {
-		return false, 0, "", 0, 0, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("x-api-key", rt.APIKey)
-	httpReq.Header.Set("anthropic-version", "2023-06-01")
-
-	httpc := &http.Client{Timeout: 90 * time.Second}
-	resp, err := httpc.Do(httpReq)
-	if err != nil {
-		return false, 0, "", 0, 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return false, resp.StatusCode, "", 0, 0, nil
+		return false, http.StatusBadRequest, "", 0, 0, err
 	}
 
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return false, 502, "", 0, 0, err
-	}
-	var anthResp struct {
-		ID         string `json:"id"`
-		StopReason string `json:"stop_reason"`
-		Content    []struct {
-			Type  string         `json:"type"`
-			Text  string         `json:"text,omitempty"`
-			ID    string         `json:"id,omitempty"`
-			Name  string         `json:"name,omitempty"`
-			Input map[string]any `json:"input,omitempty"`
-		} `json:"content"`
-		Usage struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
-		} `json:"usage"`
-	}
-	if err := json.Unmarshal(respBytes, &anthResp); err != nil {
-		return false, 502, "", 0, 0, err
+	client := anthropic.NewClient(
+		anthropicopt.WithoutEnvironmentDefaults(),
+		anthropicopt.WithAPIKey(rt.APIKey),
+		anthropicopt.WithBaseURL(normalizeAnthropicSDKBase(rt.BaseURL)),
+		anthropicopt.WithHTTPClient(newRouterSDKHTTPClient(180 * time.Second)),
+		anthropicopt.WithMaxRetries(0),
+	)
+
+	if wantStream {
+		stream := client.Messages.NewStreaming(ctx, params)
+		defer stream.Close()
+
+		sse := newOpenAISSEStreamWriter(c, modelKey)
+		var accumulated anthropic.Message
+		var textSB strings.Builder
+		toolIndexByBlock := make(map[int64]int)
+		nextToolIdx := 0
+
+		for stream.Next() {
+			event := stream.Current()
+			_ = accumulated.Accumulate(event)
+
+			switch evt := event.AsAny().(type) {
+			case anthropic.MessageStartEvent:
+				sse.ensureStarted(evt.Message.ID)
+			case anthropic.ContentBlockStartEvent:
+				if evt.ContentBlock.Type == "tool_use" {
+					tIdx := nextToolIdx
+					nextToolIdx++
+					toolIndexByBlock[evt.Index] = tIdx
+					callID := evt.ContentBlock.ID
+					if callID == "" {
+						callID = "toolu_" + uuid.NewString()[:12]
+					}
+					sse.WriteToolCallDelta(tIdx, callID, evt.ContentBlock.Name, "")
+				}
+			case anthropic.ContentBlockDeltaEvent:
+				switch delta := evt.Delta.AsAny().(type) {
+				case anthropic.TextDelta:
+					if delta.Text != "" {
+						textSB.WriteString(delta.Text)
+						sse.WriteContentDelta(delta.Text)
+					}
+				case anthropic.ThinkingDelta:
+					if delta.Thinking != "" {
+						sse.WriteReasoningDelta(delta.Thinking)
+					}
+				case anthropic.InputJSONDelta:
+					if tIdx, exists := toolIndexByBlock[evt.Index]; exists && delta.PartialJSON != "" {
+						sse.WriteToolCallDelta(tIdx, "", "", delta.PartialJSON)
+					}
+				}
+			}
+		}
+
+		if sErr := stream.Err(); sErr != nil {
+			if !sse.started {
+				return false, extractAnthropicStatusCode(sErr), "", 0, 0, sErr
+			}
+		}
+
+		outText = textSB.String()
+		pTok = int(accumulated.Usage.InputTokens)
+		cTok = int(accumulated.Usage.OutputTokens)
+		if pTok <= 0 {
+			pTok = promptTokEst
+		}
+		if cTok <= 0 {
+			cTok = max(1, utf8.RuneCountInString(outText)+nextToolIdx*24)
+		}
+		finishReason := "stop"
+		if nextToolIdx > 0 || accumulated.StopReason == anthropic.StopReasonToolUse {
+			finishReason = "tool_calls"
+		} else if accumulated.StopReason == anthropic.StopReasonMaxTokens {
+			finishReason = "length"
+		}
+		sse.Finish(finishReason, pTok, cTok)
+		return true, http.StatusOK, outText, pTok, cTok, nil
 	}
 
-	var textBuilder strings.Builder
+	msg, mErr := client.Messages.New(ctx, params)
+	if mErr != nil {
+		return false, extractAnthropicStatusCode(mErr), "", 0, 0, mErr
+	}
+
+	var textSB strings.Builder
+	var reasoningSB strings.Builder
 	toolCalls := make([]openAIToolCall, 0, 2)
-	for _, block := range anthResp.Content {
-		switch block.Type {
-		case "text":
-			textBuilder.WriteString(block.Text)
-		case "tool_use":
-			argsBytes, _ := json.Marshal(block.Input)
+	for _, block := range msg.Content {
+		switch b := block.AsAny().(type) {
+		case anthropic.TextBlock:
+			textSB.WriteString(b.Text)
+		case anthropic.ThinkingBlock:
+			reasoningSB.WriteString(b.Thinking)
+		case anthropic.ToolUseBlock:
 			tc := openAIToolCall{
 				Index: len(toolCalls),
-				ID:    block.ID,
+				ID:    b.ID,
 				Type:  "function",
 			}
-			tc.Function.Name = block.Name
-			tc.Function.Arguments = string(argsBytes)
+			tc.Function.Name = b.Name
+			if len(b.Input) > 0 {
+				tc.Function.Arguments = string(b.Input)
+			} else {
+				tc.Function.Arguments = "{}"
+			}
 			toolCalls = append(toolCalls, tc)
 		}
 	}
 
-	outText = textBuilder.String()
-	pTok = anthResp.Usage.InputTokens
-	cTok = anthResp.Usage.OutputTokens
+	outText = textSB.String()
+	pTok = int(msg.Usage.InputTokens)
+	cTok = int(msg.Usage.OutputTokens)
 	if pTok <= 0 {
 		pTok = promptTokEst
 	}
 	if cTok <= 0 {
 		cTok = max(1, utf8.RuneCountInString(outText)+len(toolCalls)*24)
 	}
-
 	finishReason := "stop"
-	if len(toolCalls) > 0 || anthResp.StopReason == "tool_use" {
+	if len(toolCalls) > 0 || msg.StopReason == anthropic.StopReasonToolUse {
 		finishReason = "tool_calls"
-	} else if anthResp.StopReason == "max_tokens" {
+	} else if msg.StopReason == anthropic.StopReasonMaxTokens {
 		finishReason = "length"
 	}
 
-	chatID := anthResp.ID
-	if chatID == "" {
-		chatID = "chatcmpl-" + uuid.NewString()[:12]
-	}
-	created := time.Now().Unix()
-
-	if wantStream {
-		c.Header("Content-Type", "text/event-stream")
-		c.Header("Cache-Control", "no-store")
-		c.Status(http.StatusOK)
-
-		delta := map[string]any{"role": "assistant"}
-		if outText != "" {
-			delta["content"] = outText
-		}
-		if len(toolCalls) > 0 {
-			delta["tool_calls"] = toolCalls
-		}
-		firstChunk, _ := json.Marshal(map[string]any{
-			"id":      chatID,
-			"object":  "chat.completion.chunk",
-			"created": created,
-			"model":   modelKey,
-			"choices": []map[string]any{
-				{"index": 0, "delta": delta, "finish_reason": nil},
-			},
-		})
-		_, _ = c.Writer.Write([]byte("data: " + string(firstChunk) + "\n\n"))
-
-		finalChunk, _ := json.Marshal(map[string]any{
-			"id":      chatID,
-			"object":  "chat.completion.chunk",
-			"created": created,
-			"model":   modelKey,
-			"choices": []map[string]any{
-				{"index": 0, "delta": map[string]any{}, "finish_reason": finishReason},
-			},
-			"usage": map[string]int{
-				"prompt_tokens":     pTok,
-				"completion_tokens": cTok,
-				"total_tokens":      pTok + cTok,
-			},
-		})
-		_, _ = c.Writer.Write([]byte("data: " + string(finalChunk) + "\n\n"))
-		_, _ = c.Writer.Write([]byte("data: [DONE]\n\n"))
-		c.Writer.Flush()
-		return true, http.StatusOK, outText, pTok, cTok, nil
-	}
-
-	msgObj := map[string]any{
-		"role":    "assistant",
-		"content": outText,
-	}
-	if len(toolCalls) > 0 {
-		if outText == "" {
-			msgObj["content"] = nil
-		}
-		msgObj["tool_calls"] = toolCalls
-	}
-	c.JSON(http.StatusOK, map[string]any{
-		"id":      chatID,
-		"object":  "chat.completion",
-		"created": created,
-		"model":   modelKey,
-		"choices": []map[string]any{
-			{"index": 0, "message": msgObj, "finish_reason": finishReason},
-		},
-		"usage": map[string]int{
-			"prompt_tokens":     pTok,
-			"completion_tokens": cTok,
-			"total_tokens":      pTok + cTok,
-		},
-	})
+	emitOpenAIChatResponse(c, false, modelKey, msg.ID, outText, reasoningSB.String(), toolCalls, finishReason, pTok, cTok)
 	return true, http.StatusOK, outText, pTok, cTok, nil
-}
-
-// streamAndCaptureHTTPResponse forwards upstream response bytes to Gin writer with immediate flushing
-// for SSE streams, and extracts OpenAI token usage + output text from either JSON or SSE chunks.
-func streamAndCaptureHTTPResponse(c *gin.Context, resp *http.Response, promptTokEst int) (outText string, pTok int, cTok int) {
-	ct := resp.Header.Get("Content-Type")
-	c.Status(resp.StatusCode)
-	if ct != "" {
-		c.Header("Content-Type", ct)
-	}
-	isSSE := strings.Contains(strings.ToLower(ct), "text/event-stream")
-	if isSSE {
-		c.Header("Cache-Control", "no-store")
-	}
-
-	var captured bytes.Buffer
-	buf := make([]byte, 4096)
-	for {
-		n, rErr := resp.Body.Read(buf)
-		if n > 0 {
-			chunk := buf[:n]
-			_, _ = c.Writer.Write(chunk)
-			if captured.Len() < 2<<20 {
-				_, _ = captured.Write(chunk)
-			}
-			if isSSE {
-				c.Writer.Flush()
-			}
-		}
-		if rErr != nil {
-			break
-		}
-	}
-
-	pTok = promptTokEst
-	if !isSSE {
-		var parsed struct {
-			Choices []struct {
-				Message struct {
-					Content   string           `json:"content"`
-					ToolCalls []openAIToolCall `json:"tool_calls"`
-				} `json:"message"`
-			} `json:"choices"`
-			Usage struct {
-				PromptTokens     int `json:"prompt_tokens"`
-				CompletionTokens int `json:"completion_tokens"`
-			} `json:"usage"`
-		}
-		if json.Unmarshal(captured.Bytes(), &parsed) == nil {
-			if len(parsed.Choices) > 0 {
-				outTxt := parsed.Choices[0].Message.Content
-				outText = outTxt
-			}
-			if parsed.Usage.PromptTokens > 0 || parsed.Usage.CompletionTokens > 0 {
-				return outText, max(1, parsed.Usage.PromptTokens), max(1, parsed.Usage.CompletionTokens)
-			}
-		}
-		cTok = max(16, utf8.RuneCount(captured.Bytes())/4)
-		return outText, pTok, cTok
-	}
-
-	// Parse SSE lines for streamed delta content, tool arguments, and final usage frame
-	var textSB strings.Builder
-	var toolArgChars int
-	scanner := bufio.NewScanner(bytes.NewReader(captured.Bytes()))
-	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if payload == "" || payload == "[DONE]" {
-			continue
-		}
-		var evt struct {
-			Choices []struct {
-				Delta struct {
-					Content   string           `json:"content"`
-					ToolCalls []openAIToolCall `json:"tool_calls"`
-				} `json:"delta"`
-			} `json:"choices"`
-			Usage *struct {
-				PromptTokens     int `json:"prompt_tokens"`
-				CompletionTokens int `json:"completion_tokens"`
-			} `json:"usage"`
-		}
-		if json.Unmarshal([]byte(payload), &evt) == nil {
-			if len(evt.Choices) > 0 {
-				if evt.Choices[0].Delta.Content != "" {
-					textSB.WriteString(evt.Choices[0].Delta.Content)
-				}
-				for _, tc := range evt.Choices[0].Delta.ToolCalls {
-					toolArgChars += len(tc.Function.Name) + len(tc.Function.Arguments)
-				}
-			}
-			if evt.Usage != nil && (evt.Usage.PromptTokens > 0 || evt.Usage.CompletionTokens > 0) {
-				pTok = max(1, evt.Usage.PromptTokens)
-				cTok = max(1, evt.Usage.CompletionTokens)
-			}
-		}
-	}
-	outText = textSB.String()
-	if cTok <= 0 {
-		cTok = max(8, utf8.RuneCountInString(outText)+toolArgChars/3)
-	}
-	return outText, pTok, cTok
 }
