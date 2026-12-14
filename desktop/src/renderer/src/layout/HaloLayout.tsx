@@ -8,8 +8,9 @@ import {
 } from 'react';
 import { Link, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import {
+  ArrowUpCircle,
+  BookOpen,
   Crown,
-  FileText,
   Globe,
   Home,
   Images,
@@ -17,13 +18,15 @@ import {
   LoaderCircle,
   LogIn,
   LogOut,
-  MessageSquare,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Puzzle,
+  RefreshCw,
+  Search,
   Settings,
+  Sparkles,
   Sun,
   Zap,
 } from 'lucide-react';
@@ -44,7 +47,6 @@ import { usePluginViewScope } from '@workbench/hooks/use-plugin-view-scope';
 import { getPluginContributions } from '@workbench/lib/plugins/runtime';
 import { useCanvasStore } from '@workbench/stores/canvas/use-canvas-store';
 import { useConfigStore } from '@workbench/stores/use-config-store';
-import { useCreateSessionStore } from '@workbench/stores/use-create-session-store';
 import { usePluginStore } from '@workbench/stores/use-plugin-store';
 import { useThemeStore } from '@workbench/stores/use-theme-store';
 import {
@@ -52,48 +54,34 @@ import {
   formatComputeAmount,
 } from '../../../shared/billingDisplay';
 import { haloT, type HaloLocale } from '../../../shared/i18n';
+import { haloLocalApi } from '../api/client';
 import { HaloAuthGate } from '../auth/HaloAuthGate';
+import { HaloExportShareGlobalModal } from '../commercial/HaloExportPublishModal';
 import type { HaloWindowBridgeState } from '../commercial/registerHaloCommercial';
 import { useHaloCommercialStore } from '../commercial/useHaloCommercialStore';
+import { HaloQuickJumpModal } from './HaloQuickJumpModal';
+import { HaloUpdateModal, type HaloRendererUpdateStatus } from './HaloUpdateModal';
 
 const SIDEBAR_STORAGE_KEY = 'halocanvas-sidebar-collapsed';
-const RECENT_LIMIT = 5;
 
 const DRAG_REGION_STYLE = { WebkitAppRegion: 'drag' } as CSSProperties;
 const NO_DRAG_REGION_STYLE = { WebkitAppRegion: 'no-drag' } as CSSProperties;
 
-/**
- * HaloCanvas (哈喽画布) Signature Brand Mark:
- * A tapered Solar Eclipse Halo (Halo + C) orbiting a floating rounded Spatial Canvas prism.
- * Pure solid fill geometry adapts cleanly across dark/light themes, 15px–48px scales, and CSS masks.
- */
 export function HaloLogoMark({ size = 22 }: { size?: number }) {
   return (
-    <svg
+    <img
+      src="/logo.svg"
       width={size}
       height={size}
-      viewBox="0 0 64 64"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className="shrink-0"
+      alt=""
+      draggable={false}
+      className="shrink-0 select-none object-contain"
+      style={{ width: size, height: size }}
       aria-hidden="true"
-    >
-      <path
-        d="M51.25 19.11A23 23 0 1 0 51.25 44.89A18.2 18.2 0 1 1 51.25 19.11Z"
-        fill="currentColor"
-      />
-      <path
-        d="M37.3 21.3Q39.8 18.8 42.3 21.3L50.5 29.5Q53 32 50.5 34.5L42.3 42.7Q39.8 45.2 37.3 42.7L29.1 34.5Q26.6 32 29.1 29.5Z"
-        fill="currentColor"
-      />
-    </svg>
+    />
   );
 }
 
-/**
- * Custom Frameless Window Controls (Minimize / Maximize-Restore / Close):
- * Crisp 10x10 geometric strokes matching Windows 11 & infinite-canvas monochrome tokens.
- */
 export function HaloWindowControls({
   isMaximized,
   compact = false,
@@ -105,7 +93,7 @@ export function HaloWindowControls({
   borderless?: boolean;
   onStateChange: (next: HaloWindowBridgeState) => void;
 }) {
-  const btnSizeClass = compact ? 'h-8 w-10' : 'h-11 w-11';
+  const btnSizeClass = compact ? 'h-7 w-10' : 'h-10 w-11';
 
   return (
     <div
@@ -217,7 +205,7 @@ function tierBadgeText(locale: HaloLocale, planCode: string): string {
 }
 
 export function HaloLayout({ children }: { children: ReactNode }) {
-  const { pathname, search } = useLocation();
+  const { pathname } = useLocation();
   const navigate = useNavigate();
   const canvasMatch = useMatch('/canvas/:id');
   const inCanvas = Boolean(canvasMatch);
@@ -247,10 +235,6 @@ export function HaloLayout({ children }: { children: ReactNode }) {
   const projectsHydrated = useCanvasStore((s) => s.hydrated);
   const createProject = useCanvasStore((s) => s.createProject);
 
-  const sessions = useCreateSessionStore((s) => s.sessions);
-  const sessionsHydrated = useCreateSessionStore((s) => s.hydrated);
-  const activeSession = new URLSearchParams(search).get('session');
-
   const hasDesktopWindowControls =
     typeof window !== 'undefined' && typeof window.halo?.closeWindow === 'function';
 
@@ -258,6 +242,9 @@ export function HaloLayout({ children }: { children: ReactNode }) {
     isFullScreen: false,
     isMaximized: true,
   });
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<HaloRendererUpdateStatus | null>(null);
 
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -272,6 +259,21 @@ export function HaloLayout({ children }: { children: ReactNode }) {
   }, [hydrated, hydrate]);
 
   useEffect(() => {
+    if (!hydrated || !signedIn) return;
+    const timer = window.setTimeout(() => {
+      void haloLocalApi<HaloRendererUpdateStatus>('/api/halo/update/status?check=1')
+        .then((next) => {
+          setUpdateStatus(next);
+          if (next.hasUpdate && next.isMandatory) {
+            setUpdateOpen(true);
+          }
+        })
+        .catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, signedIn]);
+
+  useEffect(() => {
     const onPreferencesUpdated = () => {
       void hydrate();
     };
@@ -280,6 +282,9 @@ export function HaloLayout({ children }: { children: ReactNode }) {
       setConfigDialogOpen?.(false);
       setModalOpen(true, targetTab);
     };
+    const onOpenQuickJump = () => {
+      setQuickJumpOpen(true);
+    };
     const onSessionExpired = () => {
       setConfigDialogOpen?.(false);
       setModalOpen(false);
@@ -287,19 +292,17 @@ export function HaloLayout({ children }: { children: ReactNode }) {
     };
     window.addEventListener('halocanvas:preferences-updated', onPreferencesUpdated);
     window.addEventListener('halocanvas:open-commercial', onOpenCommercial);
+    window.addEventListener('halocanvas:open-quick-jump', onOpenQuickJump);
     window.addEventListener('halocanvas:session-expired', onSessionExpired);
     window.addEventListener('focus', onPreferencesUpdated);
     return () => {
       window.removeEventListener('halocanvas:preferences-updated', onPreferencesUpdated);
       window.removeEventListener('halocanvas:open-commercial', onOpenCommercial);
+      window.removeEventListener('halocanvas:open-quick-jump', onOpenQuickJump);
       window.removeEventListener('halocanvas:session-expired', onSessionExpired);
       window.removeEventListener('focus', onPreferencesUpdated);
     };
   }, [hydrate, setConfigDialogOpen, setModalOpen]);
-
-  useEffect(() => {
-    void useCreateSessionStore.getState().load();
-  }, []);
 
   useEffect(() => {
     if (!window.halo?.getWindowState) return;
@@ -331,6 +334,11 @@ export function HaloLayout({ children }: { children: ReactNode }) {
         openConfigDialog(false);
         return;
       }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setQuickJumpOpen((prev) => !prev);
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'b' && !inCanvas) {
         event.preventDefault();
         toggleSidebar();
@@ -345,39 +353,56 @@ export function HaloLayout({ children }: { children: ReactNode }) {
       {
         id: 'home',
         to: '/',
-        title: locale === 'en-US' ? 'Home' : '创作首页',
+        title: locale === 'en-US' ? 'Explore' : '首页',
         icon: Home,
-        active: pathname === '/' || pathname.startsWith('/create'),
+        active: pathname === '/',
+        badge: undefined as number | undefined,
+      },
+      {
+        id: 'create',
+        to: '/create',
+        title: locale === 'en-US' ? 'Create' : '创作',
+        icon: Sparkles,
+        active: pathname.startsWith('/create'),
+        badge: undefined as number | undefined,
       },
       {
         id: 'canvas',
         to: '/canvas',
-        title: locale === 'en-US' ? 'My Canvases' : '我的画布',
+        title: locale === 'en-US' ? 'Canvases' : '画布',
         icon: LayoutGrid,
         active: pathname === '/canvas',
+        badge: projectsHydrated && projects.length > 0 ? projects.length : undefined,
       },
       {
         id: 'assets',
         to: '/assets',
-        title: locale === 'en-US' ? 'Assets & Voices' : '资产与音色',
+        title: locale === 'en-US' ? 'Assets' : '资产',
         icon: Images,
         active: pathname.startsWith('/assets'),
+        badge: undefined as number | undefined,
       },
       {
         id: 'prompts',
         to: '/prompts',
-        title: locale === 'en-US' ? 'Prompt Library' : '提示词库',
-        icon: FileText,
+        title: locale === 'en-US' ? 'Prompts' : '提示词',
+        icon: BookOpen,
         active: pathname.startsWith('/prompts'),
+        badge: undefined as number | undefined,
       },
     ],
-    [locale, pathname],
+    [locale, pathname, projects.length, projectsHydrated],
   );
 
   const pluginPages = useMemo(() => {
     if (!binding) return [];
     return getPluginContributions(pages, binding)
-      .filter(({ item, entry }) => Boolean(item.navigation) && item.id !== 'halo-studio' && entry.id !== 'builtin:halo-studio')
+      .filter(
+        ({ item, entry }) =>
+          Boolean(item.navigation) &&
+          item.id !== 'halo-studio' &&
+          entry.id !== 'builtin:halo-studio',
+      )
       .map(({ item, entry }) => {
         const to = `/extensions/${encodeURIComponent(entry.id)}`;
         return {
@@ -421,20 +446,6 @@ export function HaloLayout({ children }: { children: ReactNode }) {
     return [...base, ...ext];
   }, [coreNav, pluginPages]);
 
-  const activeTitle = useMemo(() => {
-    const matchedCore = coreNav.find((item) => item.active);
-    if (matchedCore) return matchedCore.title;
-    const matchedPlugin = pluginPages.find((item) => item.active);
-    if (matchedPlugin) return matchedPlugin.title;
-    return locale === 'en-US' ? 'HaloCanvas' : '哈喽画布';
-  }, [coreNav, locale, pluginPages]);
-
-  const activeCanvasTitle = useMemo(() => {
-    const id = canvasMatch?.params.id;
-    if (!id) return '';
-    return projects.find((p) => p.id === id)?.title || (locale === 'en-US' ? 'Untitled Canvas' : '未命名画布');
-  }, [canvasMatch?.params.id, locale, projects]);
-
   const compactBalanceText = formatCompactBadgeBalance(availableYuan, billingDisplay);
   const fullBalanceText = formatComputeAmount(availableYuan, billingDisplay, locale);
 
@@ -449,14 +460,18 @@ export function HaloLayout({ children }: { children: ReactNode }) {
       <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
         <header
           style={DRAG_REGION_STYLE}
-          className="flex h-11 shrink-0 select-none items-center justify-between border-b border-border pl-4 pr-0"
+          className="flex h-10 shrink-0 select-none items-center justify-between pl-4 pr-0"
         >
-          <div className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight">
+          <div className="inline-flex items-center gap-2 text-sm font-medium tracking-tight">
             <HaloLogoMark size={20} />
             <span>{locale === 'en-US' ? 'HaloCanvas' : '哈喽画布'}</span>
           </div>
           {hasDesktopWindowControls && !winState.isFullScreen ? (
-            <HaloWindowControls isMaximized={winState.isMaximized} onStateChange={setWinState} />
+            <HaloWindowControls
+              borderless
+              isMaximized={winState.isMaximized}
+              onStateChange={setWinState}
+            />
           ) : null}
         </header>
         <div className="flex flex-1 flex-col items-center justify-center gap-3 text-xs text-muted-foreground">
@@ -479,398 +494,388 @@ export function HaloLayout({ children }: { children: ReactNode }) {
 
   return (
     <NavigationCatalogContext.Provider value={catalogEntries}>
-      <div className="flex h-dvh overflow-hidden bg-background text-foreground">
-        {!inCanvas && (
-          <aside
-            className={cn(
-              'flex h-full shrink-0 flex-col overflow-hidden border-r border-border bg-foreground/[0.025] transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
-              collapsed ? 'w-16' : 'w-[220px]',
-            )}
+      <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+        {/* In Canvas windowed mode, render ONLY a clean 28px borderless drag strip + window buttons — zero duplicate canvas title */}
+        {inCanvas && hasDesktopWindowControls && !winState.isFullScreen ? (
+          <div
+            style={DRAG_REGION_STYLE}
+            className="flex h-7 shrink-0 select-none items-center justify-end bg-background pr-0"
           >
-            {/* Brand Header — aligned to h-11 fused titlebar; shows expand icon when collapsed */}
-            <div
-              style={DRAG_REGION_STYLE}
+            <HaloWindowControls
+              compact
+              borderless
+              isMaximized={winState.isMaximized}
+              onStateChange={setWinState}
+            />
+          </div>
+        ) : null}
+
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {!inCanvas ? (
+            <aside
               className={cn(
-                'flex h-11 shrink-0 select-none items-center gap-2 border-b border-border',
-                collapsed ? 'justify-center' : 'justify-between px-3.5',
+                'flex h-full shrink-0 flex-col overflow-hidden border-r border-border bg-foreground/[0.025] transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                collapsed ? 'w-16' : 'w-[220px]',
               )}
             >
-              {collapsed ? (
-                <button
-                  type="button"
-                  style={NO_DRAG_REGION_STYLE}
-                  onClick={toggleSidebar}
-                  aria-label="展开侧栏"
-                  title="展开侧栏 (Ctrl+B)"
-                  className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
-                >
-                  <PanelLeftOpen className="size-4" />
-                </button>
-              ) : (
-                <>
-                  <Link
-                    to="/"
-                    style={NO_DRAG_REGION_STYLE}
-                    className="inline-flex min-w-0 items-center gap-2 whitespace-nowrap text-sm font-semibold tracking-tight text-foreground"
-                  >
-                    <HaloLogoMark size={20} />
-                    <span className="truncate">{locale === 'en-US' ? 'HaloCanvas' : '哈喽画布'}</span>
-                  </Link>
+              {/* Brand Header — borderless, aligned with native AppSidebar */}
+              <div
+                style={DRAG_REGION_STYLE}
+                className={cn(
+                  'flex h-13 shrink-0 select-none items-center gap-2 pt-1',
+                  collapsed ? 'justify-center' : 'justify-between px-4',
+                )}
+              >
+                {collapsed ? (
                   <button
                     type="button"
                     style={NO_DRAG_REGION_STYLE}
                     onClick={toggleSidebar}
-                    aria-label="收起侧栏"
-                    title="收起侧栏 (Ctrl+B)"
-                    className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
+                    aria-label="展开侧栏"
+                    title="展开侧栏 (Ctrl+B)"
+                    className="grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
                   >
-                    <PanelLeftClose className="size-4" />
+                    <PanelLeftOpen className="size-4" />
                   </button>
-                </>
-              )}
-            </div>
-
-            {/* Quick Create Blank Canvas Action + 4-Item Primary Navigation */}
-            <div className="shrink-0 px-2 pt-2.5">
-              <button
-                type="button"
-                onClick={handleCreateCanvas}
-                aria-label={locale === 'en-US' ? 'New Blank Canvas' : '新建空白画布'}
-                title={locale === 'en-US' ? 'New Blank Canvas' : '新建空白画布'}
-                className={cn(
-                  'flex h-9 w-full cursor-pointer items-center justify-center rounded-lg border border-border/80 bg-background text-sm font-medium text-foreground shadow-2xs transition-colors hover:border-foreground/25 hover:bg-foreground/[0.03]',
-                  collapsed ? 'px-0' : 'gap-2 px-3',
+                ) : (
+                  <>
+                    <Link
+                      to="/"
+                      style={NO_DRAG_REGION_STYLE}
+                      className="inline-flex min-w-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight text-foreground"
+                    >
+                      <HaloLogoMark size={20} />
+                      <span className="truncate">
+                        {locale === 'en-US' ? 'HaloCanvas' : '哈喽画布'}
+                      </span>
+                    </Link>
+                    <button
+                      type="button"
+                      style={NO_DRAG_REGION_STYLE}
+                      onClick={toggleSidebar}
+                      aria-label="收起侧栏"
+                      title="收起侧栏 (Ctrl+B)"
+                      className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition hover:text-foreground"
+                    >
+                      <PanelLeftClose className="size-4" />
+                    </button>
+                  </>
                 )}
-              >
-                <Plus className="size-4 shrink-0" />
-                {!collapsed && (
-                  <span className="truncate">
-                    {locale === 'en-US' ? 'Blank Canvas' : '新建空白画布'}
-                  </span>
-                )}
-              </button>
-            </div>
+              </div>
 
-            <nav aria-label="主导航" className="shrink-0 space-y-1 px-2 pt-2">
-              {coreNav.map((item) => {
-                const Icon = item.icon;
-                return (
+              {/* Primary Create Action */}
+              <div className="shrink-0 px-2.5 pt-1 pb-2">
+                <button
+                  type="button"
+                  onClick={handleCreateCanvas}
+                  aria-label={locale === 'en-US' ? 'New Canvas' : '新建画布'}
+                  title={locale === 'en-US' ? 'New Canvas' : '新建画布'}
+                  className={cn(
+                    'flex h-9 w-full cursor-pointer items-center justify-center rounded-lg bg-foreground text-sm font-medium text-background transition-opacity hover:opacity-90',
+                    collapsed ? 'px-0' : 'gap-2 px-3',
+                  )}
+                >
+                  <Plus className="size-4 shrink-0" />
+                  {!collapsed ? (
+                    <span className="truncate">
+                      {locale === 'en-US' ? 'New Canvas' : '新建画布'}
+                    </span>
+                  ) : null}
+                </button>
+              </div>
+
+              {/* 5 Clean Primary Navigation Items — Zero Redundant History Clutter */}
+              <nav aria-label="主导航" className="shrink-0 space-y-1 px-2">
+                {coreNav.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.id}
+                      to={item.to}
+                      aria-current={item.active ? 'page' : undefined}
+                      aria-label={collapsed ? item.title : undefined}
+                      title={collapsed ? item.title : undefined}
+                      className={cn(
+                        'flex h-10 min-w-0 items-center overflow-hidden rounded-lg text-sm text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.045] hover:text-foreground',
+                        collapsed ? 'justify-center px-0' : 'justify-between gap-2.5 px-3',
+                        item.active && 'bg-foreground/[0.07] font-medium text-foreground',
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Icon className="size-4 shrink-0" />
+                        {!collapsed ? <span className="truncate">{item.title}</span> : null}
+                      </span>
+                      {!collapsed && item.badge !== undefined ? (
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground/75">
+                          {item.badge}
+                        </span>
+                      ) : null}
+                    </Link>
+                  );
+                })}
+
+                {pluginPages.map((p) => (
                   <Link
-                    key={item.id}
-                    to={item.to}
-                    aria-current={item.active ? 'page' : undefined}
-                    aria-label={collapsed ? item.title : undefined}
-                    title={collapsed ? item.title : undefined}
+                    key={p.id}
+                    to={p.to}
+                    aria-current={p.active ? 'page' : undefined}
+                    aria-label={collapsed ? p.title : undefined}
+                    title={collapsed ? p.title : undefined}
                     className={cn(
                       'flex h-10 min-w-0 items-center overflow-hidden rounded-lg text-sm text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.045] hover:text-foreground',
                       collapsed ? 'justify-center px-0' : 'gap-2.5 px-3',
-                      item.active && 'bg-foreground/[0.07] font-medium text-foreground',
+                      p.active && 'bg-foreground/[0.07] font-medium text-foreground',
                     )}
                   >
-                    <Icon className="size-4 shrink-0" />
-                    {!collapsed && <span className="truncate">{item.title}</span>}
+                    <span className="shrink-0 [&_svg]:size-4">{p.icon}</span>
+                    {!collapsed ? <span className="truncate">{p.title}</span> : null}
                   </Link>
-                );
-              })}
+                ))}
+              </nav>
 
-              {pluginPages.map((p) => (
-                <Link
-                  key={p.id}
-                  to={p.to}
-                  aria-current={p.active ? 'page' : undefined}
-                  aria-label={collapsed ? p.title : undefined}
-                  title={collapsed ? p.title : undefined}
+              <div className="flex-1" />
+
+              {/* Quick Jump & Share Code Trigger (Ctrl+K) */}
+              <div className="shrink-0 px-2 pb-2">
+                <button
+                  type="button"
+                  onClick={() => setQuickJumpOpen(true)}
+                  aria-label="搜索画布或输入分享口令"
+                  title="搜索画布或输入分享口令 (Ctrl+K)"
                   className={cn(
-                    'flex h-10 min-w-0 items-center overflow-hidden rounded-lg text-sm text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.045] hover:text-foreground',
-                    collapsed ? 'justify-center px-0' : 'gap-2.5 px-3',
-                    p.active && 'bg-foreground/[0.07] font-medium text-foreground',
+                    'flex h-9 w-full cursor-pointer items-center rounded-lg border border-border/70 bg-background/70 text-xs text-muted-foreground transition-colors hover:border-foreground/20 hover:text-foreground',
+                    collapsed ? 'justify-center px-0' : 'justify-between gap-2 px-2.5',
                   )}
                 >
-                  <span className="shrink-0 [&_svg]:size-4">{p.icon}</span>
-                  {!collapsed && <span className="truncate">{p.title}</span>}
-                </Link>
-              ))}
-            </nav>
-
-            {/* Compact Jump History (Zero Redundant Create Buttons) */}
-            {!collapsed ? (
-              <div className="thin-scrollbar mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-                <section className="mt-4">
-                  <div className="flex h-7 items-center justify-between px-2">
-                    <h2 className="text-[11px] font-medium tracking-wide text-muted-foreground">
-                      {locale === 'en-US' ? 'Recent Canvases' : '最近画布'}
-                    </h2>
-                    <Link
-                      to="/canvas"
-                      className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
-                    >
-                      {locale === 'en-US' ? 'All' : '全部'}
-                    </Link>
-                  </div>
-                  <div className="space-y-0.5">
-                    {!projectsHydrated ? (
-                      <p className="px-2 py-1.5 text-xs text-muted-foreground/60">加载中…</p>
-                    ) : projects.length > 0 ? (
-                      projects.slice(0, RECENT_LIMIT).map((project) => (
-                        <Link
-                          key={project.id}
-                          to={`/canvas/${encodeURIComponent(project.id)}`}
-                          className="flex h-8 items-center gap-2 rounded-md px-2 text-xs text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground"
-                        >
-                          <LayoutGrid className="size-3.5 shrink-0 opacity-55" />
-                          <span className="min-w-0 flex-1 truncate">
-                            {project.title || '未命名画布'}
-                          </span>
-                        </Link>
-                      ))
-                    ) : (
-                      <p className="px-2 py-1.5 text-xs text-muted-foreground/60">
-                        {locale === 'en-US' ? 'No canvases yet' : '暂无画布'}
-                      </p>
-                    )}
-                  </div>
-                </section>
-
-                {sessionsHydrated && sessions.length > 0 ? (
-                  <section className="mt-4">
-                    <div className="flex h-7 items-center justify-between px-2">
-                      <h2 className="text-[11px] font-medium tracking-wide text-muted-foreground">
-                        {locale === 'en-US' ? 'Quick Sessions' : '单品生成记录'}
-                      </h2>
-                      <Link
-                        to="/create/history"
-                        className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
-                      >
-                        {locale === 'en-US' ? 'All' : '全部'}
-                      </Link>
-                    </div>
-                    <div className="space-y-0.5">
-                      {sessions.slice(0, 4).map((session) => (
-                        <Link
-                          key={session.id}
-                          to={`/create?session=${encodeURIComponent(session.id)}`}
-                          className={cn(
-                            'flex h-8 items-center gap-2 rounded-md px-2 text-xs text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground',
-                            session.id === activeSession &&
-                              'bg-foreground/[0.07] font-medium text-foreground',
-                          )}
-                        >
-                          <MessageSquare className="size-3.5 shrink-0 opacity-55" />
-                          <span className="min-w-0 flex-1 truncate">
-                            {session.title || '新会话'}
-                          </span>
-                        </Link>
-                      ))}
-                    </div>
-                  </section>
-                ) : null}
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Search className="size-3.5 shrink-0" />
+                    {!collapsed ? <span className="truncate">搜索 / 分享码</span> : null}
+                  </span>
+                  {!collapsed ? (
+                    <kbd className="shrink-0 rounded bg-foreground/[0.05] px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      ⌘K
+                    </kbd>
+                  ) : null}
+                </button>
               </div>
-            ) : (
-              <div className="flex-1" />
-            )}
 
-            {/* Bottom-Left Avatar, Membership Tier & Credits Popover Menu */}
-            <div className="shrink-0 border-t border-border p-2">
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger asChild>
-                  <button
-                    type="button"
-                    aria-label={locale === 'en-US' ? 'Account menu' : '账户菜单'}
-                    title={
-                      collapsed
-                        ? `${accountName} · ${tierBadgeText(locale, planCode)} · ${fullBalanceText}`
-                        : undefined
-                    }
-                    className={cn(
-                      'w-full cursor-pointer rounded-lg text-left outline-none transition-colors hover:bg-foreground/[0.05] data-[state=open]:bg-foreground/[0.06]',
-                      collapsed
-                        ? 'grid place-items-center py-1.5'
-                        : 'flex items-center justify-between gap-2 px-2.5 py-2',
-                    )}
-                  >
-                    {collapsed ? (
-                      <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background">
-                        {signedIn ? accountName.slice(0, 1).toUpperCase() : 'H'}
-                      </span>
-                    ) : (
-                      <>
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background">
-                            {signedIn ? accountName.slice(0, 1).toUpperCase() : 'H'}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="truncate text-sm font-medium text-foreground">
-                              {signedIn
-                                ? accountName
-                                : locale === 'en-US'
-                                  ? 'Sign in'
-                                  : '未登录'}
-                            </div>
-                            <div className="inline-flex items-center gap-1 truncate text-xs text-muted-foreground">
-                              <Crown className="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
-                              <span className="truncate">{tierBadgeText(locale, planCode)}</span>
+              {/* Single Canonical Account, Membership & Balance Capsule */}
+              <div className="shrink-0 border-t border-border/70 p-2">
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger asChild>
+                    <button
+                      type="button"
+                      aria-label={locale === 'en-US' ? 'Account menu' : '账户菜单'}
+                      title={
+                        collapsed
+                          ? `${accountName} · ${tierBadgeText(locale, planCode)} · ${fullBalanceText}`
+                          : undefined
+                      }
+                      className={cn(
+                        'w-full cursor-pointer rounded-lg text-left outline-none transition-colors hover:bg-foreground/[0.05] data-[state=open]:bg-foreground/[0.06]',
+                        collapsed
+                          ? 'grid place-items-center py-1.5'
+                          : 'flex items-center justify-between gap-2 px-2.5 py-2',
+                      )}
+                    >
+                      {collapsed ? (
+                        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background">
+                          {signedIn ? accountName.slice(0, 1).toUpperCase() : 'H'}
+                        </span>
+                      ) : (
+                        <>
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-xs font-semibold text-background">
+                              {signedIn ? accountName.slice(0, 1).toUpperCase() : 'H'}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="truncate text-sm font-medium text-foreground">
+                                {signedIn
+                                  ? accountName
+                                  : locale === 'en-US'
+                                    ? 'Sign in'
+                                    : '未登录'}
+                              </div>
+                              <div className="inline-flex items-center gap-1 truncate text-xs text-muted-foreground">
+                                <Crown className="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                                <span className="truncate">
+                                  {tierBadgeText(locale, planCode)}
+                                </span>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-xs font-medium tabular-nums text-foreground">
-                          {billingDisplay.mode === 'credits' ? (
-                            <Zap className="size-3 text-amber-600 dark:text-amber-400" />
-                          ) : null}
-                          {compactBalanceText}
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-xs font-medium tabular-nums text-foreground">
+                            {billingDisplay.mode === 'credits' ? (
+                              <Zap className="size-3 text-amber-600 dark:text-amber-400" />
+                            ) : null}
+                            {compactBalanceText}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  </DropdownMenu.Trigger>
+
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content
+                      side={collapsed ? 'right' : 'top'}
+                      align={collapsed ? 'end' : 'start'}
+                      sideOffset={10}
+                      className="workbench-dialog z-[1150] w-52 rounded-2xl border border-border/70 bg-(--workbench-elevated-panel) p-2 text-(--workbench-elevated-text) shadow-[0_8px_30px_rgb(0,0,0,0.12)] outline-none dark:shadow-[0_12px_36px_rgb(0,0,0,0.45)]"
+                    >
+                      <DropdownMenu.Item
+                        onSelect={() => setModalOpen(true, 'plans')}
+                        className="flex cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm outline-none transition-colors data-highlighted:bg-foreground/[0.06]"
+                      >
+                        <Crown className="size-[18px] text-muted-foreground" />
+                        <span>{locale === 'en-US' ? 'Membership' : '会员与算力充值'}</span>
+                      </DropdownMenu.Item>
+
+                      <DropdownMenu.Item
+                        onSelect={() => openConfigDialog(false)}
+                        className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm outline-none transition-colors data-highlighted:bg-foreground/[0.06]"
+                      >
+                        <span className="inline-flex items-center gap-3">
+                          <Settings className="size-[18px] text-muted-foreground" />
+                          <span>{locale === 'en-US' ? 'Settings' : '设置'}</span>
                         </span>
-                      </>
-                    )}
-                  </button>
-                </DropdownMenu.Trigger>
+                        <span className="text-xs text-muted-foreground">Ctrl+,</span>
+                      </DropdownMenu.Item>
 
-                <DropdownMenu.Portal>
-                  <DropdownMenu.Content
-                    side={collapsed ? 'right' : 'top'}
-                    align={collapsed ? 'end' : 'start'}
-                    sideOffset={10}
-                    className="workbench-dialog z-[1150] w-52 rounded-2xl border border-border/70 bg-(--workbench-elevated-panel) p-2 text-(--workbench-elevated-text) shadow-[0_8px_30px_rgb(0,0,0,0.12)] outline-none dark:shadow-[0_12px_36px_rgb(0,0,0,0.45)]"
-                  >
-                    <DropdownMenu.Item
-                      onSelect={() => openConfigDialog(false)}
-                      className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm outline-none transition-colors data-highlighted:bg-foreground/[0.06]"
-                    >
-                      <span className="inline-flex items-center gap-3">
-                        <Settings className="size-[18px] text-muted-foreground" />
-                        <span>{locale === 'en-US' ? 'Settings' : '设置'}</span>
-                      </span>
-                      <span className="text-xs text-muted-foreground">Ctrl + ,</span>
-                    </DropdownMenu.Item>
-
-                    <DropdownMenu.Item
-                      onSelect={() => setModalOpen(true, 'plans')}
-                      className="flex cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm outline-none transition-colors data-highlighted:bg-foreground/[0.06]"
-                    >
-                      <Crown className="size-[18px] text-muted-foreground" />
-                      <span>{locale === 'en-US' ? 'Membership' : '会员中心'}</span>
-                    </DropdownMenu.Item>
-
-                    <DropdownMenu.Item
-                      onSelect={() => void toggleLocale()}
-                      className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm outline-none transition-colors data-highlighted:bg-foreground/[0.06]"
-                    >
-                      <span className="inline-flex items-center gap-3">
-                        <Globe className="size-[18px] text-muted-foreground" />
-                        <span>{locale === 'en-US' ? 'Language' : '语言切换'}</span>
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {locale === 'zh-CN' ? '中文' : 'EN'}
-                      </span>
-                    </DropdownMenu.Item>
-
-                    {signedIn ? (
                       <DropdownMenu.Item
                         onSelect={() => {
-                          void logout().then(() => toast.success('已退出登录'));
+                          setUpdateOpen(true);
+                          if (!updateStatus || updateStatus.state === 'idle' || updateStatus.state === 'error') {
+                            void haloLocalApi<HaloRendererUpdateStatus>('/api/halo/update/status?check=1')
+                              .then((next) => setUpdateStatus(next))
+                              .catch(() => {});
+                          }
                         }}
-                        className="flex cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm outline-none transition-colors data-highlighted:bg-foreground/[0.06]"
+                        className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm outline-none transition-colors data-highlighted:bg-foreground/[0.06]"
                       >
-                        <LogOut className="size-[18px] text-muted-foreground" />
-                        <span>{locale === 'en-US' ? 'Sign Out' : '退出登录'}</span>
+                        <span className="inline-flex items-center gap-3">
+                          <RefreshCw className="size-[18px] text-muted-foreground" />
+                          <span>{locale === 'en-US' ? 'Check Updates' : '检查版本更新'}</span>
+                        </span>
+                        {updateStatus?.hasUpdate ? (
+                          <span className="inline-flex items-center rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                            v{updateStatus.latestRelease?.version}
+                          </span>
+                        ) : null}
                       </DropdownMenu.Item>
-                    ) : (
+
                       <DropdownMenu.Item
-                        onSelect={() => setModalOpen(true, 'account')}
-                        className="flex cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm outline-none transition-colors data-highlighted:bg-foreground/[0.06]"
+                        onSelect={() => void toggleLocale()}
+                        className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm outline-none transition-colors data-highlighted:bg-foreground/[0.06]"
                       >
-                        <LogIn className="size-[18px] text-muted-foreground" />
-                        <span>{locale === 'en-US' ? 'Sign In' : '登录账号'}</span>
+                        <span className="inline-flex items-center gap-3">
+                          <Globe className="size-[18px] text-muted-foreground" />
+                          <span>{locale === 'en-US' ? 'Language' : '语言切换'}</span>
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {locale === 'zh-CN' ? '中文' : 'EN'}
+                        </span>
                       </DropdownMenu.Item>
-                    )}
-                  </DropdownMenu.Content>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Root>
-            </div>
-          </aside>
-        )}
 
-        {/* Main Workspace Column — Fused Frameless Titlebar + Minimal Top-Right Actions + Window Controls */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {!inCanvas ? (
-            <header
-              style={DRAG_REGION_STYLE}
-              className="flex h-11 shrink-0 select-none items-center justify-between gap-3 border-b border-border bg-background/90 pl-4 pr-0 backdrop-blur-xl"
-            >
-              <div className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
-                {activeTitle}
+                      {signedIn ? (
+                        <DropdownMenu.Item
+                          onSelect={() => {
+                            void logout().then(() => toast.success('已退出登录'));
+                          }}
+                          className="flex cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm outline-none transition-colors data-highlighted:bg-foreground/[0.06]"
+                        >
+                          <LogOut className="size-[18px] text-muted-foreground" />
+                          <span>{locale === 'en-US' ? 'Sign Out' : '退出登录'}</span>
+                        </DropdownMenu.Item>
+                      ) : (
+                        <DropdownMenu.Item
+                          onSelect={() => setModalOpen(true, 'account')}
+                          className="flex cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm outline-none transition-colors data-highlighted:bg-foreground/[0.06]"
+                        >
+                          <LogIn className="size-[18px] text-muted-foreground" />
+                          <span>{locale === 'en-US' ? 'Sign In' : '登录账号'}</span>
+                        </DropdownMenu.Item>
+                      )}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
               </div>
-              <div className="flex shrink-0 items-center" style={NO_DRAG_REGION_STYLE}>
-                <div className="flex items-center gap-1 pr-2">
-                  <button
-                    type="button"
-                    onClick={() => setModalOpen(true, 'packs')}
-                    title={locale === 'en-US' ? 'Compute balance & membership' : '算力余额与会员中心'}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-foreground/[0.03] px-2.5 text-xs font-medium tabular-nums text-foreground transition-colors hover:border-foreground/25 hover:bg-foreground/[0.06]"
-                  >
-                    {billingDisplay.mode === 'credits' ? (
-                      <Zap className="size-3 text-amber-600 dark:text-amber-400" />
-                    ) : null}
-                    <span>{compactBalanceText}</span>
-                    <span className="text-muted-foreground/50">·</span>
-                    <span className="text-muted-foreground">{tierBadgeText(locale, planCode)}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-label={locale === 'en-US' ? 'Toggle appearance' : '切换明暗主题'}
-                    title={locale === 'en-US' ? 'Toggle appearance' : '切换明暗主题'}
-                    onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                    className="grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-                  >
-                    {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-label={locale === 'en-US' ? 'Settings' : '打开设置'}
-                    title={locale === 'en-US' ? 'Settings (Ctrl+,)' : '设置 (Ctrl+,)'}
-                    onClick={() => openConfigDialog(false)}
-                    className="grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-                  >
-                    <Settings className="size-4" />
-                  </button>
-
-                  <UserStatusActions showConfig={false} />
-                </div>
-                {hasDesktopWindowControls && !winState.isFullScreen ? (
-                  <HaloWindowControls
-                    isMaximized={winState.isMaximized}
-                    onStateChange={setWinState}
-                  />
-                ) : null}
-              </div>
-            </header>
-          ) : hasDesktopWindowControls && !winState.isFullScreen ? (
-            <header
-              style={DRAG_REGION_STYLE}
-              className="flex h-8 shrink-0 select-none items-center justify-between border-b border-border bg-background/95 pl-3.5 pr-0 text-xs text-muted-foreground"
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <HaloLogoMark size={15} />
-                <span className="font-medium text-foreground">
-                  {locale === 'en-US' ? 'HaloCanvas' : '哈喽画布'}
-                </span>
-                <span className="opacity-40">/</span>
-                <span className="truncate">{activeCanvasTitle}</span>
-              </div>
-              <HaloWindowControls
-                compact
-                isMaximized={winState.isMaximized}
-                onStateChange={setWinState}
-              />
-            </header>
+            </aside>
           ) : null}
 
-          <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
+          {/* Main Workspace Column — Borderless Top Utility Strip matching upstream AppTopBar */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {!inCanvas ? (
+              <header
+                style={DRAG_REGION_STYLE}
+                className="flex h-10 shrink-0 select-none items-center justify-end pl-4 pr-0"
+              >
+                <div className="flex shrink-0 items-center" style={NO_DRAG_REGION_STYLE}>
+                  <div className="flex items-center gap-1 pr-2">
+                    {updateStatus?.hasUpdate ? (
+                      <button
+                        type="button"
+                        onClick={() => setUpdateOpen(true)}
+                        className="mr-1 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border bg-foreground/[0.04] px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.08]"
+                      >
+                        <ArrowUpCircle className="size-3.5 text-amber-600 dark:text-amber-400" />
+                        <span>
+                          {locale === 'en-US'
+                            ? `Update v${updateStatus.latestRelease?.version}`
+                            : `发现新版本 v${updateStatus.latestRelease?.version}`}
+                        </span>
+                      </button>
+                    ) : null}
+
+                    <button
+                      type="button"
+                      aria-label={locale === 'en-US' ? 'Toggle appearance' : '切换明暗主题'}
+                      title={locale === 'en-US' ? 'Toggle appearance' : '切换明暗主题'}
+                      onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+                      className="grid size-7 cursor-pointer place-items-center rounded-md text-stone-600 transition-colors hover:bg-black/5 hover:text-stone-950 dark:text-stone-300 dark:hover:bg-white/10 dark:hover:text-white"
+                    >
+                      {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-label={locale === 'en-US' ? 'Settings' : '打开设置'}
+                      title={locale === 'en-US' ? 'Settings (Ctrl+,)' : '设置 (Ctrl+,)'}
+                      onClick={() => openConfigDialog(false)}
+                      className="grid size-7 cursor-pointer place-items-center rounded-md text-stone-600 transition-colors hover:bg-black/5 hover:text-stone-950 dark:text-stone-300 dark:hover:bg-white/10 dark:hover:text-white"
+                    >
+                      <Settings className="size-4" />
+                    </button>
+
+                    <UserStatusActions showConfig={false} />
+                  </div>
+                  {hasDesktopWindowControls && !winState.isFullScreen ? (
+                    <HaloWindowControls
+                      borderless
+                      isMaximized={winState.isMaximized}
+                      onStateChange={setWinState}
+                    />
+                  ) : null}
+                </div>
+              </header>
+            ) : null}
+
+            <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
+          </div>
+
+          <AgentPanel />
         </div>
 
         <StorageNotice>{(noticeOpen) => <AppConfigModal noticeOpen={noticeOpen} />}</StorageNotice>
+        <HaloExportShareGlobalModal />
+        <HaloQuickJumpModal open={quickJumpOpen} onOpenChange={setQuickJumpOpen} />
+        <HaloUpdateModal
+          open={updateOpen}
+          locale={locale}
+          status={updateStatus}
+          onStatusChange={setUpdateStatus}
+          onOpenChange={setUpdateOpen}
+        />
         <CanvasMcpBridge />
-        <AgentPanel />
       </div>
     </NavigationCatalogContext.Provider>
   );

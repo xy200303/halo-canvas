@@ -1,12 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Dialog, Tabs } from 'radix-ui';
 import {
   ArrowUpRight,
   Check,
   Crown,
+  Download,
+  FileText,
   Laptop,
   Lock,
   LogOut,
+  ReceiptText,
   ShieldCheck,
   Sparkles,
   UserRound,
@@ -25,6 +28,7 @@ import {
   toDecimal,
 } from '../../../shared/billingDisplay';
 import { haloT, type HaloLocale } from '../../../shared/i18n';
+import { HaloPaymentCheckoutModal } from './HaloPaymentCheckoutModal';
 import { type HaloCommercialTab, useHaloCommercialStore } from './useHaloCommercialStore';
 
 function tierLabel(locale: HaloLocale, planCode: string): string {
@@ -101,16 +105,34 @@ export function HaloCommercialModal() {
   const fetchQuote = useHaloCommercialStore((s) => s.fetchQuote);
   const purchase = useHaloCommercialStore((s) => s.purchase);
   const redeem = useHaloCommercialStore((s) => s.redeem);
+  const orders = useHaloCommercialStore((s) => s.orders);
+  const invoices = useHaloCommercialStore((s) => s.invoices);
+  const loadOrdersAndInvoices = useHaloCommercialStore((s) => s.loadOrdersAndInvoices);
+  const openExistingOrderCheckout = useHaloCommercialStore((s) => s.openExistingOrderCheckout);
+  const cancelCheckoutOrder = useHaloCommercialStore((s) => s.cancelCheckoutOrder);
+  const requestInvoice = useHaloCommercialStore((s) => s.requestInvoice);
 
   const openConfigDialog = useConfigStore((s) => s.openConfigDialog);
 
   const [redeemInput, setRedeemInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [invoiceOrderNo, setInvoiceOrderNo] = useState<string>('');
+  const [invoiceTitleType, setInvoiceTitleType] = useState<'personal' | 'company'>('company');
+  const [invoiceTitleName, setInvoiceTitleName] = useState('');
+  const [invoiceTaxNo, setInvoiceTaxNo] = useState('');
+  const [invoiceEmail, setInvoiceEmail] = useState('');
+
+  useEffect(() => {
+    if (open && signedIn && tab === 'orders') {
+      void loadOrdersAndInvoices();
+    }
+  }, [loadOrdersAndInvoices, open, signedIn, tab]);
 
   const navTabs: Array<{ id: HaloCommercialTab; title: string; icon: typeof Crown }> = [
     { id: 'plans', title: haloT(locale, 'modal.tabPlans'), icon: Crown },
     { id: 'packs', title: haloT(locale, 'modal.tabPacks'), icon: Zap },
     { id: 'benefits', title: haloT(locale, 'modal.tabBenefits'), icon: ShieldCheck },
+    { id: 'orders', title: haloT(locale, 'modal.tabOrders'), icon: ReceiptText },
     { id: 'account', title: haloT(locale, 'modal.tabAccount'), icon: UserRound },
   ];
 
@@ -130,13 +152,13 @@ export function HaloCommercialModal() {
             aria-describedby={undefined}
             className="workbench-dialog relative w-full max-w-[1240px] overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) outline-none"
           >
-            <header className="flex items-center justify-between border-b border-border/60 py-4 pr-3 pl-6">
+            <header className="flex items-center justify-between border-b border-stone-200/80 py-[18px] pr-3 pl-6 dark:border-white/10">
               <Dialog.Title className="m-0 text-base leading-6 font-semibold">
                 {haloT(locale, 'modal.title')}
               </Dialog.Title>
               <Dialog.Close
                 aria-label={locale === 'en-US' ? 'Close' : '关闭'}
-                className="absolute top-3 right-3.5 grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="absolute top-3.5 right-3.5 grid size-8 cursor-pointer place-items-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <X aria-hidden className="size-4" />
               </Dialog.Close>
@@ -144,11 +166,11 @@ export function HaloCommercialModal() {
 
             <Tabs.Root
               orientation="vertical"
-              className="flex h-[min(680px,calc(100dvh-112px))] min-h-0"
+              className="flex h-[min(700px,calc(100dvh-120px))] min-h-0"
               value={currentTabMeta.id}
               onValueChange={(v) => setTab(v as HaloCommercialTab)}
             >
-              <div className="flex w-16 min-h-0 shrink-0 flex-col border-r border-border/60 px-2 py-4 sm:w-44 sm:px-3 sm:py-5">
+              <div className="flex w-16 min-h-0 shrink-0 flex-col border-r border-stone-200/80 px-2 py-4 sm:w-44 sm:px-3 sm:py-5 dark:border-white/10">
                 <Tabs.List
                   aria-label={haloT(locale, 'modal.title')}
                   className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto"
@@ -336,8 +358,11 @@ export function HaloCommercialModal() {
                                   onClick={async () => {
                                     setBusy(true);
                                     try {
-                                      await purchase(isUpgrade ? 'subscription_upgrade' : 'subscription', p.code);
-                                      toast.success(`已开通 ${p.name}`);
+                                      await purchase(
+                                        isUpgrade ? 'subscription_upgrade' : 'subscription',
+                                        p.code,
+                                        p.name,
+                                      );
                                     } catch (err) {
                                       toast.error(err instanceof Error ? err.message : String(err));
                                     } finally {
@@ -493,8 +518,7 @@ export function HaloCommercialModal() {
                                 onClick={async () => {
                                   setBusy(true);
                                   try {
-                                    await purchase('credit_pack', pk.code);
-                                    toast.success(`已充值 ${pk.name}`);
+                                    await purchase('credit_pack', pk.code, pk.name);
                                   } catch (err) {
                                     toast.error(err instanceof Error ? err.message : String(err));
                                   } finally {
@@ -696,6 +720,216 @@ export function HaloCommercialModal() {
                     </div>
                   ) : null}
 
+                  {/* 3.5 订单发票 */}
+                  {currentTabMeta.id === 'orders' ? (
+                    <div className="space-y-5">
+                      {invoiceOrderNo ? (
+                        <section className="rounded-xl border border-foreground/25 bg-foreground/[0.025] p-5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold">
+                              {locale === 'en-US'
+                                ? `Request Invoice · ${invoiceOrderNo}`
+                                : `申请电子发票 · 订单 ${invoiceOrderNo}`}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setInvoiceOrderNo('')}
+                            >
+                              {locale === 'en-US' ? 'Cancel' : '收起'}
+                            </Button>
+                          </div>
+                          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                            <div className="flex gap-2">
+                              {(['company', 'personal'] as const).map((tt) => (
+                                <button
+                                  key={tt}
+                                  type="button"
+                                  onClick={() => setInvoiceTitleType(tt)}
+                                  className={cn(
+                                    'h-9 flex-1 cursor-pointer rounded-lg border text-xs font-medium transition-colors',
+                                    invoiceTitleType === tt
+                                      ? 'border-foreground/40 bg-foreground/[0.08] text-foreground'
+                                      : 'border-border/70 text-muted-foreground hover:text-foreground',
+                                  )}
+                                >
+                                  {tt === 'company'
+                                    ? locale === 'en-US'
+                                      ? 'Company'
+                                      : '企业单位'
+                                    : locale === 'en-US'
+                                      ? 'Personal'
+                                      : '个人抬头'}
+                                </button>
+                              ))}
+                            </div>
+                            <Input
+                              value={invoiceTitleName}
+                              onChange={(e) => setInvoiceTitleName(e.target.value)}
+                              placeholder={
+                                locale === 'en-US'
+                                  ? 'Invoice Title (Company or Full Name)'
+                                  : '发票抬头名称（必填）'
+                              }
+                            />
+                            {invoiceTitleType === 'company' ? (
+                              <Input
+                                value={invoiceTaxNo}
+                                onChange={(e) => setInvoiceTaxNo(e.target.value)}
+                                placeholder={
+                                  locale === 'en-US' ? 'Taxpayer ID / Credit Code' : '纳税人识别号 / 统一社会信用代码'
+                                }
+                              />
+                            ) : null}
+                            <Input
+                              value={invoiceEmail}
+                              onChange={(e) => setInvoiceEmail(e.target.value)}
+                              placeholder={
+                                locale === 'en-US' ? 'Recipient Email for PDF Invoice' : '接收电子发票 PDF 的邮箱（必填）'
+                              }
+                            />
+                          </div>
+                          <div className="mt-4 flex justify-end">
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={busy || !invoiceTitleName.trim() || !invoiceEmail.trim()}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  await requestInvoice({
+                                    order_no: invoiceOrderNo,
+                                    title_type: invoiceTitleType,
+                                    title_name: invoiceTitleName.trim(),
+                                    tax_no: invoiceTitleType === 'company' ? invoiceTaxNo.trim() : '',
+                                    email: invoiceEmail.trim(),
+                                  });
+                                  setInvoiceOrderNo('');
+                                  toast.success(
+                                    locale === 'en-US'
+                                      ? 'Invoice request submitted'
+                                      : '开票申请已提交，开具后将发送至您的邮箱并可在此直接下载',
+                                  );
+                                } catch (err) {
+                                  toast.error(err instanceof Error ? err.message : String(err));
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              {locale === 'en-US' ? 'Submit Invoice Request' : '提交开票申请'}
+                            </Button>
+                          </div>
+                        </section>
+                      ) : null}
+
+                      <section className="rounded-xl border border-border/70 p-5">
+                        <div className="mb-3 flex items-center justify-between">
+                          <span className="text-sm font-semibold">
+                            {locale === 'en-US' ? 'Payment Orders' : '购买订单记录'}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void loadOrdersAndInvoices()}
+                          >
+                            {locale === 'en-US' ? 'Refresh' : '刷新'}
+                          </Button>
+                        </div>
+                        {orders.length === 0 ? (
+                          <p className="py-6 text-center text-xs text-muted-foreground">
+                            {locale === 'en-US' ? 'No orders yet.' : '暂无购买订单记录'}
+                          </p>
+                        ) : (
+                          <div className="divide-y divide-border/60">
+                            {orders.map((ord) => {
+                              const matchedInv = invoices.find((inv) => inv.order_no === ord.order_no);
+                              return (
+                                <div
+                                  key={ord.order_no}
+                                  className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
+                                >
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-medium text-foreground">{ord.target_id}</span>
+                                      <span className="rounded bg-foreground/[0.06] px-2 py-0.5 text-[11px] text-muted-foreground">
+                                        {ord.status === 'paid'
+                                          ? '已支付'
+                                          : ord.status === 'pending'
+                                            ? '待扫码支付'
+                                            : ord.status === 'refunded'
+                                              ? '已退款'
+                                              : '已关闭'}
+                                      </span>
+                                    </div>
+                                    <div className="font-mono text-[11px] text-muted-foreground">
+                                      {`${ord.order_no} · ${new Date(ord.created_at).toLocaleString()}`}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-2.5">
+                                    <span className="text-sm font-semibold tabular-nums">
+                                      {formatCashYuan(ord.payable_yuan, { minDecimals: 2 })}
+                                    </span>
+                                    {ord.status === 'pending' ? (
+                                      <>
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          onClick={() => void openExistingOrderCheckout(ord)}
+                                        >
+                                          {locale === 'en-US' ? 'Pay Now' : '继续支付'}
+                                        </Button>
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => void cancelCheckoutOrder(ord.order_no)}
+                                        >
+                                          {locale === 'en-US' ? 'Cancel' : '取消'}
+                                        </Button>
+                                      </>
+                                    ) : null}
+                                    {ord.status === 'paid' && !matchedInv ? (
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => setInvoiceOrderNo(ord.order_no)}
+                                      >
+                                        <FileText className="size-3.5" />
+                                        <span>{locale === 'en-US' ? 'Request Invoice' : '申请发票'}</span>
+                                      </Button>
+                                    ) : null}
+                                    {matchedInv ? (
+                                      matchedInv.status === 'issued' && matchedInv.pdf_download_url ? (
+                                        <a
+                                          href={matchedInv.pdf_download_url}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 px-3 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.06]"
+                                        >
+                                          <Download className="size-3.5" />
+                                          <span>{locale === 'en-US' ? 'Download PDF' : '下载发票 PDF'}</span>
+                                        </a>
+                                      ) : (
+                                        <span className="text-muted-foreground">
+                                          {matchedInv.status === 'issued' ? '发票已开具' : '开票审核中'}
+                                        </span>
+                                      )
+                                    ) : null}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </section>
+                    </div>
+                  ) : null}
+
                   {/* 4. 账号设备 */}
                   {currentTabMeta.id === 'account' ? (
                     <div className="space-y-6">
@@ -767,6 +1001,7 @@ export function HaloCommercialModal() {
           </Dialog.Content>
         </Dialog.Overlay>
       </Dialog.Portal>
+      <HaloPaymentCheckoutModal />
     </Dialog.Root>
   );
 }

@@ -47,6 +47,11 @@ const (
 	CodeModelTierRequired        = "MODEL_TIER_REQUIRED"
 	CodeModerationBlocked        = "MODERATION_BLOCKED"
 	CodePresignLimitExceeded     = "PRESIGN_LIMIT_EXCEEDED"
+	CodeCommunityShareNotFound   = "COMMUNITY_SHARE_NOT_FOUND"
+	CodeCommunityCommentEmpty    = "COMMUNITY_COMMENT_EMPTY"
+	CodePaymentChannelUnconfig   = "PAYMENT_CHANNEL_UNCONFIGURED"
+	CodePaymentGatewayError      = "PAYMENT_GATEWAY_ERROR"
+	CodePaymentMockDisabled      = "PAYMENT_MOCK_DISABLED"
 )
 
 type AppError struct {

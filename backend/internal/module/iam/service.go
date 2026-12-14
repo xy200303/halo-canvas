@@ -20,8 +20,10 @@ import (
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/crypto"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/i18n"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/redisx"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/sms"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 var validPhoneRegexp = regexp.MustCompile(`^(1\d{10}|\+[1-9]\d{6,14})$`)
@@ -192,6 +194,8 @@ type wechatScanSession struct {
 
 type Service struct {
 	mu                sync.RWMutex
+	db                *gorm.DB
+	redis             *redisx.Client
 	cfg               config.Config
 	smsSender         *sms.Sender
 	otpStore          *sms.OTPStore
@@ -284,6 +288,13 @@ func (s *Service) SetWeChatAPIBaseForTest(baseURL string) {
 	s.wechatAPIBase = strings.TrimRight(baseURL, "/")
 }
 
+func (s *Service) AttachRedis(cli *redisx.Client) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.redis = cli
+	s.otpStore.AttachRedis(cli)
+}
+
 func maskAppID(raw string) string {
 	v := strings.TrimSpace(raw)
 	if v == "" {
@@ -337,6 +348,7 @@ func (s *Service) UpdateAdminAuthSettings(_ context.Context, in UpdateAuthSettin
 	s.mu.Lock()
 	if in.RegisterEnabled != nil {
 		s.registerEnabled = *in.RegisterEnabled
+		s.persistRegisterSettingLocked()
 	}
 	s.mu.Unlock()
 	return s.GetAdminAuthSettings(context.Background())
@@ -376,6 +388,7 @@ func (s *Service) BootstrapAccounts(_ context.Context, in BootstrapInput) (*Admi
 		passwordHash: string(adminHash),
 	}
 	s.admins[adminPhone] = adm
+	s.persistAdminLocked(adm)
 	if _, exists := s.users[adminPhone]; !exists {
 		s.users[adminPhone] = &User{
 			Phone:           adm.Phone,
@@ -386,6 +399,7 @@ func (s *Service) BootstrapAccounts(_ context.Context, in BootstrapInput) (*Admi
 			CreatedAt:       adm.CreatedAt,
 			passwordHash:    adm.passwordHash,
 		}
+		s.persistUserLocked(s.users[adminPhone])
 	}
 
 	if userPhone := strings.TrimSpace(in.InitUserPhone); IsValidPhone(userPhone) && len(strings.TrimSpace(in.InitUserPassword)) >= 6 {
@@ -404,6 +418,7 @@ func (s *Service) BootstrapAccounts(_ context.Context, in BootstrapInput) (*Admi
 				CreatedAt:       time.Now(),
 				passwordHash:    string(uHash),
 			}
+			s.persistUserLocked(s.users[userPhone])
 		}
 	}
 
@@ -438,6 +453,7 @@ func (s *Service) LoginByPassword(_ context.Context, phone, password, locale str
 				passwordHash:    adm.passwordHash,
 			}
 			s.users[phone] = u
+			s.persistUserLocked(u)
 			return s.issueUserTokenLocked(u)
 		}
 		return nil, errs.New(errs.CodeInvalidCredentials, http.StatusUnauthorized, nil)
@@ -455,6 +471,7 @@ func (s *Service) LoginByPassword(_ context.Context, phone, password, locale str
 	}
 	if locale != "" {
 		u.PreferredLocale = i18n.NormalizeLocale(locale)
+		s.persistUserLocked(u)
 	}
 	return s.issueUserTokenLocked(u)
 }
@@ -518,6 +535,7 @@ func (s *Service) RegisterByPhone(_ context.Context, in RegisterInput) (*AuthRes
 		passwordHash:    string(hash),
 	}
 	s.users[phone] = u
+	s.persistUserLocked(u)
 	res, err := s.issueUserTokenLocked(u)
 	if err != nil {
 		return nil, err
@@ -598,6 +616,7 @@ func (s *Service) LoginBySMS(_ context.Context, phone, code, locale string) (*Au
 			CreatedAt:       time.Now(),
 		}
 		s.users[phone] = u
+		s.persistUserLocked(u)
 		createdNew = true
 	} else if u.Status != "active" {
 		return nil, errs.Forbidden(errs.CodeAccountDisabled)
@@ -632,6 +651,10 @@ func (s *Service) BuildWeChatQRCode(_ context.Context, fallbackRedirectURI strin
 	state := "wcs_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:20]
 	s.wechatStates[state] = time.Now().Add(5 * time.Minute)
 	delete(s.wechatScanResults, state)
+	if s.redis != nil && s.redis.Enabled() {
+		_ = s.redis.Set("halocanvas:wxstate:"+state, "pending", 5*time.Minute)
+		_ = s.redis.Del("halocanvas:wxscan:" + state)
+	}
 
 	if !wxConfigured {
 		return &WeChatQRCode{
@@ -692,6 +715,15 @@ func (s *Service) HandleWeChatCallback(_ context.Context, code, state, loginType
 	} else {
 		exp, ok := s.wechatStates[state]
 		delete(s.wechatStates, state)
+		if (!ok || time.Now().After(exp)) && s.redis != nil && s.redis.Enabled() {
+			if _, rOK, rErr := s.redis.Get("halocanvas:wxstate:" + state); rErr == nil && rOK {
+				ok = true
+				exp = time.Now().Add(time.Minute)
+			}
+		}
+		if s.redis != nil && s.redis.Enabled() {
+			_ = s.redis.Del("halocanvas:wxstate:" + state)
+		}
 		if !ok || time.Now().After(exp) {
 			s.mu.Unlock()
 			return nil, errs.New(errs.CodeWeChatStateExpired, http.StatusBadRequest, nil)
@@ -790,11 +822,17 @@ func (s *Service) HandleWeChatCallback(_ context.Context, code, state, loginType
 	}
 
 	ticket := "wbt_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:24]
-	s.wechatBindTickets[ticket] = wechatBindTicket{
+	tkEntry := wechatBindTicket{
 		OpenID:    wxTok.OpenID,
 		UnionID:   wxTok.UnionID,
 		Nickname:  nickname,
 		ExpiresAt: time.Now().Add(10 * time.Minute),
+	}
+	s.wechatBindTickets[ticket] = tkEntry
+	if s.redis != nil && s.redis.Enabled() {
+		if b, err := json.Marshal(tkEntry); err == nil {
+			_ = s.redis.Set("halocanvas:wxticket:"+ticket, string(b), 10*time.Minute)
+		}
 	}
 	res := &WeChatCallbackResult{
 		Bound:      false,
@@ -965,6 +1003,7 @@ func (s *Service) BindWeChatPhone(_ context.Context, in WeChatBindInput) (*AuthR
 			u.WeChatUnionID = tk.UnionID
 		}
 		u.WeChatBound = true
+		s.persistUserLocked(u)
 		res, err := s.issueUserTokenLocked(u)
 		if err != nil {
 			return nil, err
@@ -1017,6 +1056,7 @@ func (s *Service) BindWeChatPhone(_ context.Context, in WeChatBindInput) (*AuthR
 		u.WeChatUnionID = tk.UnionID
 	}
 	u.WeChatBound = true
+	s.persistUserLocked(u)
 	res, err := s.issueUserTokenLocked(u)
 	if err != nil {
 		return nil, err
@@ -1095,6 +1135,7 @@ func (s *Service) UpdateLocale(_ context.Context, phone, locale string) (*User, 
 		return nil, errs.NotFound()
 	}
 	u.PreferredLocale = i18n.NormalizeLocale(locale)
+	s.persistUserLocked(u)
 	cp := *u
 	return &cp, nil
 }
@@ -1149,6 +1190,7 @@ func (s *Service) CreateUserAdmin(_ context.Context, phone, password, nickname s
 		passwordHash:    string(hash),
 	}
 	s.users[phone] = u
+	s.persistUserLocked(u)
 	cp := *u
 	return &cp, nil
 }
@@ -1174,9 +1216,11 @@ func (s *Service) ResetUserPasswordAdmin(_ context.Context, phone, newPassword s
 	}
 	if exists {
 		u.passwordHash = string(hash)
+		s.persistUserLocked(u)
 	}
 	if admExists {
 		adm.passwordHash = string(hash)
+		s.persistAdminLocked(adm)
 	}
 	return nil
 }
@@ -1232,6 +1276,7 @@ func (s *Service) CreateAdminAccount(_ context.Context, phone, password, name, r
 		passwordHash: string(hash),
 	}
 	s.admins[phone] = adm
+	s.persistAdminLocked(adm)
 	if _, uExists := s.users[phone]; !uExists {
 		s.users[phone] = &User{
 			Phone:           adm.Phone,
@@ -1242,6 +1287,7 @@ func (s *Service) CreateAdminAccount(_ context.Context, phone, password, name, r
 			CreatedAt:       adm.CreatedAt,
 			passwordHash:    adm.passwordHash,
 		}
+		s.persistUserLocked(s.users[phone])
 	}
 	cp := *adm
 	return &cp, nil
@@ -1250,6 +1296,16 @@ func (s *Service) CreateAdminAccount(_ context.Context, phone, password, name, r
 func (s *Service) popWeChatTicketLocked(ticket string, now time.Time) (wechatBindTicket, bool) {
 	tk, ok := s.wechatBindTickets[ticket]
 	delete(s.wechatBindTickets, ticket)
+	if (!ok || now.After(tk.ExpiresAt)) && s.redis != nil && s.redis.Enabled() {
+		if raw, rOK, rErr := s.redis.Get("halocanvas:wxticket:" + ticket); rErr == nil && rOK && raw != "" {
+			if json.Unmarshal([]byte(raw), &tk) == nil {
+				ok = true
+			}
+		}
+	}
+	if s.redis != nil && s.redis.Enabled() {
+		_ = s.redis.Del("halocanvas:wxticket:" + ticket)
+	}
 	if !ok || now.After(tk.ExpiresAt) || tk.OpenID == "" {
 		return wechatBindTicket{}, false
 	}

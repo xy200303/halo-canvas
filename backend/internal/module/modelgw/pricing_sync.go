@@ -520,10 +520,12 @@ func (s *Service) UpdatePricingSyncConfig(_ context.Context, in PricingSyncConfi
 				mult := s.pricingCfg.MultiplierForModality(m.MediaType)
 				m.PricingRule = ApplyMultiplierToRule(m.PricingRule, mult)
 				m.PriceUpdatedAt = &now
+				s.persistModelLocked(m)
 				updated++
 			}
 		}
 	}
+	s.persistPricingSyncConfigLocked()
 	return s.pricingCfg, updated, nil
 }
 
@@ -1141,6 +1143,7 @@ func (s *Service) ApplyPublicPriceSync(_ context.Context, selectedModelKeys []st
 			m.FollowDefaultMultiplier = true
 		}
 		m.PriceUpdatedAt = &now
+		s.persistModelLocked(m)
 		updatedCount++
 		if !slices.Contains(sourcesUsed, b.Source) {
 			sourcesUsed = append(sourcesUsed, b.Source)
@@ -1155,6 +1158,7 @@ func (s *Service) ApplyPublicPriceSync(_ context.Context, selectedModelKeys []st
 	s.pricingCfg.LastSyncedAt = &now
 	s.pricingCfg.LastSyncedCount = updatedCount
 	s.pricingCfg.LastSyncMessage = msg
+	s.persistPricingSyncConfigLocked()
 
 	return &PricingSyncResult{
 		UpdatedModels:    updatedCount,

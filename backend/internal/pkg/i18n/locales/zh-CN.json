@@ -43,5 +43,10 @@
   "REDEEM_CODE_INVALID": "兑换码无效、已过期或已被使用",
   "MODEL_TIER_REQUIRED": "模型或规格 {model} 为会员专属（需等级 >= {min_tier}），请升级会员解锁",
   "MODERATION_BLOCKED": "提交内容触发合规安全策略，未扣除任何算力费用",
-  "PRESIGN_LIMIT_EXCEEDED": "上传文件格式或大小超出安全限制（上限 {max_mb} MB）"
+  "PRESIGN_LIMIT_EXCEEDED": "上传文件格式或大小超出安全限制（上限 {max_mb} MB）",
+  "COMMUNITY_SHARE_NOT_FOUND": "未找到对应的共享画布或分享口令已失效",
+  "COMMUNITY_COMMENT_EMPTY": "评论内容不能为空且不能超过 500 字",
+  "PAYMENT_CHANNEL_UNCONFIGURED": "支付渠道（{channel}）尚未配置真实商户收款密钥，请在后端配置支付宝当面付或微信收单凭据",
+  "PAYMENT_GATEWAY_ERROR": "上游支付网关请求失败，请核对应用密钥或签约状态后重试",
+  "PAYMENT_MOCK_DISABLED": "系统已全局禁止模拟支付，请通过真实支付网关完成扫码收款"
 }

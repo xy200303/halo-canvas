@@ -17,6 +17,7 @@ import (
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/i18n"
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 )
 
 type redeemRecord struct {
@@ -34,6 +35,8 @@ type redeemRecord struct {
 
 type Service struct {
 	mu            sync.Mutex
+	db            *gorm.DB
+	activeTx      *gorm.DB
 	signer        *crypto.EntitlementSigner
 	nowFn         func() time.Time
 	plans         map[string]*Plan
@@ -238,11 +241,19 @@ func (s *Service) settleUserLocked(userID string, now time.Time) (*Subscription,
 					sub.ID,
 					"30-day rolling balance grant",
 				)
+				if s.activeTx == nil && s.db != nil {
+					_ = s.persistWalletWithTxLocked(nil, w)
+					_ = s.persistLedgerEntryWithTxLocked(nil, &s.ledger[len(s.ledger)-1])
+				}
 			}
 			if sub.Status != "active" {
+				s.persistSubscriptionWithTxLocked(nil, sub)
 				delete(s.activeSubs, userID)
 				sub = nil
 			} else {
+				if cyclesIssued > 0 {
+					s.persistSubscriptionWithTxLocked(nil, sub)
+				}
 				return sub, *p
 			}
 		}
@@ -360,6 +371,7 @@ func (s *Service) UpsertPlan(_ context.Context, plan Plan) (Plan, error) {
 	}
 	cp := plan
 	s.plans[cp.Code] = &cp
+	s.persistPlanWithTxLocked(nil, &cp)
 	return cp, nil
 }
 
@@ -401,6 +413,7 @@ func (s *Service) UpsertCreditPack(_ context.Context, pack CreditPack) (CreditPa
 	}
 	cp := pack
 	s.packs[cp.Code] = &cp
+	s.persistPackWithTxLocked(nil, &cp)
 	return cp, nil
 }
 
@@ -451,11 +464,13 @@ func (s *Service) IssueEntitlement(_ context.Context, userID, deviceFP, deviceNa
 			LastSeenAt:        now,
 		}
 		s.devices[userID] = append(s.devices[userID], rec)
+		s.persistDeviceLocked(rec)
 	} else {
 		matched.LastSeenAt = now
 		if deviceName != "" {
 			matched.DeviceName = deviceName
 		}
+		s.persistDeviceLocked(matched)
 	}
 
 	return s.buildEntitlementBundleLocked(userID, deviceFP, sub, effPlan, now)
@@ -542,10 +557,12 @@ func (s *Service) RebindDevice(_ context.Context, userID, oldDeviceFP, newDevice
 		return nil, errs.NotFound()
 	}
 	targetOld.IsActive = false
+	s.persistDeviceLocked(targetOld)
 	if sub != nil {
 		sub.RebindUsedCount++
+		s.persistSubscriptionWithTxLocked(nil, sub)
 	}
-	s.devices[userID] = append(s.devices[userID], &DeviceRecord{
+	newDev := &DeviceRecord{
 		ID:                uuid.NewString(),
 		UserID:            userID,
 		DeviceFingerprint: newDeviceFP,
@@ -554,11 +571,13 @@ func (s *Service) RebindDevice(_ context.Context, userID, oldDeviceFP, newDevice
 		IsActive:          true,
 		BoundAt:           now,
 		LastSeenAt:        now,
-	})
+	}
+	s.devices[userID] = append(s.devices[userID], newDev)
+	s.persistDeviceLocked(newDev)
 	return s.buildEntitlementBundleLocked(userID, newDeviceFP, sub, effPlan, now)
 }
 
-func (s *Service) ClaimDeviceTrial(_ context.Context, userID, deviceFP, _ string) (*Subscription, error) {
+func (s *Service) ClaimDeviceTrial(_ context.Context, userID, deviceFP, clientIP string) (*Subscription, error) {
 	if strings.TrimSpace(deviceFP) == "" {
 		return nil, errs.BadRequest()
 	}
@@ -568,15 +587,23 @@ func (s *Service) ClaimDeviceTrial(_ context.Context, userID, deviceFP, _ string
 	if _, claimed := s.trialClaims[deviceFP]; claimed {
 		return nil, errs.Conflict(errs.CodeTrialAlreadyClaimed)
 	}
-	now := s.nowFn()
-	currSub, _ := s.settleUserLocked(userID, now)
-	if currSub != nil {
-		return nil, errs.Conflict(errs.CodeSubscriptionHigherTier, map[string]string{"current_plan": currSub.PlanCode})
+	var created *Subscription
+	err := s.withUserWalletTx(userID, func(tx *gorm.DB) error {
+		now := s.nowFn()
+		currSub, _ := s.settleUserLocked(userID, now)
+		if currSub != nil {
+			return errs.Conflict(errs.CodeSubscriptionHigherTier, map[string]string{"current_plan": currSub.PlanCode})
+		}
+		trialPlan := *s.plans["trial_26h"]
+		s.trialClaims[deviceFP] = userID
+		s.persistTrialClaimWithTxLocked(tx, deviceFP, userID, clientIP, now)
+		created = s.activateSubscriptionLocked(userID, trialPlan, "", decimal.Zero, "trial", now)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	trialPlan := *s.plans["trial_26h"]
-	s.trialClaims[deviceFP] = userID
-	sub := s.activateSubscriptionLocked(userID, trialPlan, "", decimal.Zero, "trial", now)
-	cp := *sub
+	cp := *created
 	return &cp, nil
 }
 
@@ -645,9 +672,11 @@ func (s *Service) expireTimedOutPendingOrdersLocked(now time.Time) {
 	for _, ord := range s.orders {
 		if ord.Status == "pending" && !now.Before(ord.ExpiresAt) {
 			ord.Status = "expired"
+			s.persistOrderWithTxLocked(nil, ord)
 			if ord.IsPromo {
 				if p, ok := s.plans[ord.TargetID]; ok && p.PromoReserved > 0 {
 					p.PromoReserved--
+					s.persistPlanWithTxLocked(nil, p)
 				}
 			}
 		}
@@ -698,6 +727,7 @@ func (s *Service) CreateOrder(_ context.Context, userID, orderType, targetCode, 
 			CreatedAt:    now,
 		}
 		s.orders[ord.OrderNo] = ord
+		s.persistOrderWithTxLocked(nil, ord)
 		cp := *ord
 		return &cp, nil
 
@@ -723,6 +753,7 @@ func (s *Service) CreateOrder(_ context.Context, userID, orderType, targetCode, 
 		}
 		if isPromo {
 			plan.PromoReserved++
+			s.persistPlanWithTxLocked(nil, plan)
 		}
 		ord := &Order{
 			ID:           uuid.NewString(),
@@ -740,6 +771,7 @@ func (s *Service) CreateOrder(_ context.Context, userID, orderType, targetCode, 
 			CreatedAt:    now,
 		}
 		s.orders[ord.OrderNo] = ord
+		s.persistOrderWithTxLocked(nil, ord)
 		cp := *ord
 		return &cp, nil
 
@@ -759,15 +791,71 @@ func (s *Service) CancelPendingOrder(_ context.Context, userID, orderNo string) 
 		return nil
 	}
 	ord.Status = "cancelled"
+	s.persistOrderWithTxLocked(nil, ord)
 	if ord.IsPromo {
 		if p, ok := s.plans[ord.TargetID]; ok && p.PromoReserved > 0 {
 			p.PromoReserved--
+			s.persistPlanWithTxLocked(nil, p)
 		}
 	}
 	return nil
 }
 
-func (s *Service) ConfirmOrderPaid(_ context.Context, orderNo, _, _ string) (*Order, error) {
+func (s *Service) GetOrder(_ context.Context, userID, orderNo string, isAdmin bool) (*Order, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireTimedOutPendingOrdersLocked(s.nowFn())
+	ord, ok := s.orders[strings.TrimSpace(orderNo)]
+	if !ok || (!isAdmin && ord.UserID != strings.TrimSpace(userID)) {
+		return nil, errs.NotFound()
+	}
+	cp := *ord
+	return &cp, nil
+}
+
+func (s *Service) ListUserOrders(_ context.Context, userID string) ([]Order, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireTimedOutPendingOrdersLocked(s.nowFn())
+	uid := strings.TrimSpace(userID)
+	out := make([]Order, 0)
+	for _, ord := range s.orders {
+		if ord.UserID == uid {
+			out = append(out, *ord)
+		}
+	}
+	slices.SortFunc(out, func(a, b Order) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	return out, nil
+}
+
+func (s *Service) SetOrderPaymentSession(_ context.Context, orderNo, payChannel, codeURL string) (*Order, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ord, ok := s.orders[strings.TrimSpace(orderNo)]
+	if !ok {
+		return nil, errs.NotFound()
+	}
+	if ord.Status != "pending" {
+		cp := *ord
+		return &cp, nil
+	}
+	ord.PayChannel = strings.TrimSpace(payChannel)
+	ord.CodeURL = strings.TrimSpace(codeURL)
+	s.persistOrderWithTxLocked(nil, ord)
+	cp := *ord
+	return &cp, nil
+}
+
+func (s *Service) SetOrderRefundTx(_ context.Context, orderNo, refundTxID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ord, ok := s.orders[strings.TrimSpace(orderNo)]; ok {
+		ord.RefundTxID = strings.TrimSpace(refundTxID)
+		s.persistOrderWithTxLocked(nil, ord)
+	}
+}
+
+func (s *Service) ConfirmOrderPaid(_ context.Context, orderNo, payChannel, channelTxID string) (*Order, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -783,26 +871,46 @@ func (s *Service) ConfirmOrderPaid(_ context.Context, orderNo, _, _ string) (*Or
 		return nil, errs.BadRequest()
 	}
 
-	now := s.nowFn()
-	ord.Status = "paid"
-	ord.PaidAt = &now
-	w := s.getOrCreateWalletLocked(ord.UserID)
-
-	if ord.OrderType == "credit_pack" {
-		pk := s.packs[ord.TargetID]
-		total := pk.AmountYuan.Add(pk.BonusYuan).Round(6)
-		w.AvailableYuan = w.AvailableYuan.Add(total).Round(6)
-		w.UpdatedAt = now
-		s.appendLedgerLocked(ord.UserID, "order:"+ord.OrderNo, "TOPUP", total, w.AvailableYuan, "order", ord.OrderNo, pk.Name)
-	} else {
-		plan := s.plans[ord.TargetID]
-		if ord.IsPromo {
-			if plan.PromoReserved > 0 {
-				plan.PromoReserved--
-			}
-			plan.PromoSold++
+	err := s.withUserWalletTx(ord.UserID, func(tx *gorm.DB) error {
+		now := s.nowFn()
+		ord.Status = "paid"
+		ord.PaidAt = &now
+		if strings.TrimSpace(payChannel) != "" {
+			ord.PayChannel = strings.TrimSpace(payChannel)
 		}
-		s.activateSubscriptionLocked(ord.UserID, *plan, ord.ID, ord.PayableYuan, "order", now)
+		if strings.TrimSpace(channelTxID) != "" {
+			ord.ChannelTxID = strings.TrimSpace(channelTxID)
+		}
+		w := s.getOrCreateWalletLocked(ord.UserID)
+
+		if ord.OrderType == "credit_pack" {
+			pk := s.packs[ord.TargetID]
+			total := pk.AmountYuan.Add(pk.BonusYuan).Round(6)
+			if w.DebtYuan.GreaterThan(decimal.Zero) {
+				repay := decimal.Min(w.DebtYuan, total)
+				w.DebtYuan = w.DebtYuan.Sub(repay).Round(6)
+				w.AvailableYuan = w.AvailableYuan.Add(total.Sub(repay)).Round(6)
+			} else {
+				w.AvailableYuan = w.AvailableYuan.Add(total).Round(6)
+			}
+			w.UpdatedAt = now
+			s.appendLedgerLocked(ord.UserID, "order:"+ord.OrderNo, "TOPUP", total, w.AvailableYuan, "order", ord.OrderNo, pk.Name)
+		} else {
+			plan := s.plans[ord.TargetID]
+			if ord.IsPromo {
+				if plan.PromoReserved > 0 {
+					plan.PromoReserved--
+				}
+				plan.PromoSold++
+				s.persistPlanWithTxLocked(tx, plan)
+			}
+			s.activateSubscriptionLocked(ord.UserID, *plan, ord.ID, ord.PayableYuan, "order", now)
+		}
+		s.persistOrderWithTxLocked(tx, ord)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	cp := *ord
@@ -814,10 +922,11 @@ func (s *Service) activateSubscriptionLocked(userID string, plan Plan, orderID s
 	newSubID := uuid.NewString()
 
 	// Archive previous active subscription & clear only the unconsumed portion of its current cycle grant (which was converted into proration discount).
-	if prev := s.activeSubs[userID]; prev != nil && prev.Status == "active" {
+	prev := s.activeSubs[userID]
+	if prev != nil && prev.Status == "active" {
 		_, _, unfrozenPrevCycle := s.currentCycleBoundsLocked(prev, now)
 		prev.Status = "upgraded"
-		prev.UpgradedToID = newSubID
+		prev.UpgradedToID = ""
 		prev.NextGrantAt = nil
 		prev.currentCycleGrantYuan = decimal.Zero
 		prev.currentCycleConsumedYuan = decimal.Zero
@@ -829,6 +938,8 @@ func (s *Service) activateSubscriptionLocked(userID string, plan Plan, orderID s
 			w.UpdatedAt = now
 			s.appendLedgerLocked(userID, "upgrade_reset:"+prev.ID, "UPGRADE_RESET", unfrozenPrevCycle.Neg(), w.AvailableYuan, "subscription", prev.ID, "prior tier current cycle grant converted on upgrade")
 		}
+		// Persist status='upgraded' with NULL upgraded_to_id first so idx_subscriptions_single_active is freed before inserting newSubID
+		s.persistSubscriptionWithTxLocked(nil, prev)
 	}
 
 	exp := CalculatePlanExpiry(plan, now)
@@ -882,6 +993,11 @@ func (s *Service) activateSubscriptionLocked(userID string, plan Plan, orderID s
 
 	s.activeSubs[userID] = sub
 	s.allSubs = append(s.allSubs, sub)
+	s.persistSubscriptionWithTxLocked(nil, sub)
+	if prev != nil && prev.Status == "upgraded" && prev.ID != sub.ID {
+		prev.UpgradedToID = newSubID
+		s.persistSubscriptionWithTxLocked(nil, prev)
+	}
 	return sub
 }
 
@@ -893,25 +1009,31 @@ func (s *Service) RefundOrderClawback(_ context.Context, orderNo, reason string)
 	if !ok || ord.Status != "paid" {
 		return errs.NotFound()
 	}
-	now := s.nowFn()
-	ord.Status = "refunded"
-	w := s.getOrCreateWalletLocked(ord.UserID)
+	return s.withUserWalletTx(ord.UserID, func(tx *gorm.DB) error {
+		now := s.nowFn()
+		ord.Status = "refunded"
+		ord.RefundedAt = &now
+		ord.RefundReason = strings.TrimSpace(reason)
+		w := s.getOrCreateWalletLocked(ord.UserID)
 
-	if ord.OrderType == "credit_pack" {
-		pk := s.packs[ord.TargetID]
-		revoke := pk.AmountYuan.Add(pk.BonusYuan).Round(6)
-		deducted, debt := ApplyClawback(w, revoke, now)
-		s.appendLedgerLocked(ord.UserID, "clawback:"+ord.OrderNo, "CLAWBACK", deducted.Add(debt).Neg(), w.AvailableYuan, "order", ord.OrderNo, reason)
-	} else {
-		if sub := s.activeSubs[ord.UserID]; sub != nil && sub.OrderID == ord.ID {
-			sub.Status = "cancelled"
-			sub.NextGrantAt = nil
-			delete(s.activeSubs, ord.UserID)
-			deducted, debt := ApplyClawback(w, sub.TotalGrantedYuan, now)
+		if ord.OrderType == "credit_pack" {
+			pk := s.packs[ord.TargetID]
+			revoke := pk.AmountYuan.Add(pk.BonusYuan).Round(6)
+			deducted, debt := ApplyClawback(w, revoke, now)
 			s.appendLedgerLocked(ord.UserID, "clawback:"+ord.OrderNo, "CLAWBACK", deducted.Add(debt).Neg(), w.AvailableYuan, "order", ord.OrderNo, reason)
+		} else {
+			if sub := s.activeSubs[ord.UserID]; sub != nil && sub.OrderID == ord.ID {
+				sub.Status = "cancelled"
+				sub.NextGrantAt = nil
+				delete(s.activeSubs, ord.UserID)
+				s.persistSubscriptionWithTxLocked(tx, sub)
+				deducted, debt := ApplyClawback(w, sub.TotalGrantedYuan, now)
+				s.appendLedgerLocked(ord.UserID, "clawback:"+ord.OrderNo, "CLAWBACK", deducted.Add(debt).Neg(), w.AvailableYuan, "order", ord.OrderNo, reason)
+			}
 		}
-	}
-	return nil
+		s.persistOrderWithTxLocked(tx, ord)
+		return nil
+	})
 }
 
 func hashRedeemCode(raw string) string {
@@ -930,7 +1052,7 @@ func (s *Service) CreateRedeemBatch(_ context.Context, batchNo, rewardType, plan
 	for i := 0; i < count; i++ {
 		raw := fmt.Sprintf("HALO-%s-%s", strings.ToUpper(batchNo), strings.ToUpper(uuid.NewString()[:8]))
 		h := hashRedeemCode(raw)
-		s.redeems[h] = &redeemRecord{
+		rec := &redeemRecord{
 			ID:         uuid.NewString(),
 			BatchNo:    batchNo,
 			CodeHash:   h,
@@ -942,12 +1064,14 @@ func (s *Service) CreateRedeemBatch(_ context.Context, batchNo, rewardType, plan
 			IsActive:   true,
 			CreatedAt:  s.nowFn(),
 		}
+		s.redeems[h] = rec
+		s.persistRedeemCodeWithTxLocked(nil, rec)
 		codes = append(codes, raw)
 	}
 	return codes, nil
 }
 
-func (s *Service) RedeemCode(_ context.Context, userID, rawCode, _ string) (string, error) {
+func (s *Service) RedeemCode(_ context.Context, userID, rawCode, clientIP string) (string, error) {
 	if strings.TrimSpace(rawCode) == "" {
 		return "", errs.New(errs.CodeRedeemCodeInvalid, http.StatusBadRequest, nil)
 	}
@@ -959,27 +1083,46 @@ func (s *Service) RedeemCode(_ context.Context, userID, rawCode, _ string) (stri
 		return "", errs.New(errs.CodeRedeemCodeInvalid, http.StatusBadRequest, nil)
 	}
 
-	now := s.nowFn()
-	sub, _ := s.settleUserLocked(userID, now)
-	if rec.RewardType == "plan" {
-		plan, exists := s.plans[rec.PlanCode]
-		if !exists {
-			return "", errs.NotFound()
+	var rewardOut string
+	err := s.withUserWalletTx(userID, func(tx *gorm.DB) error {
+		now := s.nowFn()
+		sub, _ := s.settleUserLocked(userID, now)
+		if rec.RewardType == "plan" {
+			plan, exists := s.plans[rec.PlanCode]
+			if !exists {
+				return errs.NotFound()
+			}
+			if sub != nil && sub.TierLevel >= plan.TierLevel {
+				return errs.Conflict(errs.CodeSubscriptionHigherTier, map[string]string{"current_plan": sub.PlanCode})
+			}
+			rec.UsedBy[userID] = true
+			s.persistRedeemCodeWithTxLocked(tx, rec)
+			s.persistRedeemLogWithTxLocked(tx, rec.ID, userID, clientIP, now)
+			s.activateSubscriptionLocked(userID, *plan, "", decimal.Zero, "redeem", now)
+			rewardOut = "plan:" + plan.Code
+			return nil
 		}
-		if sub != nil && sub.TierLevel >= plan.TierLevel {
-			return "", errs.Conflict(errs.CodeSubscriptionHigherTier, map[string]string{"current_plan": sub.PlanCode})
-		}
-		rec.UsedBy[userID] = true
-		s.activateSubscriptionLocked(userID, *plan, "", decimal.Zero, "redeem", now)
-		return "plan:" + plan.Code, nil
-	}
 
-	rec.UsedBy[userID] = true
-	w := s.getOrCreateWalletLocked(userID)
-	w.AvailableYuan = w.AvailableYuan.Add(rec.GrantYuan).Round(6)
-	w.UpdatedAt = now
-	s.appendLedgerLocked(userID, "redeem:"+rec.ID+":"+userID, "REDEEM", rec.GrantYuan, w.AvailableYuan, "redeem", rec.ID, rec.BatchNo)
-	return "balance:" + rec.GrantYuan.StringFixed(2), nil
+		rec.UsedBy[userID] = true
+		s.persistRedeemCodeWithTxLocked(tx, rec)
+		s.persistRedeemLogWithTxLocked(tx, rec.ID, userID, clientIP, now)
+		w := s.getOrCreateWalletLocked(userID)
+		if w.DebtYuan.GreaterThan(decimal.Zero) {
+			repay := decimal.Min(w.DebtYuan, rec.GrantYuan)
+			w.DebtYuan = w.DebtYuan.Sub(repay).Round(6)
+			w.AvailableYuan = w.AvailableYuan.Add(rec.GrantYuan.Sub(repay)).Round(6)
+		} else {
+			w.AvailableYuan = w.AvailableYuan.Add(rec.GrantYuan).Round(6)
+		}
+		w.UpdatedAt = now
+		s.appendLedgerLocked(userID, "redeem:"+rec.ID+":"+userID, "REDEEM", rec.GrantYuan, w.AvailableYuan, "redeem", rec.ID, rec.BatchNo)
+		rewardOut = "balance:" + rec.GrantYuan.StringFixed(2)
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return rewardOut, nil
 }
 
 func (s *Service) HoldBalanceForTask(_ context.Context, userID, taskID string, amountYuan decimal.Decimal) (*CreditHold, error) {
@@ -990,16 +1133,31 @@ func (s *Service) HoldBalanceForTask(_ context.Context, userID, taskID string, a
 		cp := *existing
 		return &cp, nil
 	}
-	now := s.nowFn()
-	sub, _ := s.settleUserLocked(userID, now)
-	w := s.getOrCreateWalletLocked(userID)
-	hold, err := AllocateWalletHold(w, sub, taskID, amountYuan, now)
+	var created *CreditHold
+	err := s.withUserWalletTx(userID, func(tx *gorm.DB) error {
+		now := s.nowFn()
+		sub, _ := s.settleUserLocked(userID, now)
+		w := s.getOrCreateWalletLocked(userID)
+		hold, hErr := AllocateWalletHold(w, sub, taskID, amountYuan, now)
+		if hErr != nil {
+			return hErr
+		}
+		s.holds[taskID] = hold
+		if sub != nil {
+			s.persistSubscriptionWithTxLocked(tx, sub)
+		}
+		if pErr := s.persistHoldWithTxLocked(tx, hold); pErr != nil {
+			delete(s.holds, taskID)
+			return pErr
+		}
+		s.appendLedgerLocked(userID, "hold:"+taskID, "HOLD", hold.AmountYuan.Neg(), w.AvailableYuan, "task", taskID, "pre-freeze balance")
+		created = hold
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	s.holds[taskID] = hold
-	s.appendLedgerLocked(userID, "hold:"+taskID, "HOLD", hold.AmountYuan.Neg(), w.AvailableYuan, "task", taskID, "pre-freeze balance")
-	cp := *hold
+	cp := *created
 	return &cp, nil
 }
 
@@ -1011,48 +1169,54 @@ func (s *Service) CaptureTaskHold(_ context.Context, taskID string, actualYuan .
 	if !ok || hold.Status != "pending" {
 		return nil
 	}
-	now := s.nowFn()
-	w := s.getOrCreateWalletLocked(hold.UserID)
-	w.FrozenYuan = w.FrozenYuan.Sub(hold.AmountYuan).Round(6)
-	if w.FrozenYuan.IsNegative() {
-		w.FrozenYuan = decimal.Zero
-	}
+	return s.withUserWalletTx(hold.UserID, func(tx *gorm.DB) error {
+		now := s.nowFn()
+		w := s.getOrCreateWalletLocked(hold.UserID)
+		w.FrozenYuan = w.FrozenYuan.Sub(hold.AmountYuan).Round(6)
+		if w.FrozenYuan.IsNegative() {
+			w.FrozenYuan = decimal.Zero
+		}
 
-	charged := hold.AmountYuan
-	deltaAvail := decimal.Zero
-	if len(actualYuan) > 0 && !actualYuan[0].IsNegative() {
-		charged = actualYuan[0].RoundCeil(6)
-		if charged.LessThan(hold.AmountYuan) {
-			refundDiff := hold.AmountYuan.Sub(charged).Round(6)
-			w.AvailableYuan = w.AvailableYuan.Add(refundDiff).Round(6)
-			deltaAvail = refundDiff
-			if sub := s.activeSubs[hold.UserID]; sub != nil && hold.SourceSubscriptionID != nil && *hold.SourceSubscriptionID == sub.ID && hold.subCyclePortionYuan.GreaterThan(charged) {
-				restoreSub := hold.subCyclePortionYuan.Sub(charged)
-				sub.currentCycleConsumedYuan = sub.currentCycleConsumedYuan.Sub(restoreSub).Round(6)
-				if sub.currentCycleConsumedYuan.IsNegative() {
-					sub.currentCycleConsumedYuan = decimal.Zero
+		charged := hold.AmountYuan
+		deltaAvail := decimal.Zero
+		if len(actualYuan) > 0 && !actualYuan[0].IsNegative() {
+			charged = actualYuan[0].RoundCeil(6)
+			if charged.LessThan(hold.AmountYuan) {
+				refundDiff := hold.AmountYuan.Sub(charged).Round(6)
+				w.AvailableYuan = w.AvailableYuan.Add(refundDiff).Round(6)
+				deltaAvail = refundDiff
+				if sub := s.activeSubs[hold.UserID]; sub != nil && hold.SourceSubscriptionID != nil && *hold.SourceSubscriptionID == sub.ID && hold.subCyclePortionYuan.GreaterThan(charged) {
+					restoreSub := hold.subCyclePortionYuan.Sub(charged)
+					sub.currentCycleConsumedYuan = sub.currentCycleConsumedYuan.Sub(restoreSub).Round(6)
+					if sub.currentCycleConsumedYuan.IsNegative() {
+						sub.currentCycleConsumedYuan = decimal.Zero
+					}
+					s.persistSubscriptionWithTxLocked(tx, sub)
+				}
+			} else if charged.GreaterThan(hold.AmountYuan) {
+				extra := charged.Sub(hold.AmountYuan).Round(6)
+				if w.AvailableYuan.GreaterThanOrEqual(extra) {
+					w.AvailableYuan = w.AvailableYuan.Sub(extra).Round(6)
+					deltaAvail = extra.Neg()
+				} else {
+					taken := w.AvailableYuan
+					remDebt := extra.Sub(taken).Round(6)
+					w.AvailableYuan = decimal.Zero
+					w.DebtYuan = w.DebtYuan.Add(remDebt).Round(6)
+					deltaAvail = taken.Neg()
 				}
 			}
-		} else if charged.GreaterThan(hold.AmountYuan) {
-			extra := charged.Sub(hold.AmountYuan).Round(6)
-			if w.AvailableYuan.GreaterThanOrEqual(extra) {
-				w.AvailableYuan = w.AvailableYuan.Sub(extra).Round(6)
-				deltaAvail = extra.Neg()
-			} else {
-				taken := w.AvailableYuan
-				remDebt := extra.Sub(taken).Round(6)
-				w.AvailableYuan = decimal.Zero
-				w.DebtYuan = w.DebtYuan.Add(remDebt).Round(6)
-				deltaAvail = taken.Neg()
-			}
 		}
-	}
 
-	w.UpdatedAt = now
-	hold.AmountYuan = charged
-	hold.Status = "captured"
-	s.appendLedgerLocked(hold.UserID, "capture:"+taskID, "CAPTURE", deltaAvail, w.AvailableYuan, "task", taskID, "settled task charge ¥"+charged.StringFixed(6))
-	return nil
+		w.UpdatedAt = now
+		hold.AmountYuan = charged
+		hold.Status = "captured"
+		if pErr := s.persistHoldWithTxLocked(tx, hold); pErr != nil {
+			return pErr
+		}
+		s.appendLedgerLocked(hold.UserID, "capture:"+taskID, "CAPTURE", deltaAvail, w.AvailableYuan, "task", taskID, "settled task charge ¥"+charged.StringFixed(6))
+		return nil
+	})
 }
 
 func (s *Service) ReleaseTaskHold(_ context.Context, taskID, reason string) error {
@@ -1063,18 +1227,92 @@ func (s *Service) ReleaseTaskHold(_ context.Context, taskID, reason string) erro
 	if !ok || hold.Status != "pending" {
 		return nil
 	}
-	now := s.nowFn()
-	sub, _ := s.settleUserLocked(hold.UserID, now)
-	w := s.getOrCreateWalletLocked(hold.UserID)
+	return s.withUserWalletTx(hold.UserID, func(tx *gorm.DB) error {
+		now := s.nowFn()
+		sub, _ := s.settleUserLocked(hold.UserID, now)
+		w := s.getOrCreateWalletLocked(hold.UserID)
 
-	refunded, writtenOff := ReleaseHold(w, hold, sub, now)
-	if refunded.GreaterThan(decimal.Zero) {
-		s.appendLedgerLocked(hold.UserID, "release:"+taskID, "RELEASE", refunded, w.AvailableYuan, "task", taskID, reason)
+		refunded, writtenOff := ReleaseHold(w, hold, sub, now)
+		if sub != nil {
+			s.persistSubscriptionWithTxLocked(tx, sub)
+		}
+		if pErr := s.persistHoldWithTxLocked(tx, hold); pErr != nil {
+			return pErr
+		}
+		if refunded.GreaterThan(decimal.Zero) {
+			s.appendLedgerLocked(hold.UserID, "release:"+taskID, "RELEASE", refunded, w.AvailableYuan, "task", taskID, reason)
+		}
+		if writtenOff.GreaterThan(decimal.Zero) {
+			s.appendLedgerLocked(hold.UserID, "expired_release:"+taskID, "EXPIRED_RELEASE", decimal.Zero, w.AvailableYuan, "task", taskID, "old subscription frozen grant written off")
+		}
+		return nil
+	})
+}
+
+// SweepMaintenance proactively expires timed-out pending orders, advances all due 30-day rolling
+// subscription grants, and releases orphaned pending holds older than holdTimeout.
+func (s *Service) SweepMaintenance(_ context.Context, holdTimeout time.Duration) ([]string, int) {
+	if holdTimeout <= 0 {
+		holdTimeout = 30 * time.Minute
 	}
-	if writtenOff.GreaterThan(decimal.Zero) {
-		s.appendLedgerLocked(hold.UserID, "expired_release:"+taskID, "EXPIRED_RELEASE", decimal.Zero, w.AvailableYuan, "task", taskID, "old subscription frozen grant written off")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := s.nowFn()
+	s.expireTimedOutPendingOrdersLocked(now)
+
+	// 1. Proactively advance due 30-day rolling grants across all active subscribers
+	activeUsers := make([]string, 0, len(s.activeSubs))
+	for uid, sub := range s.activeSubs {
+		if sub != nil && ((sub.NextGrantAt != nil && !now.Before(*sub.NextGrantAt)) || (sub.ExpiresAt != nil && !now.Before(*sub.ExpiresAt))) {
+			activeUsers = append(activeUsers, uid)
+		}
 	}
-	return nil
+	advanced := 0
+	for _, uid := range activeUsers {
+		_ = s.withUserWalletTx(uid, func(_ *gorm.DB) error {
+			s.settleUserLocked(uid, now)
+			advanced++
+			return nil
+		})
+	}
+
+	// 2. Release orphaned pending wallet holds exceeding holdTimeout
+	staleTasks := make([]string, 0)
+	for taskID, h := range s.holds {
+		if h != nil && h.Status == "pending" && now.Sub(h.CreatedAt) >= holdTimeout {
+			staleTasks = append(staleTasks, taskID)
+		}
+	}
+	released := make([]string, 0, len(staleTasks))
+	for _, taskID := range staleTasks {
+		hold := s.holds[taskID]
+		if hold == nil || hold.Status != "pending" {
+			continue
+		}
+		err := s.withUserWalletTx(hold.UserID, func(tx *gorm.DB) error {
+			sub, _ := s.settleUserLocked(hold.UserID, now)
+			w := s.getOrCreateWalletLocked(hold.UserID)
+			refunded, writtenOff := ReleaseHold(w, hold, sub, now)
+			if sub != nil {
+				s.persistSubscriptionWithTxLocked(tx, sub)
+			}
+			if pErr := s.persistHoldWithTxLocked(tx, hold); pErr != nil {
+				return pErr
+			}
+			if refunded.GreaterThan(decimal.Zero) {
+				s.appendLedgerLocked(hold.UserID, "release:"+taskID, "RELEASE", refunded, w.AvailableYuan, "task", taskID, "orphan hold timeout auto-release")
+			}
+			if writtenOff.GreaterThan(decimal.Zero) {
+				s.appendLedgerLocked(hold.UserID, "expired_release:"+taskID, "EXPIRED_RELEASE", decimal.Zero, w.AvailableYuan, "task", taskID, "orphan hold expired grant written off")
+			}
+			return nil
+		})
+		if err == nil {
+			released = append(released, taskID)
+		}
+	}
+	return released, advanced
 }
 
 func (s *Service) GetUserSnapshot(_ context.Context, userID string) (*Subscription, CreditWallet, []LedgerEntry, error) {
@@ -1109,13 +1347,19 @@ func (s *Service) GrantWelcomeBalanceOnce(_ context.Context, userID string, amou
 	if s.welcomeIssued[userID] {
 		return false, nil
 	}
-	s.welcomeIssued[userID] = true
-	now := s.nowFn()
-	w := s.getOrCreateWalletLocked(userID)
-	amt := amountYuan.Round(6)
-	w.AvailableYuan = w.AvailableYuan.Add(amt).Round(6)
-	w.UpdatedAt = now
-	s.appendLedgerLocked(userID, "welcome:"+userID, "SIGNUP_WELCOME", amt, w.AvailableYuan, "signup", userID, "new user welcome balance")
+	err := s.withUserWalletTx(userID, func(_ *gorm.DB) error {
+		s.welcomeIssued[userID] = true
+		now := s.nowFn()
+		w := s.getOrCreateWalletLocked(userID)
+		amt := amountYuan.Round(6)
+		w.AvailableYuan = w.AvailableYuan.Add(amt).Round(6)
+		w.UpdatedAt = now
+		s.appendLedgerLocked(userID, "welcome:"+userID, "SIGNUP_WELCOME", amt, w.AvailableYuan, "signup", userID, "new user welcome balance")
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
 	return true, nil
 }
 
@@ -1126,24 +1370,32 @@ func (s *Service) AdminAdjustBalance(_ context.Context, userID string, deltaYuan
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := s.nowFn()
-	w := s.getOrCreateWalletLocked(userID)
-	delta := deltaYuan.Round(6)
-	if delta.GreaterThan(decimal.Zero) {
-		if w.DebtYuan.GreaterThan(decimal.Zero) {
-			repay := decimal.Min(w.DebtYuan, delta)
-			w.DebtYuan = w.DebtYuan.Sub(repay).Round(6)
-			rem := delta.Sub(repay).Round(6)
-			w.AvailableYuan = w.AvailableYuan.Add(rem).Round(6)
+	var updated CreditWallet
+	err := s.withUserWalletTx(userID, func(_ *gorm.DB) error {
+		now := s.nowFn()
+		w := s.getOrCreateWalletLocked(userID)
+		delta := deltaYuan.Round(6)
+		if delta.GreaterThan(decimal.Zero) {
+			if w.DebtYuan.GreaterThan(decimal.Zero) {
+				repay := decimal.Min(w.DebtYuan, delta)
+				w.DebtYuan = w.DebtYuan.Sub(repay).Round(6)
+				rem := delta.Sub(repay).Round(6)
+				w.AvailableYuan = w.AvailableYuan.Add(rem).Round(6)
+			} else {
+				w.AvailableYuan = w.AvailableYuan.Add(delta).Round(6)
+			}
+			w.UpdatedAt = now
 		} else {
-			w.AvailableYuan = w.AvailableYuan.Add(delta).Round(6)
+			_, _ = ApplyClawback(w, delta.Abs(), now)
 		}
-		w.UpdatedAt = now
-	} else {
-		_, _ = ApplyClawback(w, delta.Abs(), now)
+		s.appendLedgerLocked(userID, "admin:"+uuid.NewString(), "ADMIN_ADJUST", delta, w.AvailableYuan, "admin", userID, remark)
+		updated = *w
+		return nil
+	})
+	if err != nil {
+		return CreditWallet{}, err
 	}
-	s.appendLedgerLocked(userID, "admin:"+uuid.NewString(), "ADMIN_ADJUST", delta, w.AvailableYuan, "admin", userID, remark)
-	return *w, nil
+	return updated, nil
 }
 
 func (s *Service) ListAllSubscriptions(_ context.Context) ([]Subscription, error) {
@@ -1228,6 +1480,7 @@ func (s *Service) CreateInvoiceRequest(_ context.Context, userPhone, orderNo, ti
 		CreatedAt:  s.nowFn(),
 	}
 	s.invoices[inv.ID] = inv
+	s.persistInvoiceLocked(inv)
 	cp := *inv
 	return &cp, nil
 }
@@ -1267,6 +1520,17 @@ func (s *Service) IssueInvoiceAdmin(_ context.Context, invoiceID, pdfFileID stri
 	inv.Status = "issued"
 	inv.PDFFileID = strings.TrimSpace(pdfFileID)
 	inv.IssuedAt = &now
+	s.persistInvoiceLocked(inv)
 	cp := *inv
 	return &cp, nil
+}
+
+func (s *Service) SetInvoiceEmailDelivery(_ context.Context, invoiceID string, sent bool, errMsg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if inv, ok := s.invoices[strings.TrimSpace(invoiceID)]; ok {
+		inv.EmailSent = sent
+		inv.EmailError = strings.TrimSpace(errMsg)
+		s.persistInvoiceLocked(inv)
+	}
 }

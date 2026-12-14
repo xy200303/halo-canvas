@@ -110,6 +110,7 @@ interface StatePayload {
   docsUrl?: string;
   supportContact?: string;
   billingDisplay?: Partial<BillingDisplayConfig>;
+  paymentChannels?: string[];
   signedIn: boolean;
   user?: { nickname?: string; email?: string; phone?: string } | null;
   claims?: {
@@ -131,9 +132,46 @@ interface CatalogPayload {
   credit_packs?: HaloPackItem[];
   billing_display_mode?: string;
   credits_per_yuan?: string;
+  payment_channels?: string[];
 }
 
-export type HaloCommercialTab = 'plans' | 'packs' | 'benefits' | 'account';
+export type HaloCommercialTab = 'plans' | 'packs' | 'benefits' | 'orders' | 'account';
+
+export interface HaloCheckoutOrder {
+  id?: string;
+  order_no: string;
+  order_type: string;
+  target_id: string;
+  subject_label?: string;
+  original_yuan: string;
+  discount_yuan: string;
+  payable_yuan: string;
+  pay_channel: 'wechat_native' | 'alipay_qr' | string;
+  code_url: string;
+  qr_svg_data_url?: string;
+  available_channels?: string[];
+  status: 'pending' | 'paid' | 'cancelled' | 'expired' | 'refunded' | string;
+  expires_at: string;
+  paid_at?: string;
+  created_at: string;
+}
+
+export interface HaloInvoiceItem {
+  id: string;
+  order_no: string;
+  title_type: 'personal' | 'company' | string;
+  title_name: string;
+  tax_no: string;
+  amount_yuan: string;
+  email: string;
+  status: 'pending' | 'issued' | string;
+  pdf_file_id: string;
+  pdf_url?: string;
+  pdf_download_url?: string;
+  email_sent?: boolean;
+  issued_at?: string;
+  created_at: string;
+}
 
 interface HaloCommercialStore {
   hydrated: boolean;
@@ -161,7 +199,11 @@ interface HaloCommercialStore {
   spendConfirmThresholdYuan: string;
   plans: HaloPlanItem[];
   packs: HaloPackItem[];
+  paymentChannels: string[];
   activeQuote: HaloUpgradeQuote | null;
+  checkoutOrder: HaloCheckoutOrder | null;
+  orders: HaloCheckoutOrder[];
+  invoices: HaloInvoiceItem[];
   hydrate: () => Promise<void>;
   setModalOpen: (open: boolean, tab?: HaloCommercialTab) => void;
   setModalTab: (tab: HaloCommercialTab) => void;
@@ -183,7 +225,24 @@ interface HaloCommercialStore {
   }) => Promise<void>;
   simulateWeChatScanDev: (state: string, mode: 'bound' | 'unbound') => Promise<void>;
   fetchQuote: (targetPlanCode: string) => Promise<void>;
-  purchase: (orderType: 'subscription' | 'subscription_upgrade' | 'credit_pack', targetCode: string) => Promise<void>;
+  purchase: (
+    orderType: 'subscription' | 'subscription_upgrade' | 'credit_pack',
+    targetCode: string,
+    subjectLabel?: string,
+  ) => Promise<HaloCheckoutOrder>;
+  switchCheckoutChannel: (orderNo: string, payChannel: 'wechat_native' | 'alipay_qr') => Promise<HaloCheckoutOrder>;
+  pollCheckoutOrder: (orderNo: string) => Promise<HaloCheckoutOrder>;
+  cancelCheckoutOrder: (orderNo: string) => Promise<void>;
+  closeCheckoutModal: () => void;
+  openExistingOrderCheckout: (order: HaloCheckoutOrder) => Promise<void>;
+  loadOrdersAndInvoices: () => Promise<void>;
+  requestInvoice: (input: {
+    order_no: string;
+    title_type: 'personal' | 'company';
+    title_name: string;
+    tax_no?: string;
+    email: string;
+  }) => Promise<HaloInvoiceItem>;
   redeem: (code: string) => Promise<void>;
 }
 
@@ -223,7 +282,11 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
   spendConfirmThresholdYuan: '1.00',
   plans: [],
   packs: [],
+  paymentChannels: [],
   activeQuote: null,
+  checkoutOrder: null,
+  orders: [],
+  invoices: [],
 
   hydrate: async () => {
     try {
@@ -273,6 +336,11 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
         spendConfirmThresholdYuan: String(st.spendConfirmThresholdYuan ?? '1.00'),
         plans: cat.plans ?? [],
         packs: cat.credit_packs ?? [],
+        paymentChannels: Array.isArray(cat.payment_channels)
+          ? cat.payment_channels
+          : Array.isArray(st.paymentChannels)
+            ? st.paymentChannels
+            : [],
       });
     } catch {
       set({ hydrated: true, cloudReachable: false, signedIn: false });
@@ -378,14 +446,103 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
     set({ activeQuote: q });
   },
 
-  purchase: async (orderType, targetCode) => {
-    await haloLocalApi('/api/halo/purchase-demo', {
+  purchase: async (orderType, targetCode, subjectLabel) => {
+    const preferredChannel = get().paymentChannels[0] || 'alipay_qr';
+    const ord = await haloLocalApi<HaloCheckoutOrder>('/api/halo/orders', {
       method: 'POST',
-      body: { order_type: orderType, target_code: targetCode },
+      body: {
+        order_type: orderType,
+        target_code: targetCode,
+        pay_channel: preferredChannel,
+      },
     });
-    set({ activeQuote: null });
-    await get().hydrate();
-    notifyAuthAndChannelsChanged();
+    const nextOrder: HaloCheckoutOrder = {
+      ...ord,
+      subject_label: subjectLabel || ord.target_id,
+    };
+    set({ checkoutOrder: nextOrder });
+    return nextOrder;
+  },
+
+  switchCheckoutChannel: async (orderNo, payChannel) => {
+    const prev = get().checkoutOrder;
+    const ord = await haloLocalApi<HaloCheckoutOrder>(`/api/halo/orders/${encodeURIComponent(orderNo)}/pay`, {
+      method: 'POST',
+      body: { pay_channel: payChannel },
+    });
+    const nextOrder: HaloCheckoutOrder = {
+      ...ord,
+      subject_label: prev?.subject_label || ord.target_id,
+    };
+    set({ checkoutOrder: nextOrder });
+    return nextOrder;
+  },
+
+  pollCheckoutOrder: async (orderNo) => {
+    const prev = get().checkoutOrder;
+    const ord = await haloLocalApi<HaloCheckoutOrder>(`/api/halo/orders/${encodeURIComponent(orderNo)}`);
+    if (ord.status === 'paid') {
+      set({ checkoutOrder: null, activeQuote: null });
+      await get().hydrate();
+      await get().loadOrdersAndInvoices().catch(() => undefined);
+      notifyAuthAndChannelsChanged();
+      return ord;
+    }
+    const nextOrder: HaloCheckoutOrder = {
+      ...ord,
+      subject_label: prev?.subject_label || ord.target_id,
+    };
+    set({ checkoutOrder: nextOrder });
+    return nextOrder;
+  },
+
+  cancelCheckoutOrder: async (orderNo) => {
+    await haloLocalApi(`/api/halo/orders/${encodeURIComponent(orderNo)}/cancel`, {
+      method: 'POST',
+      body: {},
+    });
+    if (get().checkoutOrder?.order_no === orderNo) {
+      set({ checkoutOrder: null });
+    }
+    await get().loadOrdersAndInvoices().catch(() => undefined);
+  },
+
+  closeCheckoutModal: () => set({ checkoutOrder: null }),
+
+  openExistingOrderCheckout: async (order) => {
+    const preferred = order.pay_channel || get().paymentChannels[0] || 'alipay_qr';
+    const refreshed = await haloLocalApi<HaloCheckoutOrder>(
+      `/api/halo/orders/${encodeURIComponent(order.order_no)}/pay`,
+      {
+        method: 'POST',
+        body: { pay_channel: preferred },
+      },
+    );
+    set({ checkoutOrder: { ...refreshed, subject_label: order.subject_label || order.target_id } });
+  },
+
+  loadOrdersAndInvoices: async () => {
+    if (!get().signedIn) {
+      set({ orders: [], invoices: [] });
+      return;
+    }
+    const [orders, invoices] = await Promise.all([
+      haloLocalApi<HaloCheckoutOrder[]>('/api/halo/orders').catch(() => []),
+      haloLocalApi<HaloInvoiceItem[]>('/api/halo/invoices').catch(() => []),
+    ]);
+    set({
+      orders: Array.isArray(orders) ? orders : [],
+      invoices: Array.isArray(invoices) ? invoices : [],
+    });
+  },
+
+  requestInvoice: async (input) => {
+    const created = await haloLocalApi<HaloInvoiceItem>('/api/halo/invoices', {
+      method: 'POST',
+      body: input,
+    });
+    await get().loadOrdersAndInvoices();
+    return created;
   },
 
   redeem: async (code) => {

@@ -10,6 +10,19 @@ import type {
 } from 'react';
 import type { ZodTypeAny } from 'zod';
 
+interface SharedCanvasNodeImageSlot {
+  id?: string;
+  storageKey?: string;
+}
+
+interface SharedCanvasNodeMetadata extends Record<string, unknown> {
+  storageKey?: string;
+  content?: string;
+  prompt?: string;
+  composerContent?: string;
+  images?: SharedCanvasNodeImageSlot[];
+}
+
 interface SharedCanvasNodeItem {
   id: string;
   type: string;
@@ -17,18 +30,46 @@ interface SharedCanvasNodeItem {
   width: number;
   height: number;
   position: { x: number; y: number };
-  metadata?: Record<string, unknown>;
+  metadata?: SharedCanvasNodeMetadata;
+}
+
+interface SharedCanvasConnectionItem {
+  id: string;
+  fromNodeId: string;
+  toNodeId: string;
 }
 
 interface SharedCanvasProject {
   id: string;
   title: string;
+  schemaVersion?: number;
+  backgroundMode?: 'dots' | 'lines' | 'none';
+  showImageInfo?: boolean;
   createdAt?: string;
   updatedAt?: string;
-  nodes?: SharedCanvasNodeItem[];
-  connections?: Array<Record<string, unknown>>;
+  nodes: SharedCanvasNodeItem[];
+  connections: SharedCanvasConnectionItem[];
   viewport?: { x: number; y: number; k: number };
 }
+
+interface SharedReferenceImage {
+  id: string;
+  name: string;
+  type?: string;
+  url?: string;
+  dataUrl?: string;
+  storageKey?: string;
+}
+
+type SharedCanvasAssetInput =
+  | { kind: 'text'; title: string; content: string }
+  | {
+      kind: 'image' | 'video' | 'audio';
+      title: string;
+      mimeType?: string;
+      url?: string;
+      storageKey?: string;
+    };
 
 interface SharedAiConfig {
   model: string;
@@ -182,6 +223,8 @@ declare module '@infinite-canvas/server/config' {
 }
 
 declare module '@infinite-canvas/plugin-sdk' {
+  export type CanvasAssetInput = SharedCanvasAssetInput;
+
   export interface CommandContract<TInput = unknown, TOutput = unknown> {
     readonly id: string;
     readonly scope: 'application' | 'workspace' | 'project' | 'view';
@@ -309,21 +352,81 @@ declare module '@infinite-canvas/plugin-sdk/builtin' {
     Content: ComponentType;
   }
 
+  export interface PluginMenuItem {
+    id: string;
+    type: 'action' | 'separator';
+    title?: string;
+    icon?: ReactNode;
+    shortcut?: string;
+    disabled?: boolean;
+    run?: () => unknown | Promise<unknown>;
+  }
+
+  export interface PluginMenuContribution {
+    id: string;
+    locations: string[];
+    transform: (args: {
+      ctx: { signal: AbortSignal };
+      canvas: { projectId: string; signal: AbortSignal };
+      target: { location: string };
+      items: PluginMenuItem[];
+    }) => PluginMenuItem[];
+  }
+
   export const applicationActions: ExtensionPoint<ApplicationActionsContribution>;
   export const commands: ExtensionPoint<PluginCommandContribution>;
   export const agentTools: ExtensionPoint<PluginAgentToolContribution>;
   export const callScripts: ExtensionPoint<CallScriptContribution>;
   export const pages: ExtensionPoint<PluginPageContribution>;
+  export const menus: ExtensionPoint<PluginMenuContribution>;
   export const canvasSession: CapabilityToken<CanvasSessionApi>;
 }
 
 declare module '@infinite-canvas/plugin-sdk/ui/button' {
   export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
     variant?: 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link';
-    size?: 'default' | 'sm' | 'lg' | 'icon' | 'xs';
+    size?: 'default' | 'sm' | 'lg' | 'icon' | 'icon-sm' | 'icon-xs' | 'xs';
     asChild?: boolean;
   }
   export const Button: ComponentType<ButtonProps>;
+}
+
+declare module '@infinite-canvas/plugin-sdk/ui/select' {
+  export function Select(props: {
+    value?: string;
+    onValueChange?: (value: string) => void | Promise<void>;
+    children: ReactNode;
+  }): ReactNode;
+  export function SelectTrigger(props: {
+    size?: 'sm' | 'default';
+    className?: string;
+    'aria-label'?: string;
+    children: ReactNode;
+  }): ReactNode;
+  export function SelectValue(props: { placeholder?: string }): ReactNode;
+  export function SelectContent(props: { className?: string; children: ReactNode }): ReactNode;
+  export function SelectItem(props: { value: string; children: ReactNode }): ReactNode;
+}
+
+declare module '@infinite-canvas/plugin-sdk/ui/tooltip' {
+  export function TooltipProvider(props: {
+    delayDuration?: number;
+    skipDelayDuration?: number;
+    children: ReactNode;
+  }): ReactNode;
+  export function Tooltip(props: { children: ReactNode }): ReactNode;
+  export function TooltipTrigger(props: { asChild?: boolean; children: ReactNode }): ReactNode;
+  export function TooltipContent(props: {
+    side?: 'top' | 'right' | 'bottom' | 'left';
+    sideOffset?: number;
+    className?: string;
+    children: ReactNode;
+  }): ReactNode;
+}
+
+declare module '@infinite-canvas/shared/canvas/schema/canvas' {
+  export type CanvasNodeData = SharedCanvasNodeItem;
+  export type CanvasConnection = SharedCanvasConnectionItem;
 }
 
 declare module '@infinite-canvas/plugin-sdk/ui/input' {
@@ -495,6 +598,7 @@ declare module '@workbench/stores/canvas/use-canvas-store' {
   export interface CanvasStoreApi {
     hydrated: boolean;
     projects: CanvasProject[];
+    projectDeletions: Record<string, 'pending' | 'error'>;
     load: () => Promise<void>;
     createProject: (title?: string) => string;
     importProject: (project: Partial<CanvasProject>) => string;
@@ -509,6 +613,12 @@ declare module '@workbench/stores/canvas/use-canvas-store' {
 declare module '@workbench/stores/canvas/use-canvas-ui-store' {
   export interface CanvasUiStoreApi {
     selectedProjectIds: string[];
+    editingProjectId: string | null;
+    editingProjectTitle: string;
+    startEditingProject: (id: string, title: string) => void;
+    setEditingProjectTitle: (title: string) => void;
+    stopEditingProject: () => void;
+    toggleSelectedProjectId: (id: string, selected?: boolean) => void;
     setDeleteProjectIds: (ids: string[]) => void;
   }
   export const useCanvasUiStore: {
@@ -530,6 +640,7 @@ declare module '@workbench/stores/use-config-store' {
     <T>(selector: (state: ConfigStoreApi) => T): T;
     getState: () => ConfigStoreApi;
   };
+  export function useEffectiveConfig(): AiConfig;
 }
 
 declare module '@workbench/stores/use-theme-store' {
@@ -553,6 +664,7 @@ declare module '@workbench/stores/use-agent-store' {
     projectId: string;
     prompt: string;
     images?: SharedAgentChatImage[];
+    autoRun?: boolean;
   }
   export interface AgentStoreApi {
     panelOpen: boolean;
@@ -676,12 +788,94 @@ declare module '@workbench/components/image-thumbnail' {
 
 declare module '@workbench/hooks/use-canvas-project-actions' {
   import type { ScopeBinding } from '@infinite-canvas/plugin-sdk/runtime';
-  export function useCanvasProjectActions(scopeKey: string): {
+  export function useCanvasProjectActions(scopeKey: string, parentSignal?: AbortSignal): {
     scope: ScopeBinding | null;
     createProject: (title?: string) => Promise<string | undefined>;
+    renameProject: (id: string, title: string) => Promise<boolean>;
     deleteProjects: (ids: string[]) => Promise<void>;
     creating: boolean;
   };
+}
+
+declare module '@workbench/components/canvas/asset-picker-modal' {
+  export function AssetPickerModal(props: {
+    open: boolean;
+    parentSignal: AbortSignal;
+    onInsert: (asset: SharedCanvasAssetInput) => void | Promise<void>;
+    onClose: () => void;
+  }): ReactNode;
+}
+
+declare module '@workbench/components/prompts/prompt-select-dialog' {
+  export function PromptSelectDialog(props: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    onSelect: (prompt: string) => void;
+  }): ReactNode;
+}
+
+declare module '@workbench/hooks/use-reference-images' {
+  export function useReferenceImages(
+    initial?: SharedReferenceImage[],
+    options?: { registerAssets?: boolean },
+  ): {
+    references: SharedReferenceImage[];
+    setReferences: (
+      updater:
+        | SharedReferenceImage[]
+        | ((items: SharedReferenceImage[]) => SharedReferenceImage[]),
+    ) => void;
+    acceptReferences: (
+      items: SharedReferenceImage[],
+      signal: AbortSignal,
+      mode?: 'replace' | 'append',
+    ) => Promise<void>;
+    addReferenceFiles: (files: File[], signal: AbortSignal) => Promise<void>;
+    pasteReferenceImages: (signal: AbortSignal) => Promise<void>;
+    readReference: (item: SharedReferenceImage, signal: AbortSignal) => Promise<Blob>;
+  };
+}
+
+declare module '@workbench/hooks/use-reference-paste' {
+  export function useReferencePaste(
+    onFiles: (files: File[]) => void,
+    onPasteImages: () => void,
+  ): void;
+}
+
+declare module '@workbench/pages/create/components/create-composer' {
+  export function CreateComposer(props: {
+    type: 'agent' | 'image' | 'video' | 'audio';
+    onTypeChange: (type: 'agent' | 'image' | 'video' | 'audio') => void;
+    prompt: string;
+    onPromptChange: (prompt: string) => void;
+    references: SharedReferenceImage[];
+    running: boolean;
+    config: SharedAiConfig;
+    updateConfig: <K extends Exclude<keyof SharedAiConfig, 'channels'>>(
+      key: K,
+      value: SharedAiConfig[K],
+    ) => unknown;
+    onGenerate: () => void;
+    onAddFiles: (files: File[]) => void;
+    onRemoveReference: (id: string) => void;
+    onPreviewReference: (
+      reference: SharedReferenceImage,
+      references?: SharedReferenceImage[],
+    ) => void;
+    onOpenPrompts: () => void;
+    onOpenAssets: () => void;
+    openConfigDialog: (shouldPromptContinue?: boolean) => void;
+    onStop?: () => void;
+    inline?: boolean;
+  }): ReactNode;
+}
+
+declare module '@workbench/services/create/draft' {
+  export function stageCreateDraft(draft: {
+    type: 'agent' | 'image' | 'video' | 'audio';
+    files: File[];
+  }): void;
 }
 
 declare module '@workbench/hooks/use-project-export' {

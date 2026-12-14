@@ -137,6 +137,23 @@ interface LedgerDTO {
   created_at?: string;
 }
 
+interface InvoiceDTO {
+  id: string;
+  user_phone: string;
+  order_no: string;
+  title_type: string;
+  title_name: string;
+  tax_no: string;
+  amount_yuan: string;
+  email: string;
+  status: string;
+  pdf_file_id: string;
+  email_sent?: boolean;
+  email_error?: string;
+  issued_at?: string;
+  created_at: string;
+}
+
 const LEDGER_TX_META: Record<string, { label: string; color: string }> = {
   SIGNUP_WELCOME: { label: '新客注册赠送', color: 'cyan' },
   GRANT: { label: '套餐额度发放', color: 'blue' },
@@ -202,6 +219,11 @@ export function BillingDomainPage() {
   const [redeems, setRedeems] = useState<RedeemCodeDTO[]>([]);
   const [generatedCodes, setGeneratedCodes] = useState<string[]>([]);
   const [ledger, setLedger] = useState<LedgerDTO[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceDTO[]>([]);
+  const [issuingInvoice, setIssuingInvoice] = useState<InvoiceDTO | null>(null);
+  const [customPdfBase64, setCustomPdfBase64] = useState<string>('');
+  const [customPdfName, setCustomPdfName] = useState<string>('');
+  const [issuingBusy, setIssuingBusy] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
   const [clientDisplayMode, setClientDisplayMode] = useState<'credits' | 'cny'>('credits');
   const [creditsPerYuan, setCreditsPerYuan] = useState<string>('100');
@@ -266,6 +288,10 @@ export function BillingDomainPage() {
     } else if (subView === 'ledger') {
       const res = await adminRequest<PagePayload<LedgerDTO>>(`/admin/api/v1/ledger${qs}`, { token });
       setLedger(res.list ?? []);
+      setTotalCount(res.total ?? 0);
+    } else if (subView === 'invoices') {
+      const res = await adminRequest<PagePayload<InvoiceDTO>>(`/admin/api/v1/invoices${qs}`, { token });
+      setInvoices(res.list ?? []);
       setTotalCount(res.total ?? 0);
     }
   }, [page, pageSize, subView, token]);
@@ -807,6 +833,165 @@ export function BillingDomainPage() {
             },
           ]}
         />
+      )}
+
+      {subView === 'invoices' && (
+        <>
+          <EnterpriseTable<InvoiceDTO>
+            rowKey="id"
+            headerTitle={t('menu.billingInvoices')}
+            data={invoices}
+            serverTotal={totalCount}
+            onRefresh={loadData}
+            exportFileName="halocanvas_invoices"
+            filterFields={[
+              { name: 'phone', label: '用户手机号', width: 160 },
+              { name: 'order_no', label: '订单号', width: 190 },
+              {
+                name: 'status',
+                label: '开票状态',
+                type: 'select',
+                width: 140,
+                options: [
+                  { value: 'pending', label: '待开具' },
+                  { value: 'issued', label: '已开具' },
+                ],
+              },
+            ]}
+            matchFilter={(r, f) => {
+              if (f.phone && !r.user_phone.includes(f.phone)) return false;
+              if (f.order_no && !r.order_no.toLowerCase().includes(f.order_no.toLowerCase())) return false;
+              if (f.status && r.status !== f.status) return false;
+              return true;
+            }}
+            columns={[
+              { title: '订单号', dataIndex: 'order_no', render: (v: string) => <code>{v}</code> },
+              { title: '用户手机号', dataIndex: 'user_phone' },
+              {
+                title: '抬头类型',
+                dataIndex: 'title_type',
+                render: (v: string) => (
+                  <Tag color={v === 'company' ? 'blue' : 'default'}>{v === 'company' ? '企业单位' : '个人'}</Tag>
+                ),
+              },
+              { title: '发票抬头', dataIndex: 'title_name', ellipsis: true },
+              { title: '税号', dataIndex: 'tax_no', render: (v: string) => v || '-' },
+              {
+                title: '开票金额 (¥)',
+                dataIndex: 'amount_yuan',
+                align: 'right',
+                render: (v: string) => <span className="tabular-nums">{formatYuan(v)}</span>,
+              },
+              { title: '接收邮箱', dataIndex: 'email', ellipsis: true },
+              {
+                title: '状态与投递',
+                key: 'status',
+                render: (_, r) => (
+                  <Space size={4}>
+                    <Badge
+                      status={r.status === 'issued' ? 'success' : 'processing'}
+                      text={r.status === 'issued' ? '已开具' : '待开具'}
+                    />
+                    {r.status === 'issued' && r.email_sent && <Tag color="green">邮件已发</Tag>}
+                  </Space>
+                ),
+              },
+              {
+                title: '操作',
+                key: 'actions',
+                fixed: 'right',
+                render: (_, r) => (
+                  <Space size={6}>
+                    {r.pdf_file_id ? (
+                      <Button
+                        size="small"
+                        href={r.pdf_file_id}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        下载 PDF
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="small"
+                      type={r.status === 'issued' ? 'default' : 'primary'}
+                      onClick={() => {
+                        setIssuingInvoice(r);
+                        setCustomPdfBase64('');
+                        setCustomPdfName('');
+                      }}
+                    >
+                      {r.status === 'issued' ? '重开 / 重发' : '开具发票'}
+                    </Button>
+                  </Space>
+                ),
+              },
+            ]}
+          />
+
+          <Modal
+            title={issuingInvoice ? `开具电子发票 · ${issuingInvoice.order_no}` : '开具电子发票'}
+            open={Boolean(issuingInvoice)}
+            confirmLoading={issuingBusy}
+            onCancel={() => setIssuingInvoice(null)}
+            okText="确认开具并发送"
+            onOk={async () => {
+              if (!issuingInvoice || !token) return;
+              setIssuingBusy(true);
+              try {
+                await adminRequest(`/admin/api/v1/invoices/${encodeURIComponent(issuingInvoice.id)}/issue`, {
+                  method: 'POST',
+                  token,
+                  body: {
+                    pdf_base64: customPdfBase64 || undefined,
+                    file_name: customPdfName || undefined,
+                  },
+                });
+                message.success('电子发票已开具归档，并触发邮箱投递');
+                setIssuingInvoice(null);
+                await loadData();
+              } catch (err) {
+                message.error(err instanceof Error ? err.message : '开具失败');
+              } finally {
+                setIssuingBusy(false);
+              }
+            }}
+          >
+            {issuingInvoice && (
+              <div style={{ display: 'grid', gap: 12 }}>
+                <div style={{ fontSize: 13, lineHeight: 1.8 }}>
+                  <div>{`发票抬头：${issuingInvoice.title_name} (${issuingInvoice.title_type === 'company' ? '企业' : '个人'})`}</div>
+                  {issuingInvoice.tax_no ? <div>{`纳税人识别号：${issuingInvoice.tax_no}`}</div> : null}
+                  <div>{`开票金额：${formatYuan(issuingInvoice.amount_yuan)}`}</div>
+                  <div>{`接收邮箱：${issuingInvoice.email}`}</div>
+                </div>
+                <div>
+                  <div style={{ marginBottom: 6, fontSize: 13, fontWeight: 500 }}>
+                    上传税务局数电发票 PDF（可选，留空则自动生成标准电子账单凭证 PDF）
+                  </div>
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) {
+                        setCustomPdfBase64('');
+                        setCustomPdfName('');
+                        return;
+                      }
+                      setCustomPdfName(file.name);
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        setCustomPdfBase64(typeof reader.result === 'string' ? reader.result : '');
+                      };
+                      reader.readAsDataURL(file);
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </Modal>
+        </>
       )}
 
       {subView === 'redeems' && (

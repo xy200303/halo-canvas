@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { app, BrowserWindow, dialog, shell } from 'electron';
@@ -23,8 +23,51 @@ function resolvePreloadPath(): string {
   return join(import.meta.dirname, '../preload/index.cjs');
 }
 
-function writeHaloRuntimeFile(gatewayUrl: string): void {
-  const haloHome = join(homedir(), '.halocanvas');
+function resolveAppIconPath(): string | undefined {
+  const fileName = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  const candidates = [
+    join(import.meta.dirname, '../../resources', fileName),
+    join(process.cwd(), 'resources', fileName),
+  ];
+  for (const p of candidates) {
+    if (existsSync(p)) return p;
+  }
+  return undefined;
+}
+
+function isDirectoryWritable(dirPath: string): boolean {
+  try {
+    mkdirSync(dirPath, { recursive: true });
+    const probeFile = join(dirPath, `.write_probe_${process.pid}`);
+    writeFileSync(probeFile, 'ok', 'utf8');
+    unlinkSync(probeFile);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveWritableHaloHome(): string {
+  const preferred = process.env.HALO_HOME?.trim() || join(homedir(), '.halocanvas');
+  if (isDirectoryWritable(join(preferred, 'workspace'))) {
+    return preferred;
+  }
+  const localFallback = join(process.cwd(), '.halocanvas');
+  const localWorkspace = join(localFallback, 'workspace');
+  const firstSeed = !existsSync(join(localWorkspace, 'halocanvas.sqlite'));
+  mkdirSync(localWorkspace, { recursive: true });
+  if (firstSeed && existsSync(join(preferred, 'workspace'))) {
+    try {
+      cpSync(join(preferred, 'workspace'), localWorkspace, { recursive: true, force: false });
+      rmSync(join(localWorkspace, '.canvas.lock'), { force: true });
+    } catch {
+      // Best-effort seed from read-only ~/.halocanvas/workspace
+    }
+  }
+  return localFallback;
+}
+
+function writeHaloRuntimeFile(haloHome: string, gatewayUrl: string): void {
   mkdirSync(haloHome, { recursive: true });
   const parsedPort = Number(new URL(gatewayUrl).port) || DEFAULT_PORT;
   writeFileSync(
@@ -63,7 +106,11 @@ async function startGatewayWithPortFallback(options: {
 
 function createWindow(originUrl: string, defaultFullscreen: boolean): void {
   const preloadPath = resolvePreloadPath();
-  const win = new BrowserWindow(buildWindowChromeOptions(preloadPath, defaultFullscreen));
+  const iconPath = resolveAppIconPath();
+  const win = new BrowserWindow({
+    ...buildWindowChromeOptions(preloadPath, defaultFullscreen),
+    ...(iconPath ? { icon: iconPath } : {}),
+  });
   mainWindow = win;
 
   win.webContents.on('before-input-event', (event, input) => {
@@ -117,49 +164,66 @@ function createWindow(originUrl: string, defaultFullscreen: boolean): void {
   void win.loadURL(originUrl);
 }
 
-void app
-  .whenReady()
-  .then(async () => {
-    const dataDirectory = join(homedir(), '.halocanvas', 'workspace');
-    sqliteStore = new SqliteCommercialStore(join(dataDirectory, 'halocanvas.sqlite'));
-    const storeRef = sqliteStore;
-
-    const devRendererUrl = process.env.ELECTRON_RENDERER_URL;
-    const rendererDistDir = join(import.meta.dirname, '../renderer');
-    const web: LocalWeb = devRendererUrl
-      ? {
-          create: async () => ({
-            middleware: (_req, _res, next) => next(),
-            close: async () => {},
-          }),
-        }
-      : { directory: rendererDistDir };
-
-    const service = await startGatewayWithPortFallback({
-      dataDirectory,
-      preferredPort: Number(process.env.GATEWAY_PORT || DEFAULT_PORT),
-      web,
-      storeRef,
-    });
-
-    serverUrl = service.url;
-    closeServer = service.close;
-    saveConfig({ url: service.url });
-    writeHaloRuntimeFile(service.url);
-
-    registerMainIpcHandlers(() => mainWindow, storeRef, () => serverUrl);
-    createWindow(devRendererUrl || service.url, false);
-
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
-        createWindow(devRendererUrl || serverUrl, false);
-      }
-    });
-  })
-  .catch((error) => {
-    dialog.showErrorBox('无法启动哈喽画布', error instanceof Error ? error.message : String(error));
-    app.quit();
+const gotSingleInstanceLock = !app.isPackaged || app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
   });
+
+  void app
+    .whenReady()
+    .then(async () => {
+      const haloHome = resolveWritableHaloHome();
+      const dataDirectory = join(haloHome, 'workspace');
+      sqliteStore = new SqliteCommercialStore(join(dataDirectory, 'halocanvas.sqlite'));
+      const storeRef = sqliteStore;
+
+      const devRendererUrl = process.env.ELECTRON_RENDERER_URL;
+      const rendererDistDir = join(import.meta.dirname, '../renderer');
+      const web: LocalWeb = devRendererUrl
+        ? {
+            create: async () => ({
+              middleware: (_req, _res, next) => next(),
+              close: async () => {},
+            }),
+          }
+        : { directory: rendererDistDir };
+
+      const service = await startGatewayWithPortFallback({
+        dataDirectory,
+        preferredPort: Number(process.env.GATEWAY_PORT || DEFAULT_PORT),
+        web,
+        storeRef,
+      });
+
+      serverUrl = service.url;
+      closeServer = service.close;
+      try {
+        saveConfig({ url: service.url });
+      } catch {
+        // Global ~/.halocanvas may be write-protected in sandboxed environments
+      }
+      writeHaloRuntimeFile(haloHome, service.url);
+
+      registerMainIpcHandlers(() => mainWindow, storeRef, () => serverUrl);
+      createWindow(devRendererUrl || service.url, false);
+
+      app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0) {
+          createWindow(devRendererUrl || serverUrl, false);
+        }
+      });
+    })
+    .catch((error) => {
+      dialog.showErrorBox('无法启动哈喽画布', error instanceof Error ? error.message : String(error));
+      app.quit();
+    });
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

@@ -13,6 +13,7 @@ import (
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/filelink"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/storage"
+	"gorm.io/gorm"
 )
 
 const (
@@ -95,6 +96,7 @@ type Contract interface {
 
 type Service struct {
 	mu      sync.RWMutex
+	db      *gorm.DB
 	storage *storage.Registry
 	signer  *filelink.Signer
 	files   map[string]*FileRecord
@@ -256,6 +258,7 @@ func (s *Service) SaveFile(_ context.Context, in SaveFileInput) (*FileRecord, er
 
 	s.mu.Lock()
 	s.files[fileID] = rec
+	s.persistFileRecord(rec)
 	s.mu.Unlock()
 
 	out := s.withSignedURL(rec)
@@ -305,6 +308,7 @@ func (s *Service) RegisterObject(_ context.Context, in RegisterObjectInput) (*Fi
 
 	s.mu.Lock()
 	s.files[fileID] = rec
+	s.persistFileRecord(rec)
 	s.mu.Unlock()
 
 	out := s.withSignedURL(rec)
@@ -450,6 +454,7 @@ func (s *Service) DeleteFile(_ context.Context, ownerPhone string, isAdmin bool,
 		return errs.Forbidden(errs.CodeForbidden)
 	}
 	delete(s.files, fileID)
+	s.deletePersistedFile(fileID)
 	s.mu.Unlock()
 
 	if drv, err := s.storage.For(rec.Storage); err == nil {

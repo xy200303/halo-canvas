@@ -1,6 +1,7 @@
 package router
 
 import (
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -12,12 +13,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/halocanvas/halo-canvas/backend/internal/middleware"
+	"github.com/halocanvas/halo-canvas/backend/internal/module/billing"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/content"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/file"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/iam"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/modelgw"
 	gosync "github.com/halocanvas/halo-canvas/backend/internal/module/sync"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/payment"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/response"
 )
 
@@ -54,6 +57,69 @@ func rewriteLocalStorageOrigin(rawURL, baseOrigin string) string {
 func registerClientRoutes(r *gin.Engine, ct *Container) {
 	v1 := r.Group("/api/v1")
 
+	// ---- Public Payment Gateway Asynchronous Webhooks (WeChat Pay V3 AES-256-GCM & Alipay RSA2) ----
+
+	v1.POST("/webhooks/payment/wechat", func(c *gin.Context) {
+		rawBody, err := io.ReadAll(io.LimitReader(c.Request.Body, 512<<10))
+		if err != nil || len(rawBody) == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"code": "FAIL", "message": "empty body"})
+			return
+		}
+		ev, err := ct.Payment.VerifyWeChatWebhook(c.Request.Header, rawBody)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"code": "FAIL", "message": err.Error()})
+			return
+		}
+		if ev.Paid {
+			_, _ = ct.Billing.ConfirmOrderPaid(c.Request.Context(), ev.OrderNo, ev.PayChannel, ev.ChannelTxID)
+		}
+		c.JSON(http.StatusOK, gin.H{"code": "SUCCESS", "message": "成功"})
+	})
+
+	v1.POST("/webhooks/payment/alipay", func(c *gin.Context) {
+		if err := c.Request.ParseForm(); err != nil {
+			c.String(http.StatusBadRequest, "fail")
+			return
+		}
+		ev, err := ct.Payment.VerifyAlipayWebhook(c.Request.PostForm)
+		if err != nil {
+			c.String(http.StatusUnauthorized, "fail")
+			return
+		}
+		if ev.Paid {
+			_, _ = ct.Billing.ConfirmOrderPaid(c.Request.Context(), ev.OrderNo, ev.PayChannel, ev.ChannelTxID)
+		}
+		c.String(http.StatusOK, "success")
+	})
+
+	handleZPayWebhook := func(c *gin.Context) {
+		_ = c.Request.ParseForm()
+		merged := url.Values{}
+		for k, arr := range c.Request.URL.Query() {
+			for _, v := range arr {
+				merged.Add(k, v)
+			}
+		}
+		for k, arr := range c.Request.PostForm {
+			if _, exists := merged[k]; !exists {
+				for _, v := range arr {
+					merged.Add(k, v)
+				}
+			}
+		}
+		ev, err := ct.Payment.VerifyZPayWebhook(merged)
+		if err != nil {
+			c.String(http.StatusUnauthorized, "fail")
+			return
+		}
+		if ev.Paid {
+			_, _ = ct.Billing.ConfirmOrderPaid(c.Request.Context(), ev.OrderNo, ev.PayChannel, ev.ChannelTxID)
+		}
+		c.String(http.StatusOK, "success")
+	}
+	v1.GET("/webhooks/payment/zpay", handleZPayWebhook)
+	v1.POST("/webhooks/payment/zpay", handleZPayWebhook)
+
 	// ---- Public Authentication & Bootstrap Endpoints (Phone Primary Key + SMS + WeChat) ----
 
 	v1.GET("/auth/public-config", func(c *gin.Context) {
@@ -73,6 +139,7 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			"support_contact":       sys.SupportContact,
 			"billing_display_mode":  sys.BillingDisplayMode,
 			"credits_per_yuan":      sys.CreditsPerYuan.String(),
+			"payment_channels":      ct.Payment.AvailableChannels(),
 		})
 	})
 
@@ -366,6 +433,7 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			"credit_packs":         packs,
 			"billing_display_mode": sys.BillingDisplayMode,
 			"credits_per_yuan":     sys.CreditsPerYuan.String(),
+			"payment_channels":     ct.Payment.AvailableChannels(),
 		})
 	})
 
@@ -376,6 +444,52 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			return
 		}
 		response.OK(c, list)
+	})
+
+	// ---- Public / Viewer-Aware Community Canvas Square (Feed, Detail / Share Code, Comments) ----
+
+	v1.GET("/community/canvases", ct.Access.OptionalUser(), func(c *gin.Context) {
+		list, err := ct.Content.ListCommunityCanvases(c.Request.Context(), content.CommunityListFilter{
+			Sort:     c.Query("sort"),
+			Category: c.Query("category"),
+			Keyword:  c.Query("q"),
+			Viewer:   c.GetString(middleware.CtxKeyUserID),
+		})
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		paginateSlice(c, list)
+	})
+
+	v1.GET("/community/canvases/:id", ct.Access.OptionalUser(), func(c *gin.Context) {
+		isAdmin := c.GetString(middleware.CtxKeyRole) == "admin"
+		item, err := ct.Content.GetCommunityCanvas(
+			c.Request.Context(),
+			c.Param("id"),
+			c.GetString(middleware.CtxKeyUserID),
+			isAdmin,
+		)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, item)
+	})
+
+	v1.GET("/community/canvases/:id/comments", ct.Access.OptionalUser(), func(c *gin.Context) {
+		isAdmin := c.GetString(middleware.CtxKeyRole) == "admin"
+		comments, err := ct.Content.ListCommunityComments(
+			c.Request.Context(),
+			c.Param("id"),
+			c.GetString(middleware.CtxKeyUserID),
+			isAdmin,
+		)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, comments)
 	})
 
 	// ---- Authenticated User Routes (Keyed by Phone Primary Key & Casbin `client:workspace`) ----
@@ -460,22 +574,158 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 		response.OK(c, quote)
 	})
 
+	buildOrderCheckoutPayload := func(ord *billing.Order, qr *payment.QRSession) gin.H {
+		codeURL := ord.CodeURL
+		qrSVG := ""
+		payCh := ord.PayChannel
+		if qr != nil {
+			codeURL = qr.CodeURL
+			qrSVG = qr.QRSVGDataURL
+			payCh = qr.PayChannel
+		} else if codeURL != "" {
+			qrSVG = payment.RenderQRImageDataURL(codeURL)
+		}
+		return gin.H{
+			"id":                 ord.ID,
+			"order_no":           ord.OrderNo,
+			"user_id":            ord.UserID,
+			"order_type":         ord.OrderType,
+			"target_id":          ord.TargetID,
+			"original_yuan":      ord.OriginalYuan,
+			"discount_yuan":      ord.DiscountYuan,
+			"payable_yuan":       ord.PayableYuan,
+			"is_promo":           ord.IsPromo,
+			"tos_version":        ord.TosVersion,
+			"pay_channel":        payCh,
+			"channel_tx_id":      ord.ChannelTxID,
+			"code_url":           codeURL,
+			"qr_svg_data_url":    qrSVG,
+			"available_channels": ct.Payment.AvailableChannels(),
+			"status":             ord.Status,
+			"expires_at":         ord.ExpiresAt,
+			"paid_at":            ord.PaidAt,
+			"created_at":         ord.CreatedAt,
+		}
+	}
+
+	authed.GET("/billing/orders", func(c *gin.Context) {
+		list, err := ct.Billing.ListUserOrders(c.Request.Context(), c.GetString(middleware.CtxKeyUserID))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, list)
+	})
+
 	authed.POST("/billing/orders", func(c *gin.Context) {
 		var body struct {
 			OrderType  string `json:"order_type"`
 			TargetCode string `json:"target_code"`
 			TosVersion string `json:"tos_version"`
+			PayChannel string `json:"pay_channel"`
 		}
 		if err := c.ShouldBindJSON(&body); err != nil {
 			response.Fail(c, errs.BadRequest())
 			return
 		}
-		ord, err := ct.Billing.CreateOrder(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), body.OrderType, body.TargetCode, body.TosVersion)
+		if len(ct.Payment.AvailableChannels()) == 0 {
+			response.Fail(c, errs.New(errs.CodePaymentChannelUnconfig, http.StatusBadRequest, map[string]string{
+				"channel": payment.NormalizeChannel(body.PayChannel),
+			}))
+			return
+		}
+		userID := c.GetString(middleware.CtxKeyUserID)
+		ord, err := ct.Billing.CreateOrder(c.Request.Context(), userID, body.OrderType, body.TargetCode, body.TosVersion)
+		if err != nil {
+			// If user already has a pending order for the exact same target_code, reuse it seamlessly
+			if appErr, ok := err.(*errs.AppError); ok && appErr.Code == errs.CodeOrderAlreadyPending && appErr.Params["order_no"] != "" {
+				if existing, gErr := ct.Billing.GetOrder(c.Request.Context(), userID, appErr.Params["order_no"], false); gErr == nil && existing != nil && existing.Status == "pending" && existing.TargetID == strings.TrimSpace(body.TargetCode) {
+					ord = existing
+					err = nil
+				}
+			}
+		}
 		if err != nil {
 			response.Fail(c, err)
 			return
 		}
-		response.OK(c, ord)
+
+		qr, qrErr := ct.Payment.CreateQRSession(c.Request.Context(), payment.CreateQRInput{
+			OrderNo:    ord.OrderNo,
+			Subject:    "哈喽画布 · " + ord.TargetID,
+			AmountYuan: ord.PayableYuan,
+			Channel:    body.PayChannel,
+			ClientIP:   c.ClientIP(),
+			ExpireAt:   ord.ExpiresAt,
+		})
+		if qrErr != nil {
+			_ = ct.Billing.CancelPendingOrder(c.Request.Context(), userID, ord.OrderNo)
+			if errors.Is(qrErr, payment.ErrChannelUnconfigured) {
+				response.Fail(c, errs.New(errs.CodePaymentChannelUnconfig, http.StatusBadRequest, map[string]string{
+					"channel": payment.NormalizeChannel(body.PayChannel),
+				}))
+				return
+			}
+			response.Fail(c, errs.New(errs.CodePaymentGatewayError, http.StatusBadGateway, nil))
+			return
+		}
+		ord, _ = ct.Billing.SetOrderPaymentSession(c.Request.Context(), ord.OrderNo, qr.PayChannel, qr.CodeURL)
+		response.OK(c, buildOrderCheckoutPayload(ord, qr))
+	})
+
+	authed.POST("/billing/orders/:orderNo/pay", func(c *gin.Context) {
+		var body struct {
+			PayChannel string `json:"pay_channel"`
+		}
+		_ = c.ShouldBindJSON(&body)
+		userID := c.GetString(middleware.CtxKeyUserID)
+		ord, err := ct.Billing.GetOrder(c.Request.Context(), userID, c.Param("orderNo"), false)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		if ord.Status != "pending" {
+			response.OK(c, buildOrderCheckoutPayload(ord, nil))
+			return
+		}
+		qr, qrErr := ct.Payment.CreateQRSession(c.Request.Context(), payment.CreateQRInput{
+			OrderNo:       ord.OrderNo,
+			Subject:       "哈喽画布 · " + ord.TargetID,
+			AmountYuan:    ord.PayableYuan,
+			Channel:       body.PayChannel,
+			ClientIP:      c.ClientIP(),
+			StrictChannel: strings.TrimSpace(body.PayChannel) != "",
+			ExpireAt:      ord.ExpiresAt,
+		})
+		if qrErr != nil {
+			if errors.Is(qrErr, payment.ErrChannelUnconfigured) {
+				response.Fail(c, errs.New(errs.CodePaymentChannelUnconfig, http.StatusBadRequest, map[string]string{
+					"channel": payment.NormalizeChannel(body.PayChannel),
+				}))
+				return
+			}
+			response.Fail(c, errs.New(errs.CodePaymentGatewayError, http.StatusBadGateway, nil))
+			return
+		}
+		ord, _ = ct.Billing.SetOrderPaymentSession(c.Request.Context(), ord.OrderNo, qr.PayChannel, qr.CodeURL)
+		response.OK(c, buildOrderCheckoutPayload(ord, qr))
+	})
+
+	authed.GET("/billing/orders/:orderNo", func(c *gin.Context) {
+		userID := c.GetString(middleware.CtxKeyUserID)
+		ord, err := ct.Billing.GetOrder(c.Request.Context(), userID, c.Param("orderNo"), false)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		if ord.Status == "pending" && ord.PayChannel != "" {
+			if qRes, qErr := ct.Payment.QueryOrder(c.Request.Context(), ord.PayChannel, ord.OrderNo); qErr == nil && qRes != nil && qRes.Paid {
+				if paidOrd, cErr := ct.Billing.ConfirmOrderPaid(c.Request.Context(), ord.OrderNo, ord.PayChannel, qRes.ChannelTxID); cErr == nil && paidOrd != nil {
+					ord = paidOrd
+				}
+			}
+		}
+		response.OK(c, buildOrderCheckoutPayload(ord, nil))
 	})
 
 	authed.POST("/billing/orders/:orderNo/cancel", func(c *gin.Context) {
@@ -484,15 +734,6 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			return
 		}
 		response.OK(c, gin.H{"cancelled": true})
-	})
-
-	authed.POST("/billing/orders/:orderNo/mock-pay", func(c *gin.Context) {
-		ord, err := ct.Billing.ConfirmOrderPaid(c.Request.Context(), c.Param("orderNo"), "wechat_native", "mock_tx")
-		if err != nil {
-			response.Fail(c, err)
-			return
-		}
-		response.OK(c, ord)
 	})
 
 	authed.POST("/billing/redeem", func(c *gin.Context) {
@@ -764,5 +1005,100 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 			return
 		}
 		response.OK(c, gin.H{"deleted": true})
+	})
+
+	// ---- Authenticated Community Canvas Actions (Publish, Delete, Like, Remix, Comment) ----
+
+	resolveCallerDisplayName := func(c *gin.Context, phone string) string {
+		if u, err := ct.IAM.GetUser(c.Request.Context(), phone); err == nil && u != nil && strings.TrimSpace(u.Nickname) != "" {
+			return strings.TrimSpace(u.Nickname)
+		}
+		if adm, err := ct.IAM.GetAdminProfile(c.Request.Context(), phone); err == nil && adm != nil && strings.TrimSpace(adm.Name) != "" {
+			return strings.TrimSpace(adm.Name)
+		}
+		return ""
+	}
+
+	authed.POST("/community/canvases", func(c *gin.Context) {
+		var in content.PublishCommunityCanvasInput
+		if err := c.ShouldBindJSON(&in); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		userPhone := c.GetString(middleware.CtxKeyUserID)
+		published, err := ct.Content.PublishCommunityCanvas(
+			c.Request.Context(),
+			userPhone,
+			resolveCallerDisplayName(c, userPhone),
+			in,
+		)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, published)
+	})
+
+	authed.DELETE("/community/canvases/:id", func(c *gin.Context) {
+		userPhone := c.GetString(middleware.CtxKeyUserID)
+		isAdmin := c.GetString(middleware.CtxKeyRole) == "admin"
+		if err := ct.Content.DeleteCommunityCanvas(c.Request.Context(), c.Param("id"), userPhone, isAdmin); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, gin.H{"deleted": true, "id": c.Param("id")})
+	})
+
+	authed.POST("/community/canvases/:id/like", func(c *gin.Context) {
+		liked, count, err := ct.Content.ToggleCommunityLike(c.Request.Context(), c.Param("id"), c.GetString(middleware.CtxKeyUserID))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, gin.H{"liked": liked, "like_count": count})
+	})
+
+	authed.POST("/community/canvases/:id/remix", func(c *gin.Context) {
+		item, err := ct.Content.RecordCommunityRemix(c.Request.Context(), c.Param("id"), c.GetString(middleware.CtxKeyUserID))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, item)
+	})
+
+	authed.POST("/community/canvases/:id/comments", func(c *gin.Context) {
+		var body struct {
+			Content  string `json:"content"`
+			ParentID string `json:"parent_id"`
+		}
+		if err := c.ShouldBindJSON(&body); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		userPhone := c.GetString(middleware.CtxKeyUserID)
+		created, err := ct.Content.AddCommunityComment(
+			c.Request.Context(),
+			c.Param("id"),
+			userPhone,
+			resolveCallerDisplayName(c, userPhone),
+			body.Content,
+			body.ParentID,
+		)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, created)
+	})
+
+	authed.DELETE("/community/canvases/:id/comments/:commentId", func(c *gin.Context) {
+		userPhone := c.GetString(middleware.CtxKeyUserID)
+		isAdmin := c.GetString(middleware.CtxKeyRole) == "admin"
+		if err := ct.Content.DeleteCommunityComment(c.Request.Context(), c.Param("id"), c.Param("commentId"), userPhone, isAdmin); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, gin.H{"deleted": true, "comment_id": c.Param("commentId")})
 	})
 }

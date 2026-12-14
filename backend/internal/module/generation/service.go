@@ -17,6 +17,7 @@ import (
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/async"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 )
 
 // AIGCTraceMetadata implements GB 45438-2025 mandatory implicit synthetic content provenance tagging.
@@ -94,10 +95,12 @@ type Contract interface {
 	ListAllTasksAdmin(ctx context.Context, statusFilter string) ([]Task, error)
 	RetryTaskAdmin(ctx context.Context, taskID string) (*Task, error)
 	ForceRefundTaskAdmin(ctx context.Context, taskID string) error
+	MarkTasksTimedOut(ctx context.Context, taskIDs []string)
 }
 
 type Service struct {
 	mu         sync.RWMutex
+	db         *gorm.DB
 	billingSvc billing.Contract
 	modelSvc   modelgw.Contract
 	contentSvc content.Contract
@@ -196,6 +199,7 @@ func (s *Service) RecordSyncCall(_ context.Context, rec SyncCallRecord) *Task {
 
 	s.mu.Lock()
 	s.tasks[taskID] = task
+	s.persistTaskLocked(task)
 	cp := *task
 	s.mu.Unlock()
 	return &cp
@@ -232,7 +236,8 @@ func (s *Service) SubmitTask(ctx context.Context, userID, idempotencyKey string,
 	accHash := sha256.Sum256([]byte(userID))
 	now := time.Now().UTC()
 	charCnt := 0
-	if modelgw.NormalizeModality(req.MediaType) == "audio" {
+	normMod := modelgw.NormalizeModality(req.MediaType)
+	if normMod == "tts" || normMod == "audio" {
 		charCnt = utf8.RuneCountInString(strings.TrimSpace(req.Prompt))
 	}
 	task := &Task{
@@ -264,6 +269,7 @@ func (s *Service) SubmitTask(ctx context.Context, userID, idempotencyKey string,
 	s.mu.Lock()
 	s.tasks[taskID] = task
 	s.byIdem[idemComposite] = taskID
+	s.persistTaskLocked(task)
 	cp := *task
 	s.mu.Unlock()
 
@@ -283,6 +289,7 @@ func (s *Service) runWorker(taskID string) {
 		return
 	}
 	task.Status = "running"
+	s.persistTaskLocked(task)
 	req := task.RequestPayload
 	pricingMode := task.PricingMode
 	discountRate := task.DiscountRate
@@ -304,6 +311,7 @@ func (s *Service) runWorker(taskID string) {
 		task.UpstreamCostYuan = decimal.Zero
 		task.GrossProfitYuan = decimal.Zero
 		task.FinishedAt = &fin
+		s.persistTaskLocked(task)
 		_ = s.billingSvc.ReleaseTaskHold(ctx, taskID, "upstream failure")
 		return
 	}
@@ -339,6 +347,7 @@ func (s *Service) runWorker(taskID string) {
 	task.UpstreamCostYuan = actualUpstreamCost
 	task.GrossProfitYuan = actualCharged.Sub(actualUpstreamCost).Round(6)
 	task.FinishedAt = &fin
+	s.persistTaskLocked(task)
 	_ = s.billingSvc.CaptureTaskHold(ctx, taskID, actualCharged)
 }
 
@@ -405,6 +414,30 @@ func (s *Service) ForceRefundTaskAdmin(ctx context.Context, taskID string) error
 	t.ErrorCode = "ADMIN_FORCE_REFUND"
 	t.ChargedYuan = decimal.Zero
 	t.GrossProfitYuan = decimal.Zero
+	s.persistTaskLocked(t)
 	s.mu.Unlock()
 	return s.billingSvc.ReleaseTaskHold(ctx, taskID, "admin forced refund")
+}
+
+func (s *Service) MarkTasksTimedOut(_ context.Context, taskIDs []string) {
+	if len(taskIDs) == 0 {
+		return
+	}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range taskIDs {
+		t, ok := s.tasks[strings.TrimSpace(id)]
+		if !ok || t.Status == "succeeded" || t.Status == "failed" {
+			continue
+		}
+		t.Status = "failed"
+		t.ErrorCode = "TASK_TIMEOUT"
+		t.ErrorMessage = "generation task exceeded timeout window; frozen balance automatically released"
+		t.ChargedYuan = decimal.Zero
+		t.UpstreamCostYuan = decimal.Zero
+		t.GrossProfitYuan = decimal.Zero
+		t.FinishedAt = &now
+		s.persistTaskLocked(t)
+	}
 }

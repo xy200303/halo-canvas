@@ -252,6 +252,7 @@ func (s *Service) UpsertRole(_ context.Context, in UpsertRoleInput) (*RoleRecord
 			existing.Permissions = sanitizePerms(code, in.Permissions)
 		}
 		existing.UpdatedAt = time.Now()
+		s.persistRoleLocked(existing)
 		s.reloadCasbinPoliciesLocked()
 		cp := *existing
 		cp.Permissions = s.rolePermissionsLocked(code)
@@ -272,6 +273,7 @@ func (s *Service) UpsertRole(_ context.Context, in UpsertRoleInput) (*RoleRecord
 		UpdatedAt:   time.Now(),
 	}
 	s.roles[code] = rec
+	s.persistRoleLocked(rec)
 	s.reloadCasbinPoliciesLocked()
 	cp := *rec
 	return &cp, nil
@@ -288,6 +290,7 @@ func (s *Service) UpdateRolePermissions(_ context.Context, roleCode string, perm
 	}
 	rec.Permissions = sanitizePerms(code, perms)
 	rec.UpdatedAt = time.Now()
+	s.persistRoleLocked(rec)
 	s.reloadCasbinPoliciesLocked()
 
 	cp := *rec
@@ -308,15 +311,18 @@ func (s *Service) DeleteRole(_ context.Context, roleCode string) error {
 		return errs.New(errs.CodeBuiltinRoleProtected, http.StatusBadRequest, nil)
 	}
 	delete(s.roles, code)
+	s.deletePersistedRoleLocked(code)
 	for _, u := range s.users {
 		if normalizeRole(u.Role) == code {
 			u.Role = "user"
+			s.persistUserLocked(u)
 		}
 	}
 	for _, a := range s.admins {
 		if normalizeRole(a.Role) == code {
 			a.Role = "user"
 			a.IsActive = false
+			s.persistAdminLocked(a)
 		}
 	}
 	s.reloadCasbinPoliciesLocked()
@@ -338,6 +344,7 @@ func (s *Service) SetUserRole(_ context.Context, phone, roleCode string) (*User,
 		return nil, errs.NotFound()
 	}
 	u.Role = code
+	s.persistUserLocked(u)
 	if s.roleHasAdminAccessLocked(code) {
 		s.admins[phone] = &AdminUser{
 			Phone:        u.Phone,
@@ -347,9 +354,11 @@ func (s *Service) SetUserRole(_ context.Context, phone, roleCode string) (*User,
 			CreatedAt:    u.CreatedAt,
 			passwordHash: u.passwordHash,
 		}
+		s.persistAdminLocked(s.admins[phone])
 	} else if adm, ok := s.admins[phone]; ok && phone != strings.TrimSpace(s.cfg.AdminPhone) {
 		adm.Role = code
 		adm.IsActive = false
+		s.persistAdminLocked(adm)
 	}
 	cp := *u
 	return &cp, nil

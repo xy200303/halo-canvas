@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/config"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/redisx"
 )
 
 const (
@@ -166,31 +167,72 @@ func (s *Sender) callTC3(action string, body []byte, region string, now time.Tim
 }
 
 // OTPStore enforces 60s send cooldown, 5-minute code TTL, and 5 max verification attempts per code.
+// When Redis is attached, OTP records and cooldowns are shared across all backend instances.
 type OTPStore struct {
 	mu      sync.Mutex
+	redis   *redisx.Client
 	records map[string]*otpEntry
 }
 
 type otpEntry struct {
-	code         string
-	sentAt       time.Time
-	expiresAt    time.Time
-	attemptCount int
+	Code         string    `json:"code"`
+	SentAt       time.Time `json:"sent_at"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	AttemptCount int       `json:"attempt_count"`
 }
 
 func NewOTPStore() *OTPStore {
 	return &OTPStore{records: make(map[string]*otpEntry)}
 }
 
+func (st *OTPStore) AttachRedis(cli *redisx.Client) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.redis = cli
+}
+
+func (st *OTPStore) loadEntryLocked(phone string) (*otpEntry, bool) {
+	if st.redis != nil && st.redis.Enabled() {
+		if raw, ok, err := st.redis.Get("halocanvas:otp:" + phone); err == nil && ok && raw != "" {
+			var parsed otpEntry
+			if json.Unmarshal([]byte(raw), &parsed) == nil {
+				return &parsed, true
+			}
+		}
+	}
+	rec, ok := st.records[phone]
+	return rec, ok
+}
+
+func (st *OTPStore) saveEntryLocked(phone string, rec *otpEntry, now time.Time) {
+	st.records[phone] = rec
+	if st.redis != nil && st.redis.Enabled() {
+		if b, err := json.Marshal(rec); err == nil {
+			ttl := rec.ExpiresAt.Sub(now)
+			if ttl < SendCooldown {
+				ttl = CodeTTL
+			}
+			_ = st.redis.Set("halocanvas:otp:"+phone, string(b), ttl)
+		}
+	}
+}
+
+func (st *OTPStore) deleteEntryLocked(phone string) {
+	delete(st.records, phone)
+	if st.redis != nil && st.redis.Enabled() {
+		_ = st.redis.Del("halocanvas:otp:" + phone)
+	}
+}
+
 // CheckCooldown returns remaining cooldown seconds (>0) if phone recently requested an OTP.
 func (st *OTPStore) CheckCooldown(phone string, now time.Time) int {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	rec, ok := st.records[phone]
+	rec, ok := st.loadEntryLocked(phone)
 	if !ok {
 		return 0
 	}
-	until := rec.sentAt.Add(SendCooldown)
+	until := rec.SentAt.Add(SendCooldown)
 	if now.Before(until) {
 		rem := int(until.Sub(now).Seconds())
 		if rem < 1 {
@@ -204,33 +246,35 @@ func (st *OTPStore) CheckCooldown(phone string, now time.Time) int {
 func (st *OTPStore) Save(phone, code string, now time.Time) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.records[phone] = &otpEntry{
-		code:         code,
-		sentAt:       now,
-		expiresAt:    now.Add(CodeTTL),
-		attemptCount: 0,
-	}
+	st.saveEntryLocked(phone, &otpEntry{
+		Code:         code,
+		SentAt:       now,
+		ExpiresAt:    now.Add(CodeTTL),
+		AttemptCount: 0,
+	}, now)
 }
 
 // Verify consumes the OTP on match and invalidates it after MaxVerifyAttempt failed tries.
 func (st *OTPStore) Verify(phone, candidate string, now time.Time) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	rec, ok := st.records[phone]
+	rec, ok := st.loadEntryLocked(phone)
 	if !ok {
 		return false
 	}
-	if !now.Before(rec.expiresAt) {
-		delete(st.records, phone)
+	if !now.Before(rec.ExpiresAt) {
+		st.deleteEntryLocked(phone)
 		return false
 	}
-	rec.attemptCount++
-	if subtle.ConstantTimeCompare([]byte(rec.code), []byte(strings.TrimSpace(candidate))) == 1 {
-		delete(st.records, phone)
+	rec.AttemptCount++
+	if subtle.ConstantTimeCompare([]byte(rec.Code), []byte(strings.TrimSpace(candidate))) == 1 {
+		st.deleteEntryLocked(phone)
 		return true
 	}
-	if rec.attemptCount >= MaxVerifyAttempt {
-		delete(st.records, phone)
+	if rec.AttemptCount >= MaxVerifyAttempt {
+		st.deleteEntryLocked(phone)
+	} else {
+		st.saveEntryLocked(phone, rec, now)
 	}
 	return false
 }

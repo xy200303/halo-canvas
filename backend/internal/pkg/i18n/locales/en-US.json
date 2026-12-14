@@ -43,5 +43,10 @@
   "REDEEM_CODE_INVALID": "Redeem code is invalid, expired, or already used",
   "MODEL_TIER_REQUIRED": "Model or specification {model} requires membership tier >= {min_tier}; please upgrade to unlock",
   "MODERATION_BLOCKED": "Submitted content was blocked by safety policy; zero balance was charged",
-  "PRESIGN_LIMIT_EXCEEDED": "Upload file type or size exceeds safety limit (max {max_mb} MB)"
+  "PRESIGN_LIMIT_EXCEEDED": "Upload file type or size exceeds safety limit (max {max_mb} MB)",
+  "COMMUNITY_SHARE_NOT_FOUND": "Shared canvas or share code was not found or has been unpublished",
+  "COMMUNITY_COMMENT_EMPTY": "Comment content cannot be empty and must not exceed 500 characters",
+  "PAYMENT_CHANNEL_UNCONFIGURED": "Payment channel ({channel}) has no live merchant credentials configured",
+  "PAYMENT_GATEWAY_ERROR": "Upstream payment gateway request failed; please verify app keys and contract status",
+  "PAYMENT_MOCK_DISABLED": "Simulated payment is strictly disabled; please complete payment via a live gateway"
 }

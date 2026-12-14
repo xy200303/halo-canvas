@@ -195,10 +195,7 @@ export function HaloSandboxQrSvg({ seed }: { seed: string }) {
       ))}
       {/* Center Brand Badge */}
       <rect x="65" y="65" width="38" height="38" rx="9" fill="#ffffff" stroke="#e4e4e7" strokeWidth="1.5" />
-      <g transform="translate(71, 71) scale(0.406)" fill="#18181b">
-        <path d="M51.25 19.11A23 23 0 1 0 51.25 44.89A18.2 18.2 0 1 1 51.25 19.11Z" />
-        <path d="M37.3 21.3Q39.8 18.8 42.3 21.3L50.5 29.5Q53 32 50.5 34.5L42.3 42.7Q39.8 45.2 37.3 42.7L29.1 34.5Q26.6 32 29.1 29.5Z" />
-      </g>
+      <image href="/logo.svg" x="69" y="69" width="30" height="30" preserveAspectRatio="xMidYMid meet" />
     </svg>
   );
 }

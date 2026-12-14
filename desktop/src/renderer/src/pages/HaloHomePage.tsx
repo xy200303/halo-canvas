@@ -1,95 +1,73 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowRight,
-  Clapperboard,
+  BookOpen,
   CopyPlus,
-  Film,
-  ImagePlus,
-  LayoutGrid,
+  FolderPlus,
+  Heart,
   LoaderCircle,
-  Sparkles,
-  UserRoundCheck,
-  Wand2,
+  MessageCircle,
+  Plus,
+  Search,
+  Send,
+  Share2,
   X,
 } from 'lucide-react';
-import { Popover, PopoverContent, PopoverTrigger } from '@infinite-canvas/plugin-sdk/ui/popover';
+import { nanoid } from 'nanoid';
+import { toast } from 'sonner';
+import type { CanvasAssetInput } from '@infinite-canvas/plugin-sdk';
 import { Button } from '@infinite-canvas/plugin-sdk/ui/button';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@infinite-canvas/plugin-sdk/ui/tooltip';
 import { cn } from '@infinite-canvas/plugin-sdk/ui/utils';
+import { AssetPickerModal } from '@workbench/components/canvas/asset-picker-modal';
 import { ImageThumbnail } from '@workbench/components/image-thumbnail';
 import { ModelPicker } from '@workbench/components/model-picker';
+import { PromptSelectDialog } from '@workbench/components/prompts/prompt-select-dialog';
+import { workbenchMessageOptions } from '@workbench/components/ui/sonner';
+import { useReferenceImages } from '@workbench/hooks/use-reference-images';
+import { useReferencePaste } from '@workbench/hooks/use-reference-paste';
 import { greeting } from '@workbench/lib/greeting';
-import { imageBlobDimensions, saveImageBlob } from '@workbench/services/image-storage';
+import { CreateComposer } from '@workbench/pages/create/components/create-composer';
+import { stageCreateDraft } from '@workbench/services/create/draft';
 import type { CreateMode } from '@workbench/services/create/logs';
+import { imageBlobDimensions, saveImageBlob } from '@workbench/services/image-storage';
 import { useCanvasStore } from '@workbench/stores/canvas/use-canvas-store';
 import { useAgentStore } from '@workbench/stores/use-agent-store';
 import type { AgentChatImage } from '@workbench/stores/use-agent-chat-store';
 import { useAssetStore } from '@workbench/stores/use-asset-store';
-import { useConfigStore } from '@workbench/stores/use-config-store';
-import { toast } from 'sonner';
+import { useConfigStore, useEffectiveConfig } from '@workbench/stores/use-config-store';
 import {
-  cloneWorkflowTemplateToCanvas,
-  HALO_WORKFLOW_TEMPLATES,
-  type HaloWorkflowTemplate,
-} from './haloWorkflowTemplates';
+  buildCommunityShareCopyText,
+  cloneCommunitySnapshotToLocalProject,
+  COMMUNITY_CATEGORIES,
+  fetchCommunityCanvases,
+  recordAndFetchCommunityRemix,
+  toggleCommunityCanvasLike,
+  type CommunityCanvasItem,
+  type CommunitySort,
+} from '../community/communityApi';
+import { CommunityCanvasDetailDialog } from '../community/CommunityCanvasDetailDialog';
+import { CommunityTopologyPreview } from '../community/CommunityTopologyPreview';
 import { HaloVideoReplicaPanel } from './HaloVideoReplicaPanel';
 
-type HomeCreationMode = 'director' | 'quick' | 'replica';
+type HomeMode = 'canvas' | 'create' | 'replica';
 type DirectorRatio = '9:16' | '16:9' | '1:1';
-type TemplateCategoryFilter = '全部' | HaloWorkflowTemplate['category'];
 
 const DIRECTOR_RATIOS: ReadonlyArray<{
   key: DirectorRatio;
   label: string;
   imageSize: string;
 }> = [
-  { key: '9:16', label: '9:16 竖屏', imageSize: '864x1536' },
-  { key: '16:9', label: '16:9 横屏', imageSize: '1536x864' },
-  { key: '1:1', label: '1:1 方图', imageSize: '1024x1024' },
+  { key: '9:16', label: '9:16', imageSize: '864x1536' },
+  { key: '16:9', label: '16:9', imageSize: '1536x864' },
+  { key: '1:1', label: '1:1', imageSize: '1024x1024' },
 ];
 
-const QUICK_MODES: ReadonlyArray<{
-  key: CreateMode;
-  label: string;
-  capability: 'image' | 'video' | 'audio' | 'text';
-  configKey: 'imageModel' | 'videoModel' | 'audioModel' | 'textModel';
-  placeholder: string;
-}> = [
-  {
-    key: 'image',
-    label: '单张生图',
-    capability: 'image',
-    configKey: 'imageModel',
-    placeholder: '描述画面主体、构图、光影与材质细节，支持拖入参考图…',
-  },
-  {
-    key: 'video',
-    label: '单段视频',
-    capability: 'video',
-    configKey: 'videoModel',
-    placeholder: '描述镜头运动、人物动作与环境氛围，支持拖入首帧参考图…',
-  },
-  {
-    key: 'audio',
-    label: '配音与配乐',
-    capability: 'audio',
-    configKey: 'audioModel',
-    placeholder: '输入需要合成朗读的口播文案，或描述背景音乐氛围…',
-  },
-  {
-    key: 'agent',
-    label: '多轮对话',
-    capability: 'text',
-    configKey: 'textModel',
-    placeholder: '输入创作问题或生成任务，Agent 将生成可确认卡片…',
-  },
-];
-
-const DIRECTOR_QUICK_SPARKS = [
-  '国风冷萃茶 15 秒竖屏广告：冰块微距撞击、琥珀茶汤晕染与晨光竹影落版',
-  '赛博悬疑漫剧开场 4 镜：霓虹雨夜天台远景、银发女主回眸特写与瞳孔倒影',
-  '极简钛金属降噪耳机展示片：通勤静谧切换、工业转轴滑轨微距与午后书房桌搭',
-  '悬疑短剧黄金 3 秒钩子：逆时针跳动的旧怀表、男主惊醒抬头与走廊门缝强光',
+const SORT_TABS: ReadonlyArray<{ key: CommunitySort; label: string }> = [
+  { key: 'featured', label: '精选' },
+  { key: 'latest', label: '最新' },
+  { key: 'popular', label: '热门' },
+  { key: 'mine', label: '我的分享' },
 ];
 
 function deriveConciseProjectTitle(prompt: string): string {
@@ -106,30 +84,61 @@ export function HaloHomePage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const projects = useCanvasStore((s) => s.projects);
-  const projectsHydrated = useCanvasStore((s) => s.hydrated);
   const createProject = useCanvasStore((s) => s.createProject);
-
-  const config = useConfigStore((s) => s.config);
+  const config = useEffectiveConfig();
   const updateConfig = useConfigStore((s) => s.updateConfig);
   const openConfigDialog = useConfigStore((s) => s.openConfigDialog);
-
   const assets = useAssetStore((s) => s.assets);
 
-  const [mode, setMode] = useState<HomeCreationMode>(() =>
-    searchParams.get('mode') === 'replica' ? 'replica' : 'director',
+  const [mode, setMode] = useState<HomeMode>(() =>
+    searchParams.get('mode') === 'replica' ? 'replica' : 'canvas',
   );
-  const [quickMode, setQuickMode] = useState<CreateMode>('image');
+  const [createType, setCreateType] = useState<CreateMode>('agent');
   const [ratio, setRatio] = useState<DirectorRatio>('9:16');
   const [prompt, setPrompt] = useState('');
   const [attachedImages, setAttachedImages] = useState<AgentChatImage[]>([]);
   const [addingImage, setAddingImage] = useState(false);
+  const [preparingCreate, setPreparingCreate] = useState(false);
   const [droppedVideo, setDroppedVideo] = useState<File | null>(null);
-  const [templateFilter, setTemplateFilter] = useState<TemplateCategoryFilter>('全部');
+  const [promptDialogOpen, setPromptDialogOpen] = useState(false);
+  const [assetPickerOpen, setAssetPickerOpen] = useState(false);
 
-  const imageInputRef = useRef<HTMLInputElement>(null);
+  // Community Square State
+  const [sortBy, setSortBy] = useState<CommunitySort>('featured');
+  const [categoryFilter, setCategoryFilter] = useState<string>('全部');
+  const [communityItems, setCommunityItems] = useState<CommunityCanvasItem[]>([]);
+  const [loadingCommunity, setLoadingCommunity] = useState(true);
+  const [selectedCanvas, setSelectedCanvas] = useState<CommunityCanvasItem | null>(null);
+  const [remixingId, setRemixingId] = useState('');
 
-  // Sync URL `?mode=replica` or `?anchor=<assetId>`
+  const directorFileRef = useRef<HTMLInputElement>(null);
+  const pageSignal = useRef(new AbortController());
+  const pageAbort = () => pageSignal.current.signal;
+  const {
+    references,
+    setReferences,
+    acceptReferences,
+    addReferenceFiles,
+    pasteReferenceImages,
+    readReference,
+  } = useReferenceImages(undefined, { registerAssets: true });
+
+  useReferencePaste(
+    (files) => {
+      if (mode === 'create') void addReferenceFiles(files, pageAbort());
+      else void handleDirectorFilesAdded(files);
+    },
+    () => {
+      if (mode === 'create') void pasteReferenceImages(pageAbort());
+    },
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    pageSignal.current = controller;
+    return () => controller.abort();
+  }, []);
+
   useEffect(() => {
     if (searchParams.get('mode') === 'replica') {
       setMode('replica');
@@ -138,7 +147,7 @@ export function HaloHomePage() {
     if (anchorId) {
       const found = assets.find((a) => a.id === anchorId && a.kind === 'image');
       if (found && found.kind === 'image') {
-        setMode('director');
+        setMode('canvas');
         setAttachedImages((prev) =>
           prev.some((img) => img.storageKey === found.data.storageKey)
             ? prev
@@ -161,26 +170,36 @@ export function HaloHomePage() {
     }
   }, [assets, searchParams, setSearchParams]);
 
-  const anchorAssets = useMemo(
-    () => assets.filter((a) => a.kind === 'image' && Boolean(a.metadata?.haloAnchor)),
-    [assets],
-  );
+  const loadCommunityFeed = useCallback(async () => {
+    setLoadingCommunity(true);
+    try {
+      const res = await fetchCommunityCanvases({
+        sort: sortBy,
+        category: categoryFilter,
+        page: 1,
+        pageSize: 30,
+      });
+      setCommunityItems(res.list ?? []);
+    } catch {
+      setCommunityItems([]);
+    } finally {
+      setLoadingCommunity(false);
+    }
+  }, [categoryFilter, sortBy]);
 
-  // Compact 1-row recent canvases (prioritize canvases that actually have nodes!)
-  const recentCanvases = useMemo(() => {
-    const nonEmpty = projects.filter((p) => (p.nodes?.length ?? 0) > 0);
-    return (nonEmpty.length > 0 ? nonEmpty : projects).slice(0, 3);
-  }, [projects]);
+  useEffect(() => {
+    void loadCommunityFeed();
+  }, [loadCommunityFeed]);
 
-  const filteredTemplates = useMemo(
-    () =>
-      templateFilter === '全部'
-        ? HALO_WORKFLOW_TEMPLATES
-        : HALO_WORKFLOW_TEMPLATES.filter((t) => t.category === templateFilter),
-    [templateFilter],
-  );
+  useEffect(() => {
+    const onUpdated = () => {
+      void loadCommunityFeed();
+    };
+    window.addEventListener('halocanvas:community-updated', onUpdated);
+    return () => window.removeEventListener('halocanvas:community-updated', onUpdated);
+  }, [loadCommunityFeed]);
 
-  const handleFilesAdded = async (files: File[]) => {
+  const handleDirectorFilesAdded = async (files: File[]) => {
     if (!files.length) return;
     const videoFile = files.find(
       (f) => f.type.startsWith('video/') || /\.(mp4|mov|webm|mkv)$/i.test(f.name),
@@ -190,7 +209,6 @@ export function HaloHomePage() {
       setMode('replica');
       return;
     }
-
     const imageFiles = files.filter((f) => f.type.startsWith('image/'));
     if (!imageFiles.length) return;
     setAddingImage(true);
@@ -216,111 +234,190 @@ export function HaloHomePage() {
     }
   };
 
-  const handleAttachAnchorAsset = (assetId: string) => {
-    const found = anchorAssets.find((a) => a.id === assetId);
-    if (!found || found.kind !== 'image') return;
-    setAttachedImages((prev) =>
-      prev.some((img) => img.storageKey === found.data.storageKey)
-        ? prev
-        : [
-            ...prev,
+  const handleInsertPickedAsset = async (payload: CanvasAssetInput) => {
+    if (payload.kind === 'text') {
+      setPrompt(payload.content);
+      return;
+    }
+    if (payload.kind === 'image') {
+      if (mode === 'create') {
+        await acceptReferences(
+          [
             {
-              storageKey: found.data.storageKey,
-              name: found.title,
-              width: found.data.width || 1024,
-              height: found.data.height || 1024,
-              bytes: found.data.bytes || 0,
-              mimeType: found.data.mimeType || 'image/png',
+              id: nanoid(),
+              name: payload.title,
+              type: payload.mimeType,
+              dataUrl: payload.url,
+              storageKey: payload.storageKey,
             },
-          ].slice(0, 4),
-    );
-    toast.success(`已挂载一致性锚点：${found.title}`);
+          ],
+          pageAbort(),
+          'append',
+        );
+      } else if (payload.storageKey) {
+        setAttachedImages((prev) =>
+          prev.some((img) => img.storageKey === payload.storageKey)
+            ? prev
+            : [
+                ...prev,
+                {
+                  storageKey: payload.storageKey!,
+                  name: payload.title || '参考图',
+                  width: 1024,
+                  height: 1024,
+                  bytes: 0,
+                  mimeType: payload.mimeType || 'image/png',
+                },
+              ].slice(0, 4),
+        );
+      }
+      return;
+    }
+    toast.warning('当前输入框支持插入文本或图片资产', workbenchMessageOptions.warning);
   };
 
-  const activeQuickSpec = QUICK_MODES.find((m) => m.key === quickMode) ?? QUICK_MODES[0];
-  const looksLikeVideoUrl = /^https?:\/\/\S+/i.test(prompt.trim());
-
-  const handleSubmit = () => {
-    const cleanPrompt = prompt.trim();
-    if (!cleanPrompt && attachedImages.length === 0) {
-      toast.info('请先输入你的短片创意、画面描述，或点击下方同款工作流一键复刻');
-      return;
-    }
-
-    if (mode === 'quick') {
-      if (!config[activeQuickSpec.configKey]) {
-        openConfigDialog(false, 'builtin:channels');
-        toast.info('请先在模型渠道中配置并选择可用模型');
-        return;
+  const handleStartSingleCreate = async () => {
+    const text = prompt.trim();
+    if (!text || preparingCreate) return;
+    setPreparingCreate(true);
+    try {
+      const files: File[] = [];
+      for (const item of references) {
+        const blob = await readReference(item, pageAbort());
+        files.push(new File([blob], item.name, { type: item.type || 'image/png' }));
       }
-      const params = new URLSearchParams({
-        type: quickMode,
-        prompt: cleanPrompt,
-        run: '1',
-      });
-      navigate(`/create?${params.toString()}`);
+      stageCreateDraft({ type: createType, files });
+      navigate(`/create?prompt=${encodeURIComponent(text)}&type=${createType}&run=1`);
+    } catch {
+      if (!pageAbort().aborted) {
+        toast.error('参考图暂时无法带入创作页，请重试。', workbenchMessageOptions.error);
+      }
+    } finally {
+      if (!pageAbort().aborted) setPreparingCreate(false);
+    }
+  };
+
+  const handleStartDirectorCanvas = () => {
+    const cleanPrompt = prompt.trim();
+    if (!cleanPrompt && attachedImages.length === 0) return;
+
+    if (/^https?:\/\/\S+/i.test(cleanPrompt) && cleanPrompt.split(/\s+/).length === 1) {
+      setMode('replica');
+      toast.info('已识别到视频链接，可在拆镜面板直接导入还原画布');
       return;
     }
 
-    // Flagship Mode: ChatCanvas AI Director -> Create Canvas + Auto-Open AgentPanel + Auto-Run Tool Calling
     if (!config.textModel) {
       openConfigDialog(false, 'builtin:channels');
-      toast.info('请先配置或选择可用的导演文本大模型，AI 导演才能自动为你规划分镜节点');
+      toast.info('请先在模型渠道中选择可用的文本编剧模型');
       return;
     }
 
     const ratioSpec = DIRECTOR_RATIOS.find((r) => r.key === ratio) ?? DIRECTOR_RATIOS[0];
-    updateConfig('size', ratioSpec.imageSize);
-
-    const projectTitle = deriveConciseProjectTitle(cleanPrompt);
+    const projectTitle = deriveConciseProjectTitle(cleanPrompt || '视觉锚点分镜');
     const projectId = createProject(projectTitle);
 
-    const directorBrief = [
-      cleanPrompt || '请根据我提供的视觉锚点参考图规划一套高质感商业短片分镜画布。',
-      `【画幅与制式要求】全片采用 ${ratioSpec.label}（建议生图尺寸 ${ratioSpec.imageSize}）。请立即按照「锚点先行（Anchor-First）三列工作流拓扑」在画布上铺设分镜总纲脚本卡、角色/商品视觉一致性锚点节点、3~4 个镜头的首帧生图节点与对应图生视频及旁白节点（设 autoRun=false 供我审阅微调后运行）。`,
+    const anchorHint =
+      attachedImages.length > 0
+        ? `已附带 ${attachedImages.length} 张角色/商品参考图，请先将其放置为左侧基准一致性锚点节点，并从该锚点连线扇出后续各镜头节点。`
+        : '请先在画布左侧建立核心角色或商品一致性锚点图节点（并触发图像生成），再连线扇出各分镜首帧与动态视频节点。';
+
+    const directorPrompt = [
+      `请作为无限画布分镜导演，围绕以下需求自动在画布中搭建并生成分镜工作流（画幅比例 ${ratioSpec.key}，推荐尺寸 ${ratioSpec.imageSize}）：`,
+      cleanPrompt || '基于所附参考图延展 3 个连续叙事分镜与配音',
+      anchorHint,
     ].join('\n\n');
 
     useAgentStore.getState().setPendingTask({
       projectId,
-      prompt: directorBrief,
+      prompt: directorPrompt,
       images: attachedImages.length > 0 ? attachedImages : undefined,
+      autoRun: true,
     });
 
-    navigate(`/canvas/${projectId}`);
+    navigate(`/canvas/${encodeURIComponent(projectId)}`);
   };
 
-  const handleCloneTemplate = (tpl: HaloWorkflowTemplate) => {
-    const newProjectId = cloneWorkflowTemplateToCanvas(tpl, config);
-    toast.success(`已复刻同款工作流画布：${tpl.title}`);
-    navigate(`/canvas/${newProjectId}`);
+  const handleToggleLike = async (target: CommunityCanvasItem) => {
+    const optimisticLiked = !target.liked_by_me;
+    const optimisticCount = Math.max(0, target.like_count + (optimisticLiked ? 1 : -1));
+    const applyPatch = (list: CommunityCanvasItem[]) =>
+      list.map((it) =>
+        it.id === target.id
+          ? { ...it, liked_by_me: optimisticLiked, like_count: optimisticCount }
+          : it,
+      );
+    setCommunityItems(applyPatch);
+    setSelectedCanvas((curr) =>
+      curr && curr.id === target.id
+        ? { ...curr, liked_by_me: optimisticLiked, like_count: optimisticCount }
+        : curr,
+    );
+
+    try {
+      const res = await toggleCommunityCanvasLike(target.id);
+      setCommunityItems((list) =>
+        list.map((it) =>
+          it.id === target.id ? { ...it, liked_by_me: res.liked, like_count: res.like_count } : it,
+        ),
+      );
+      setSelectedCanvas((curr) =>
+        curr && curr.id === target.id
+          ? { ...curr, liked_by_me: res.liked, like_count: res.like_count }
+          : curr,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '点赞失败');
+      void loadCommunityFeed();
+    }
+  };
+
+  const handleRemix = async (target: CommunityCanvasItem) => {
+    if (remixingId) return;
+    setRemixingId(target.id);
+    try {
+      const full = await recordAndFetchCommunityRemix(target.id);
+      const newProjectId = cloneCommunitySnapshotToLocalProject(full);
+      setSelectedCanvas(null);
+      toast.success(`已复刻《${full.title}》到本地画布`);
+      navigate(`/canvas/${encodeURIComponent(newProjectId)}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '复刻画布失败');
+    } finally {
+      setRemixingId('');
+    }
+  };
+
+  const handleQuickCopyShare = async (target: CommunityCanvasItem) => {
+    try {
+      await navigator.clipboard.writeText(buildCommunityShareCopyText(target));
+      toast.success(`分享口令 ${target.share_code} 已复制`);
+    } catch {
+      toast.info(target.share_code);
+    }
   };
 
   return (
-    <main className="thin-scrollbar h-full overflow-y-auto bg-background text-foreground">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-6 pb-14 pt-10">
-        {/* Hero Header + 3-Mode Segmented Switch */}
-        <section className="flex flex-col items-center gap-5">
-          <div className="text-center">
-            <h1 className="text-2xl font-semibold tracking-tight sm:text-[32px]">
-              {greeting()}，今天想拍一部什么样的作品？
-            </h1>
-            <p className="mt-2 text-xs text-muted-foreground sm:text-sm">
-              一句话驱动 AI 导演在无限画布自动铺设一致性分镜，或一键复刻行业成熟节点工作流
-            </p>
-          </div>
+    <main className="thin-scrollbar h-full overflow-y-auto bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] text-foreground dark:bg-[radial-gradient(rgba(245,245,244,.16)_1px,transparent_1px)]">
+      <div className="mx-auto w-full max-w-6xl px-6 pt-8 pb-16 sm:pt-11">
+        {/* Hero Header + Spring Mode Switcher (Matches Native infinite-canvas HomePage) */}
+        <header className="text-center">
+          <h1 className="text-balance text-3xl font-semibold tracking-tight sm:text-[36px]">
+            {greeting()}，今天想创作什么？
+          </h1>
 
           <div
-            className="inline-flex flex-wrap items-center rounded-full border border-border bg-foreground/[0.03] p-1"
+            className="relative mt-6 inline-flex items-center rounded-full border border-border bg-foreground/[0.03] p-1"
             role="tablist"
-            aria-label="核心创作模式"
+            aria-label="创作方式"
           >
             {(
               [
-                ['director', 'AI 画布导演', Clapperboard],
-                ['replica', '视频拆镜复刻', Film],
-                ['quick', '单品快出', Sparkles],
+                ['canvas', '分镜画布'],
+                ['create', '单品创作'],
+                ['replica', '视频拆镜'],
               ] as const
-            ).map(([key, label, Icon]) => {
+            ).map(([key, label]) => {
               const active = mode === key;
               return (
                 <button
@@ -330,445 +427,437 @@ export function HaloHomePage() {
                   aria-selected={active}
                   onClick={() => setMode(key)}
                   className={cn(
-                    'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 text-sm transition-colors',
+                    'relative h-8 min-w-26 cursor-pointer rounded-full px-5 text-sm transition-colors',
                     active
-                      ? 'bg-foreground font-medium text-background shadow-2xs'
+                      ? 'bg-foreground font-medium text-background shadow-sm'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  <Icon className="size-3.5" />
                   <span>{label}</span>
                 </button>
               );
             })}
           </div>
+        </header>
 
-          {/* Super Multimodal Composer OR Inline 4-Stage Video Replica Panel */}
+        {/* Unified Native Composer Area */}
+        <section className="mt-7" aria-label="开始创作">
           {mode === 'replica' ? (
-            <HaloVideoReplicaPanel
-              initialVideoFile={droppedVideo}
-              onConsumedInitialVideo={() => setDroppedVideo(null)}
+            <div className="mx-auto max-w-[1000px]">
+              <HaloVideoReplicaPanel initialVideoFile={droppedVideo} />
+            </div>
+          ) : mode === 'create' ? (
+            <CreateComposer
+              inline
+              type={createType}
+              onTypeChange={setCreateType}
+              prompt={prompt}
+              onPromptChange={setPrompt}
+              references={references}
+              running={preparingCreate}
+              config={config}
+              updateConfig={updateConfig}
+              onGenerate={() => void handleStartSingleCreate()}
+              onAddFiles={(files) => void addReferenceFiles(files, pageAbort())}
+              onRemoveReference={(id) =>
+                setReferences((items) => items.filter((item) => item.id !== id))
+              }
+              onPreviewReference={() => {}}
+              onOpenPrompts={() => setPromptDialogOpen(true)}
+              onOpenAssets={() => setAssetPickerOpen(true)}
+              openConfigDialog={openConfigDialog}
             />
           ) : (
-            <div className="w-full max-w-[920px] space-y-3">
-              <div
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  void handleFilesAdded(Array.from(e.dataTransfer.files));
-                }}
-                className="rounded-[24px] border border-border/90 bg-card p-4 shadow-[0_14px_40px_rgba(0,0,0,0.08)] transition-colors focus-within:border-foreground/35"
-              >
-                {/* Quick Mode Sub-Tabs when in 'quick' mode */}
-                {mode === 'quick' ? (
-                  <div className="mb-3 flex flex-wrap items-center gap-1.5 border-b border-border/60 pb-2.5">
-                    {QUICK_MODES.map((qm) => {
-                      const active = quickMode === qm.key;
-                      return (
-                        <button
-                          key={qm.key}
-                          type="button"
-                          onClick={() => setQuickMode(qm.key)}
-                          className={cn(
-                            'cursor-pointer rounded-lg px-2.5 py-1 text-xs transition-colors',
-                            active
-                              ? 'bg-foreground/[0.09] font-medium text-foreground'
-                              : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          {qm.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
+            <div
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                void handleDirectorFilesAdded(Array.from(e.dataTransfer.files));
+              }}
+              className="mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pt-3 pb-3 shadow-[0_16px_50px_rgba(0,0,0,0.09)] sm:px-4"
+            >
+              {/* Signature Tilted Reference / Anchor Slot matching CreateComposer */}
+              <div className="flex min-h-[80px] items-center gap-3 overflow-x-auto px-1 py-1.5">
+                <button
+                  type="button"
+                  disabled={addingImage}
+                  onClick={() => directorFileRef.current?.click()}
+                  title="上传角色/商品锚点图，或拖入本地视频自动拆镜"
+                  className="grid h-[72px] w-14 shrink-0 -rotate-6 cursor-pointer place-items-center rounded-sm border border-dashed bg-muted/60 text-muted-foreground transition hover:rotate-0 hover:bg-muted hover:text-foreground"
+                >
+                  {addingImage ? (
+                    <LoaderCircle className="size-4 animate-spin" />
+                  ) : (
+                    <Plus className="size-5" />
+                  )}
+                  <span className="sr-only">添加参考锚点图</span>
+                </button>
 
-                {/* Attached Visual Anchors / Reference Images Strip */}
-                {attachedImages.length > 0 ? (
-                  <div className="mb-3 flex flex-wrap items-center gap-2.5">
-                    {attachedImages.map((img) => (
-                      <div
-                        key={img.storageKey}
-                        className="group relative flex items-center gap-2 rounded-xl border border-border bg-background/80 py-1.5 pl-1.5 pr-2.5 text-xs"
-                      >
-                        <ImageThumbnail
-                          storageKey={img.storageKey}
-                          alt={img.name}
-                          className="size-10 shrink-0 rounded-lg object-cover"
-                        />
-                        <div className="max-w-[140px]">
-                          <div className="truncate font-medium text-foreground">{img.name}</div>
-                          <div className="text-[11px] text-muted-foreground">一致性参考锚点</div>
-                        </div>
-                        <button
-                          type="button"
-                          aria-label={`移除 ${img.name}`}
-                          onClick={() =>
-                            setAttachedImages((prev) =>
-                              prev.filter((item) => item.storageKey !== img.storageKey),
-                            )
-                          }
-                          className="ml-1 grid size-5 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
-                        >
-                          <X className="size-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-
-                <textarea
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      handleSubmit();
-                    }
-                  }}
-                  placeholder={
-                    mode === 'director'
-                      ? '输入短片创意、广告卖点或故事梗概（可上传产品/主角参考图，或直接拖入本地视频切换拆镜复刻）…'
-                      : activeQuickSpec.placeholder
-                  }
-                  className="min-h-[92px] w-full resize-none bg-transparent px-1 py-1 text-sm leading-6 text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
-                />
-
-                {looksLikeVideoUrl && mode === 'director' ? (
-                  <div className="mb-2 flex items-center justify-between rounded-xl bg-foreground/[0.04] px-3 py-1.5 text-xs text-muted-foreground">
-                    <span>检测到链接内容，若需提取参考视频分镜可切换至视频拆镜模式</span>
+                {attachedImages.map((img) => (
+                  <div
+                    key={img.storageKey}
+                    className="group relative h-[72px] w-14 shrink-0 overflow-hidden rounded-sm border"
+                  >
+                    <ImageThumbnail
+                      storageKey={img.storageKey}
+                      alt={img.name}
+                      className="size-full object-cover"
+                    />
                     <button
                       type="button"
-                      onClick={() => setMode('replica')}
-                      className="cursor-pointer font-medium text-foreground hover:underline"
-                    >
-                      切换到视频拆镜复刻 →
-                    </button>
-                  </div>
-                ) : null}
-
-                {/* Composer Bottom Control Bar: Reference Upload + Anchor Picker + Real ModelPicker + Ratio + Primary Submit */}
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      ref={imageInputRef}
-                      type="file"
-                      accept="image/*,video/*"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => {
-                        const list = Array.from(e.target.files ?? []);
-                        e.target.value = '';
-                        void handleFilesAdded(list);
-                      }}
-                    />
-
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      disabled={addingImage}
-                      onClick={() => imageInputRef.current?.click()}
-                      title="添加角色/商品参考图，或拖入本地对标视频"
-                      className="rounded-full"
-                    >
-                      {addingImage ? (
-                        <LoaderCircle className="size-3.5 animate-spin" />
-                      ) : (
-                        <ImagePlus className="size-3.5" />
-                      )}
-                      <span>参考图</span>
-                    </Button>
-
-                    {mode === 'director' ? (
-                      <Popover>
-                        <PopoverTrigger asChild>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="xs"
-                            className="rounded-full"
-                          >
-                            <UserRoundCheck className="size-3.5" />
-                            <span>角色/商品锚点</span>
-                          </Button>
-                        </PopoverTrigger>
-                        <PopoverContent align="start" side="bottom" className="w-72 p-3">
-                          <div className="flex items-center justify-between pb-2">
-                            <span className="text-xs font-semibold">选择已固化一致性锚点</span>
-                            <Link
-                              to="/assets?tab=anchors"
-                              className="text-[11px] text-muted-foreground hover:text-foreground"
-                            >
-                              管理锚点 →
-                            </Link>
-                          </div>
-                          {anchorAssets.length > 0 ? (
-                            <div className="max-h-52 space-y-1.5 overflow-y-auto">
-                              {anchorAssets.map((a) => (
-                                <button
-                                  key={a.id}
-                                  type="button"
-                                  onClick={() => handleAttachAnchorAsset(a.id)}
-                                  className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-foreground/[0.06]"
-                                >
-                                  <span className="truncate font-medium">{a.title}</span>
-                                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                                    挂载
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="py-3 text-center text-xs text-muted-foreground">
-                              暂无已保存的角色或商品锚点，可在「资产与音色 → 角色与商品锚点」中创建。
-                            </p>
-                          )}
-                        </PopoverContent>
-                      </Popover>
-                    ) : null}
-
-                    {/* Real Model Selector */}
-                    <ModelPicker
-                      config={config}
-                      value={
-                        mode === 'director'
-                          ? config.textModel
-                          : config[activeQuickSpec.configKey] || config.model
-                      }
-                      capability={mode === 'director' ? 'text' : activeQuickSpec.capability}
-                      onChange={(nextModel) =>
-                        updateConfig(
-                          mode === 'director' ? 'textModel' : activeQuickSpec.configKey,
-                          nextModel,
+                      aria-label="移除参考图"
+                      onClick={() =>
+                        setAttachedImages((prev) =>
+                          prev.filter((item) => item.storageKey !== img.storageKey),
                         )
                       }
-                      className="max-w-[230px] min-w-[9.5rem]"
-                      onMissingConfig={() => openConfigDialog(false, 'builtin:channels')}
-                    />
-
-                    {/* Aspect Ratio Pill in Director Mode */}
-                    {mode === 'director' ? (
-                      <div
-                        className="inline-flex items-center rounded-full border border-border bg-foreground/[0.03] p-0.5"
-                        role="group"
-                        aria-label="分镜画幅比例"
-                      >
-                        {DIRECTOR_RATIOS.map((r) => (
-                          <button
-                            key={r.key}
-                            type="button"
-                            onClick={() => setRatio(r.key)}
-                            className={cn(
-                              'cursor-pointer rounded-full px-2.5 py-1 text-xs transition-colors',
-                              ratio === r.key
-                                ? 'bg-background font-medium text-foreground shadow-2xs'
-                                : 'text-muted-foreground hover:text-foreground',
-                            )}
-                          >
-                            {r.label}
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
+                      className="absolute top-1 right-1 cursor-pointer rounded-full bg-background/90 p-1 text-foreground opacity-0 shadow-sm transition group-hover:opacity-100"
+                    >
+                      <X className="size-3" />
+                    </button>
                   </div>
-
-                  <Button
-                    type="button"
-                    onClick={handleSubmit}
-                    className="rounded-full px-4"
-                  >
-                    <Wand2 className="size-3.5" />
-                    <span>
-                      {mode === 'director' ? 'AI 规划并生成画布' : `立即开始${activeQuickSpec.label}`}
-                    </span>
-                  </Button>
-                </div>
+                ))}
               </div>
 
-              {/* Prompt Quick Sparks */}
-              {mode === 'director' ? (
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-                  {DIRECTOR_QUICK_SPARKS.map((spark) => (
+              <textarea
+                rows={2}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    handleStartDirectorCanvas();
+                  }
+                }}
+                placeholder="描述你的短片主题、角色与镜头节奏，AI 导演将自动在无限画布中建立一致性锚点与分镜连线…"
+                className="w-full resize-none bg-transparent px-1.5 py-1.5 text-sm leading-6 text-foreground placeholder:text-muted-foreground outline-none"
+              />
+
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <ModelPicker
+                  config={config}
+                  value={config.textModel}
+                  capability="text"
+                  onChange={(model) => updateConfig('textModel', model)}
+                  className="min-w-[9.5rem] max-w-[230px]"
+                  onMissingConfig={() => openConfigDialog(false)}
+                />
+
+                <div
+                  className="inline-flex items-center rounded-full border bg-muted/60 p-0.5"
+                  role="group"
+                  aria-label="分镜画幅"
+                >
+                  {DIRECTOR_RATIOS.map((r) => (
                     <button
-                      key={spark}
+                      key={r.key}
                       type="button"
-                      onClick={() => setPrompt(spark)}
-                      className="max-w-full cursor-pointer truncate rounded-full border border-border/70 bg-foreground/[0.02] px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-foreground/25 hover:bg-foreground/[0.05] hover:text-foreground"
+                      onClick={() => setRatio(r.key)}
+                      className={cn(
+                        'h-7 cursor-pointer rounded-full px-2.5 text-xs transition-colors',
+                        ratio === r.key
+                          ? 'bg-background font-medium text-foreground shadow-2xs dark:bg-input/80'
+                          : 'text-muted-foreground hover:text-foreground',
+                      )}
                     >
-                      {spark}
+                      {r.label}
                     </button>
                   ))}
                 </div>
-              ) : null}
+
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="rounded-full text-muted-foreground hover:text-foreground"
+                        aria-label="提示词库"
+                        onClick={() => setPromptDialogOpen(true)}
+                      >
+                        <BookOpen className="size-4" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>提示词库</TooltipContent>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="rounded-full text-muted-foreground hover:text-foreground"
+                        aria-label="选择资产或角色锚点"
+                        onClick={() => setAssetPickerOpen(true)}
+                      >
+                        <FolderPlus className="size-4" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>我的资产与锚点</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+
+                <Button
+                  type="button"
+                  size="icon"
+                  className="ml-auto shrink-0 rounded-full"
+                  disabled={!prompt.trim() && attachedImages.length === 0}
+                  onClick={handleStartDirectorCanvas}
+                  aria-label="生成分镜画布"
+                >
+                  <Send className="size-4" />
+                </Button>
+              </div>
+
+              <input
+                ref={directorFileRef}
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files) void handleDirectorFilesAdded(Array.from(e.target.files));
+                  e.target.value = '';
+                }}
+              />
             </div>
           )}
-
-          {/* Compact 1-Row Recent Canvases Strip (Replaces Duplicate Half-Screen Project Grid) */}
-          {projectsHydrated && recentCanvases.length > 0 ? (
-            <div className="flex w-full max-w-[920px] flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/60 bg-foreground/[0.02] px-4 py-2.5 text-xs">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="shrink-0 font-medium text-muted-foreground">继续最近创作：</span>
-                {recentCanvases.map((proj) => (
-                  <Link
-                    key={proj.id}
-                    to={`/canvas/${encodeURIComponent(proj.id)}`}
-                    className="inline-flex max-w-[200px] items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 py-1 text-foreground transition-colors hover:border-foreground/30"
-                  >
-                    <LayoutGrid className="size-3 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-medium">{proj.title || '未命名画布'}</span>
-                    <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
-                      {`${proj.nodes?.length ?? 0} 节点`}
-                    </span>
-                  </Link>
-                ))}
-              </div>
-              <Link
-                to="/canvas"
-                className="inline-flex shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <span>全部画布 ({projects.length})</span>
-                <ArrowRight className="size-3.5" />
-              </Link>
-            </div>
-          ) : null}
         </section>
 
-        {/* Bottom Plaza: LibTV / TapNow Style One-Click Remix Canvas Workflow Gallery */}
-        <section className="space-y-5">
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border/70 pb-4">
-            <div>
-              <h2 className="text-lg font-semibold tracking-tight">同款分镜工作流广场</h2>
-              <p className="mt-1 text-xs text-muted-foreground">
-                每套模板均内置完整「角色/商品一致性锚点 ➔ 分镜首帧生图 ➔ 图生视频与配音」连线拓扑，一键复刻进画布替换首张参考图即可出片
-              </p>
+        {/* Interactive Community Canvas Square (Share / Like / Comment / One-Click Remix) */}
+        <section className="mt-14 space-y-5" aria-labelledby="community-square-heading">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-4">
+              <h2 id="community-square-heading" className="text-lg font-semibold tracking-tight">
+                画布社区
+              </h2>
+
+              <div className="inline-flex items-center gap-1" role="tablist" aria-label="排序方式">
+                {SORT_TABS.map((tab) => {
+                  const active = sortBy === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSortBy(tab.key)}
+                      className={cn(
+                        'cursor-pointer rounded-lg px-2.5 py-1 text-xs transition-colors',
+                        active
+                          ? 'bg-foreground font-medium text-background'
+                          : 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
+                      )}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="工作流行业分类">
-              {(['全部', '电商广告', '短剧漫剧', '真人口播', '品牌视觉'] as const).map((cat) => {
-                const active = templateFilter === cat;
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['全部', ...COMMUNITY_CATEGORIES] as const).map((cat) => {
+                const active = categoryFilter === cat;
                 return (
                   <button
                     key={cat}
                     type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setTemplateFilter(cat)}
+                    onClick={() => setCategoryFilter(cat)}
                     className={cn(
-                      'cursor-pointer rounded-lg px-3 py-1.5 text-xs transition-colors',
+                      'cursor-pointer rounded-full px-3 py-1 text-xs transition-colors',
                       active
-                        ? 'bg-foreground font-medium text-background'
-                        : 'bg-foreground/[0.04] text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground',
+                        ? 'bg-stone-900 font-medium text-stone-50 dark:bg-stone-100 dark:text-stone-900'
+                        : 'bg-foreground/[0.045] text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground',
                     )}
                   >
                     {cat}
                   </button>
                 );
               })}
+
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('halocanvas:open-quick-jump'))}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-background/80 px-3 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <Search className="size-3" />
+                <span>口令打开</span>
+              </button>
             </div>
           </div>
 
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredTemplates.map((tpl) => (
-              <article
-                key={tpl.id}
-                className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-foreground/30"
-              >
-                <div>
-                  {/* Visual Node Topology Mini-Blueprint Header */}
-                  <div
-                    className={cn(
-                      'relative border-b border-border/60 bg-gradient-to-br p-4',
-                      tpl.accentGradient,
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="rounded-md bg-background/85 px-2 py-0.5 font-medium text-foreground backdrop-blur-xs">
-                        {tpl.category}
+          {loadingCommunity ? (
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: 6 }, (_, idx) => (
+                <div
+                  key={idx}
+                  className="aspect-[4/3] animate-pulse rounded-2xl bg-[#f1eee8] dark:bg-white/[0.05]"
+                />
+              ))}
+            </div>
+          ) : communityItems.length > 0 ? (
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {communityItems.map((item) => (
+                <article
+                  key={item.id}
+                  className="group flex flex-col justify-between rounded-2xl bg-[#f1eee8] p-3 transition-colors hover:bg-[#ebe6dc] dark:bg-white/[0.045] dark:hover:bg-white/[0.075]"
+                >
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCanvas(item)}
+                      className="relative block aspect-[16/10] w-full cursor-pointer overflow-hidden rounded-xl text-left"
+                    >
+                      {item.cover_url ? (
+                        <img
+                          src={item.cover_url}
+                          alt={item.title}
+                          loading="lazy"
+                          className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                        />
+                      ) : (
+                        <CommunityTopologyPreview
+                          nodes={item.preview_nodes ?? []}
+                          edges={item.preview_edges ?? []}
+                          className="size-full"
+                        />
+                      )}
+                      <span className="absolute right-2 bottom-2 rounded-md bg-background/85 px-2 py-0.5 text-[11px] tabular-nums text-muted-foreground backdrop-blur-xs">
+                        {`${item.aspect_ratio} · ${item.node_count} 节点`}
                       </span>
-                      <span className="rounded-md bg-background/75 px-2 py-0.5 tabular-nums text-muted-foreground backdrop-blur-xs">
-                        {`${tpl.ratioLabel} · ${tpl.durationBadge}`}
-                      </span>
-                    </div>
+                    </button>
 
-                    {/* Node Pipeline Diagram Preview */}
-                    <div className="mt-4 flex items-center justify-between gap-1.5 rounded-xl border border-border/70 bg-background/85 px-3 py-2.5 text-[11px] backdrop-blur-xs">
-                      <div className="min-w-0">
-                        <div className="font-medium text-foreground">1. 一致性锚点</div>
-                        <div className="truncate text-[10px] text-muted-foreground">
-                          锁定主体与影调
-                        </div>
-                      </div>
-                      <ArrowRight className="size-3 shrink-0 text-muted-foreground/70" />
-                      <div className="min-w-0">
-                        <div className="font-medium text-foreground">
-                          {`2. ${tpl.shots.length} 镜首帧`}
-                        </div>
-                        <div className="truncate text-[10px] text-muted-foreground">
-                          扇出连线生图
-                        </div>
-                      </div>
-                      <ArrowRight className="size-3 shrink-0 text-muted-foreground/70" />
-                      <div className="min-w-0">
-                        <div className="font-medium text-foreground">3. 运镜+配音</div>
-                        <div className="truncate text-[10px] text-muted-foreground">
-                          口播对轨成片
-                        </div>
-                      </div>
+                    <div className="px-1 pt-3">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCanvas(item)}
+                        className="block w-full cursor-pointer text-left"
+                      >
+                        <h3 className="truncate text-sm font-semibold text-stone-950 dark:text-stone-100">
+                          {item.title}
+                        </h3>
+                        <p className="mt-1 line-clamp-1 text-xs text-stone-600 dark:text-stone-400">
+                          {item.summary || `${item.category} · ${item.connection_count} 条连线`}
+                        </p>
+                      </button>
                     </div>
                   </div>
 
-                  <div className="space-y-2.5 p-4">
-                    <h3 className="text-base font-semibold tracking-tight text-foreground">
-                      {tpl.title}
-                    </h3>
-                    <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">
-                      {tpl.summary}
-                    </p>
+                  <div className="mt-3 flex items-center justify-between gap-2 px-1 pt-1">
+                    <span className="min-w-0 truncate text-xs text-stone-500 dark:text-stone-400">
+                      @{item.author_name}
+                    </span>
 
-                    <div className="space-y-1 pt-1">
-                      {tpl.shots.slice(0, 3).map((s) => (
-                        <div
-                          key={s.title}
-                          className="flex items-center justify-between gap-2 rounded-lg bg-foreground/[0.03] px-2.5 py-1 text-[11px]"
-                        >
-                          <span className="truncate font-medium text-foreground/90">{s.title}</span>
-                          <span className="shrink-0 text-muted-foreground">{s.scaleAndCamera}</span>
-                        </div>
-                      ))}
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label="点赞"
+                        onClick={() => void handleToggleLike(item)}
+                        className={cn(
+                          'inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs transition-colors',
+                          item.liked_by_me
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-stone-600 hover:bg-black/5 hover:text-stone-950 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-white',
+                        )}
+                      >
+                        <Heart className={cn('size-3.5', item.liked_by_me && 'fill-current')} />
+                        <span className="tabular-nums">{item.like_count}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label="查看评论"
+                        onClick={() => setSelectedCanvas(item)}
+                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs text-stone-600 transition-colors hover:bg-black/5 hover:text-stone-950 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-white"
+                      >
+                        <MessageCircle className="size-3.5" />
+                        <span className="tabular-nums">{item.comment_count}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label="复制分享口令"
+                        title={`复制分享口令 (${item.share_code})`}
+                        onClick={() => void handleQuickCopyShare(item)}
+                        className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-stone-600 transition-colors hover:bg-black/5 hover:text-stone-950 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-white"
+                      >
+                        <Share2 className="size-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={remixingId === item.id}
+                        onClick={() => void handleRemix(item)}
+                        className="ml-0.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-stone-900 px-2.5 text-xs font-medium text-stone-50 transition-opacity hover:opacity-90 disabled:opacity-50 dark:bg-stone-100 dark:text-stone-900"
+                      >
+                        {remixingId === item.id ? (
+                          <LoaderCircle className="size-3 animate-spin" />
+                        ) : (
+                          <CopyPlus className="size-3" />
+                        )}
+                        <span>做同款</span>
+                      </button>
                     </div>
                   </div>
-                </div>
-
-                <div className="flex items-center gap-2 border-t border-border/60 p-4 pt-3">
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="flex-1"
-                    onClick={() => handleCloneTemplate(tpl)}
-                  >
-                    <CopyPlus className="size-3.5" />
-                    <span>一键复刻画布</span>
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setMode('director');
-                      setRatio(tpl.ratioLabel.startsWith('16:9') ? '16:9' : '9:16');
-                      setPrompt(`${tpl.title}：${tpl.summary}`);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                  >
-                    <span>改写剧本</span>
-                  </Button>
-                </div>
-              </article>
-            ))}
-          </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-2xl bg-[#f1eee8] py-14 text-center dark:bg-white/[0.04]">
+              <p className="text-sm text-stone-600 dark:text-stone-300">
+                {sortBy === 'mine'
+                  ? '你还没有分享过画布。在任意画布右上角点击「导出与分享 ➔ 分享到社区」即可发布。'
+                  : '当前筛选下暂无共享画布'}
+              </p>
+              {sortBy === 'mine' ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-4"
+                  onClick={() => navigate('/canvas')}
+                >
+                  去我的画布选择分享
+                </Button>
+              ) : null}
+            </div>
+          )}
         </section>
       </div>
+
+      <CommunityCanvasDetailDialog
+        item={selectedCanvas}
+        onClose={() => setSelectedCanvas(null)}
+        onToggleLike={(target) => void handleToggleLike(target)}
+        onRemix={(target) => void handleRemix(target)}
+        onCommentCountChange={(canvasId, count) => {
+          setCommunityItems((list) =>
+            list.map((it) => (it.id === canvasId ? { ...it, comment_count: count } : it)),
+          );
+          setSelectedCanvas((curr) =>
+            curr && curr.id === canvasId ? { ...curr, comment_count: count } : curr,
+          );
+        }}
+        onDeleted={(canvasId) => {
+          setCommunityItems((list) => list.filter((it) => it.id !== canvasId));
+        }}
+        remixingId={remixingId}
+      />
+
+      <PromptSelectDialog
+        open={promptDialogOpen}
+        onOpenChange={setPromptDialogOpen}
+        onSelect={setPrompt}
+      />
+      <AssetPickerModal
+        open={assetPickerOpen}
+        parentSignal={pageSignal.current.signal}
+        onInsert={(asset) => void handleInsertPickedAsset(asset)}
+        onClose={() => setAssetPickerOpen(false)}
+      />
     </main>
   );
 }

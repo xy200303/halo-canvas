@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  Check,
   Cloud,
   CloudDownload,
   CloudUpload,
@@ -8,25 +9,29 @@ import {
   FileUp,
   HardDriveDownload,
   LoaderCircle,
+  Pencil,
   Plus,
   Search,
+  Share2,
   Trash2,
   X,
 } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import { toast } from 'sonner';
 import { Button } from '@infinite-canvas/plugin-sdk/ui/button';
+import { Input } from '@infinite-canvas/plugin-sdk/ui/input';
 import type { ScopeBinding } from '@infinite-canvas/plugin-sdk/runtime';
+import { cn } from '@infinite-canvas/plugin-sdk/ui/utils';
 import { CanvasDeleteProjectsDialog } from '@workbench/components/canvas/canvas-delete-projects-dialog';
-import { CanvasProjectCard } from '@workbench/components/canvas/canvas-project-card';
 import { workbenchMessageOptions } from '@workbench/components/ui/sonner';
 import { useCanvasProjectActions } from '@workbench/hooks/use-canvas-project-actions';
 import { useProjectExport } from '@workbench/hooks/use-project-export';
 import { ArchivePublishError, importProjectArchive } from '@workbench/lib/canvas/work-archive';
-import { useCanvasStore } from '@workbench/stores/canvas/use-canvas-store';
+import { useCanvasStore, type CanvasProject } from '@workbench/stores/canvas/use-canvas-store';
 import { useCanvasUiStore } from '@workbench/stores/canvas/use-canvas-ui-store';
 import '@workbench/pages/canvas/canvas-library.css';
 import { haloLocalApi } from '../api/client';
+import { openHaloExportShareModal } from '../commercial/HaloExportPublishModal';
 
 interface LocalSnapshotItem {
   dateFolder: string;
@@ -41,6 +46,187 @@ interface CloudSnapshotItem {
   version: number;
   size_bytes: number;
   updated_at: string;
+}
+
+function HaloProjectCard({ project }: { project: CanvasProject }) {
+  const exportProjects = useProjectExport();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const { scope, renameProject } = useCanvasProjectActions(`project-card:${project.id}`);
+  const selectedIds = useCanvasUiStore((state) => state.selectedProjectIds);
+  const editingId = useCanvasUiStore((state) => state.editingProjectId);
+  const editingTitle = useCanvasUiStore((state) => state.editingProjectTitle);
+  const startEditing = useCanvasUiStore((state) => state.startEditingProject);
+  const setEditingTitle = useCanvasUiStore((state) => state.setEditingProjectTitle);
+  const stopEditing = useCanvasUiStore((state) => state.stopEditingProject);
+  const toggleSelected = useCanvasUiStore((state) => state.toggleSelectedProjectId);
+  const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
+  const deletionStatus = useCanvasStore((state) => state.projectDeletions[project.id]);
+  const editing = editingId === project.id && !deletionStatus;
+  const titleEdit = useRef<{ title: string; pending: boolean } | null>(
+    editing ? { title: editingTitle, pending: false } : null,
+  );
+  const selected = selectedIds.includes(project.id);
+
+  const open = () => {
+    navigate(
+      `/canvas/${project.id}${searchParams.toString() ? `?${searchParams.toString()}` : ''}`,
+    );
+  };
+
+  const beginTitleEditing = () => {
+    titleEdit.current = { title: project.title, pending: false };
+    startEditing(project.id, project.title);
+  };
+
+  const changeTitle = (title: string) => {
+    titleEdit.current = { title, pending: false };
+    setEditingTitle(title);
+  };
+
+  const cancelTitleEditing = () => {
+    titleEdit.current = null;
+    stopEditing();
+  };
+
+  const saveTitle = async () => {
+    const record = titleEdit.current;
+    if (!record || record.pending || useCanvasUiStore.getState().editingProjectId !== project.id) {
+      return;
+    }
+    record.pending = true;
+    const saved = await renameProject(project.id, record.title);
+    if (titleEdit.current !== record || scope?.signal.aborted) return;
+    record.pending = false;
+    const current = useCanvasUiStore.getState();
+    if (
+      saved &&
+      current.editingProjectId === project.id &&
+      current.editingProjectTitle === record.title
+    ) {
+      titleEdit.current = null;
+      stopEditing();
+    }
+  };
+
+  return (
+    <article
+      className="group flex min-h-44 cursor-pointer flex-col justify-between rounded-2xl bg-[#f1eee8] p-5 transition hover:bg-[#ebe6dc] dark:bg-white/5 dark:hover:bg-white/10"
+      onClick={() => !editing && open()}
+    >
+      <div className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          checked={selected}
+          onClick={(event) => event.stopPropagation()}
+          onChange={(event) => toggleSelected(project.id, event.target.checked)}
+          className="mt-1 size-4 accent-stone-950 dark:accent-stone-100"
+          aria-label={`选择 ${project.title}`}
+        />
+        {editing ? (
+          <Input
+            aria-label="画布名称"
+            value={editingTitle}
+            onClick={(event) => event.stopPropagation()}
+            onChange={(event) => changeTitle(event.target.value)}
+            onKeyDown={(event) =>
+              event.key === 'Enter' && !event.nativeEvent.isComposing && void saveTitle()
+            }
+            autoFocus
+          />
+        ) : (
+          <button
+            type="button"
+            className="min-w-0 cursor-pointer text-left"
+            onClick={(event) => {
+              event.stopPropagation();
+              open();
+            }}
+          >
+            <h2 className="truncate text-xl font-semibold">{project.title}</h2>
+            <p className="mt-3 text-sm leading-6 text-stone-600 dark:text-stone-400">
+              {deletionStatus === 'pending'
+                ? '正在删除画布…'
+                : deletionStatus === 'error'
+                  ? '删除未完成，请重试'
+                  : `${project.nodes.length} 个节点 · ${project.connections.length} 条连线`}
+            </p>
+          </button>
+        )}
+      </div>
+
+      <div className="mt-8 flex items-end justify-between gap-3">
+        <p className="text-xs text-stone-500">
+          {`更新于 ${new Date(project.updatedAt || Date.now()).toLocaleString('zh-CN', {
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+          })}`}
+        </p>
+        <div className="flex items-center gap-1" onClick={(event) => event.stopPropagation()}>
+          {editing ? (
+            <>
+              <Button variant="ghost" size="icon-xs" onClick={() => void saveTitle()} aria-label="保存名称">
+                <Check className="size-4" />
+              </Button>
+              <Button variant="ghost" size="icon-xs" onClick={cancelTitleEditing} aria-label="取消重命名">
+                <X className="size-4" />
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                disabled={Boolean(deletionStatus)}
+                title="分享到社区"
+                aria-label="分享到社区"
+                onClick={() => openHaloExportShareModal(project.id, 'community')}
+              >
+                <Share2 className="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                disabled={Boolean(deletionStatus)}
+                title="导出作品包"
+                aria-label="导出"
+                onClick={() => void exportProjects([project], project.title || '无限画布')}
+              >
+                <Download className="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                disabled={Boolean(deletionStatus)}
+                title="重命名"
+                aria-label="重命名"
+                onClick={beginTitleEditing}
+              >
+                <Pencil className="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                disabled={deletionStatus === 'pending'}
+                aria-busy={deletionStatus === 'pending'}
+                title={deletionStatus === 'error' ? '重试删除' : '删除'}
+                aria-label={deletionStatus === 'error' ? '重试删除' : '删除'}
+                onClick={() => setDeleteIds([project.id])}
+              >
+                {deletionStatus === 'pending' ? (
+                  <LoaderCircle className="size-4 animate-spin" />
+                ) : (
+                  <Trash2 className="size-4" />
+                )}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+    </article>
+  );
 }
 
 export function HaloCanvasLibraryPage() {
@@ -61,6 +247,7 @@ export function HaloCanvasLibraryPage() {
 
   const [keyword, setKeyword] = useState('');
   const [syncOpen, setSyncOpen] = useState(() => searchParams.get('sync') === '1');
+  const [syncTab, setSyncTab] = useState<'cloud' | 'local'>('cloud');
   const [syncBusy, setSyncBusy] = useState(false);
   const [localSnapshots, setLocalSnapshots] = useState<LocalSnapshotItem[]>([]);
   const [cloudSnapshots, setCloudSnapshots] = useState<CloudSnapshotItem[]>([]);
@@ -158,34 +345,32 @@ export function HaloCanvasLibraryPage() {
 
   if (hydrated && (mode === 'new' || mode === 'recent') && (!scope || failedAutoScope !== scope)) {
     return (
-      <main className="flex h-full items-center justify-center bg-background text-sm text-muted-foreground">
+      <main className="flex h-full items-center justify-center bg-background text-sm text-stone-500">
         正在打开画布...
       </main>
     );
   }
 
   return (
-    <main className="canvas-library generation-workspace-controls thin-scrollbar h-full overflow-y-auto bg-background text-foreground">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-7 px-6 py-9">
-        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/70 pb-6">
+    <main className="canvas-library generation-workspace-controls thin-scrollbar h-full overflow-y-auto bg-background text-stone-950 dark:text-stone-100">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 py-8">
+        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-6 dark:border-stone-800">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">我的画布</h1>
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              管理本地无限画布工程、导入导出作品包，并通过轻量云端快照跨设备同步拓扑。
-            </p>
+            <p className="text-xs text-stone-500">画布库</p>
+            <h1 className="mt-2.5 text-3xl font-semibold">我的画布</h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {projects.length > 3 ? (
               <div className="flex h-9 w-48 items-center gap-2 rounded-lg border border-border bg-background px-3">
-                <Search className="size-3.5 shrink-0 text-muted-foreground" />
+                <Search className="size-3.5 shrink-0 text-stone-500" />
                 <input
                   type="search"
                   value={keyword}
                   onChange={(e) => setKeyword(e.target.value)}
-                  placeholder="搜索画布名称…"
-                  aria-label="搜索画布名称"
-                  className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
+                  placeholder="搜索画布…"
+                  aria-label="搜索画布"
+                  className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-stone-500 focus:outline-none"
                 />
               </div>
             ) : null}
@@ -194,7 +379,6 @@ export function HaloCanvasLibraryPage() {
               <>
                 <Button
                   variant="outline"
-                  size="sm"
                   disabled={!hydrated}
                   onClick={() =>
                     void exportProjects(
@@ -203,85 +387,73 @@ export function HaloCanvasLibraryPage() {
                     )
                   }
                 >
-                  <Download className="size-3.5" />
-                  <span>导出选中 ({selectedIds.length})</span>
+                  <Download className="size-4" />
+                  导出选中
                 </Button>
                 <Button
                   variant="outline"
-                  size="sm"
                   disabled={!hydrated}
                   onClick={() => setDeleteIds(selectedIds)}
                 >
-                  <Trash2 className="size-3.5" />
-                  <span>删除选中</span>
+                  删除选中
                 </Button>
               </>
             ) : null}
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setSyncOpen(true)}
-            >
-              <Cloud className="size-3.5" />
-              <span>云同步与快照</span>
+            <Button type="button" variant="outline" onClick={() => setSyncOpen(true)}>
+              <Cloud className="size-4" />
+              同步与备份
             </Button>
 
             <Button
               variant="outline"
-              size="sm"
               disabled={!hydrated}
               onClick={() => inputRef.current?.click()}
             >
-              <FileUp className="size-3.5" />
-              <span>导入作品包</span>
+              <FileUp className="size-4" />
+              导入画布
             </Button>
 
             <Button
-              size="sm"
               disabled={!hydrated || creating}
               aria-busy={creating}
               onClick={createAndEnter}
             >
-              {creating ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-              <span>新建空白画布</span>
+              {creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
+              新建画布
             </Button>
           </div>
         </header>
 
         {!hydrated ? (
-          <section className="flex min-h-[340px] items-center justify-center rounded-2xl border border-border/60 text-sm text-muted-foreground">
-            正在加载画布工程...
+          <section className="flex min-h-[360px] items-center justify-center border-y border-stone-200 text-sm text-stone-500 dark:border-stone-800">
+            正在加载画布...
           </section>
         ) : filteredProjects.length > 0 ? (
           <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
             {filteredProjects.map((project) => (
-              <CanvasProjectCard key={project.id} project={project} />
+              <HaloProjectCard key={project.id} project={project} />
             ))}
           </div>
         ) : projects.length > 0 ? (
-          <section className="flex min-h-[280px] flex-col items-center justify-center rounded-2xl border border-dashed border-border text-center">
-            <p className="text-sm text-muted-foreground">没有找到匹配「{keyword}」的画布工程</p>
+          <section className="flex min-h-[280px] flex-col items-center justify-center rounded-2xl bg-[#f1eee8] text-center dark:bg-white/5">
+            <p className="text-sm text-stone-600 dark:text-stone-400">
+              没有找到匹配「{keyword}」的画布
+            </p>
             <Button variant="outline" size="sm" className="mt-4" onClick={() => setKeyword('')}>
-              清除搜索条件
+              清除搜索
             </Button>
           </section>
         ) : (
-          <section className="flex min-h-[340px] flex-col items-center justify-center rounded-2xl border border-dashed border-border text-center">
-            <h2 className="text-lg font-medium">还没有画布工程</h2>
-            <p className="mt-2 max-w-md text-xs leading-5 text-muted-foreground">
-              你可以直接新建空白画布手动编排节点，也可以前往「创作首页」让 AI 导演自动规划分镜或一键复刻同款工作流。
+          <section className="flex min-h-[360px] flex-col items-center justify-center border-y border-stone-200 text-center dark:border-stone-800">
+            <h2 className="text-xl font-medium">还没有画布</h2>
+            <p className="mt-3 text-sm text-stone-500">
+              新建一个画布后，就可以独立保存节点、连线，或一键分享到首页画布社区。
             </p>
-            <div className="mt-5 flex items-center gap-2.5">
-              <Button variant="outline" size="sm" onClick={() => navigate('/')}>
-                去创作首页用 AI 生成
-              </Button>
-              <Button size="sm" disabled={creating} aria-busy={creating} onClick={createAndEnter}>
-                {creating ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-                <span>新建空白画布</span>
-              </Button>
-            </div>
+            <Button disabled={creating} aria-busy={creating} className="mt-6" onClick={createAndEnter}>
+              {creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
+              新建画布
+            </Button>
           </section>
         )}
       </div>
@@ -295,214 +467,189 @@ export function HaloCanvasLibraryPage() {
       />
       <CanvasDeleteProjectsDialog />
 
-      {/* Built-in Cloud Topology Sync & Local Rolling Snapshot Modal */}
+      {/* Compact Single-Column Native Sync & Snapshot Dialog */}
       <Dialog.Root open={syncOpen} onOpenChange={setSyncOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-[1150] bg-black/55 p-4 backdrop-blur-[2px]" />
-          <Dialog.Content className="workbench-dialog fixed left-1/2 top-1/2 z-[1151] flex max-h-[min(86dvh,760px)] w-[min(880px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border/80 bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) shadow-2xl outline-none">
-            <header className="flex items-center justify-between border-b border-border/70 px-6 py-4">
-              <div>
-                <Dialog.Title className="text-base font-semibold">画布云同步与本机快照</Dialog.Title>
-                <Dialog.Description className="mt-0.5 text-xs text-muted-foreground">
-                  云同步仅传输轻量节点与连线拓扑 JSON；本机自动保留最近 14 天快照。
-                </Dialog.Description>
-              </div>
-              <Dialog.Close asChild>
+          <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45" />
+          <Dialog.Content
+            aria-describedby={undefined}
+            className="workbench-dialog fixed top-1/2 left-1/2 z-[1101] flex max-h-[min(560px,calc(100dvh-32px))] w-[min(540px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) px-6 py-5 text-(--workbench-elevated-text) shadow-2xl outline-none"
+          >
+            <Dialog.Close
+              aria-label="关闭"
+              className="absolute top-3.5 right-3.5 grid size-8 cursor-pointer place-items-center rounded text-muted-foreground transition hover:bg-muted hover:text-foreground"
+            >
+              <X className="size-4" />
+            </Dialog.Close>
+            <Dialog.Title className="text-base font-semibold">同步与备份</Dialog.Title>
+
+            <div className="mt-4 flex items-center justify-between gap-2 border-b border-stone-200/80 pb-3 dark:border-white/10">
+              <div className="inline-flex rounded-xl bg-foreground/[0.05] p-1">
                 <button
                   type="button"
-                  aria-label="关闭弹窗"
-                  className="grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                  onClick={() => setSyncTab('cloud')}
+                  className={cn(
+                    'cursor-pointer rounded-lg px-3 py-1 text-xs transition-colors',
+                    syncTab === 'cloud'
+                      ? 'bg-background font-medium text-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
                 >
-                  <X className="size-4" />
+                  云端同步
                 </button>
-              </Dialog.Close>
-            </header>
+                <button
+                  type="button"
+                  onClick={() => setSyncTab('local')}
+                  className={cn(
+                    'cursor-pointer rounded-lg px-3 py-1 text-xs transition-colors',
+                    syncTab === 'local'
+                      ? 'bg-background font-medium text-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  本机快照
+                </button>
+              </div>
 
-            <div className="thin-scrollbar grid min-h-0 flex-1 gap-5 overflow-y-auto p-6 md:grid-cols-2">
-              {/* Cloud Sync */}
-              <section className="flex flex-col gap-3.5 rounded-xl border border-border/80 bg-background/50 p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold">云端跨设备同步</h3>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      更换设备登录后可一键拉取云端画布拓扑。
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    size="xs"
-                    disabled={syncBusy}
-                    onClick={async () => {
-                      setSyncBusy(true);
-                      try {
-                        const res = await haloLocalApi<{ syncedCount: number }>(
-                          '/api/halo/backups/cloud-sync',
-                          { method: 'POST' },
-                        );
-                        await loadSyncSnapshots();
-                        toast.success(`已同步 ${res.syncedCount} 个画布至云端`);
-                      } catch (err) {
-                        toast.error(err instanceof Error ? err.message : String(err));
-                      } finally {
-                        setSyncBusy(false);
-                      }
-                    }}
-                  >
-                    <CloudUpload className="size-3.5" />
-                    <span>上传同步</span>
-                  </Button>
-                </div>
+              {syncTab === 'cloud' ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={syncBusy}
+                  onClick={async () => {
+                    setSyncBusy(true);
+                    try {
+                      const res = await haloLocalApi<{ syncedCount: number }>(
+                        '/api/halo/backups/cloud-sync',
+                        { method: 'POST' },
+                      );
+                      await loadSyncSnapshots();
+                      toast.success(`已同步 ${res.syncedCount} 个画布至云端`);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : String(err));
+                    } finally {
+                      setSyncBusy(false);
+                    }
+                  }}
+                >
+                  <CloudUpload className="size-3.5" />
+                  <span>同步全部上云</span>
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={syncBusy}
+                  onClick={async () => {
+                    setSyncBusy(true);
+                    try {
+                      const snap = await haloLocalApi<{
+                        dateFolder: string;
+                        projectCount: number;
+                      }>('/api/halo/backups/create', { method: 'POST' });
+                      await loadSyncSnapshots();
+                      toast.success(`已创建本机快照 ${snap.dateFolder}（${snap.projectCount} 个画布）`);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : String(err));
+                    } finally {
+                      setSyncBusy(false);
+                    }
+                  }}
+                >
+                  <HardDriveDownload className="size-3.5" />
+                  <span>立即新建快照</span>
+                </Button>
+              )}
+            </div>
 
-                <div className="space-y-2">
-                  {cloudSnapshots.length > 0 ? (
-                    cloudSnapshots.map((cp) => (
-                      <div
-                        key={cp.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background px-3 py-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-foreground">{cp.title || cp.id}</div>
-                          <div className="mt-0.5 tabular-nums text-muted-foreground">
-                            {`v${cp.version} · ${cp.node_count} 节点 · ${(cp.size_bytes / 1024).toFixed(1)} KB`}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            disabled={syncBusy}
-                            onClick={async () => {
-                              setSyncBusy(true);
-                              try {
-                                const pulled = await haloLocalApi<{ id: string; title: string }>(
-                                  '/api/halo/backups/cloud-pull',
-                                  { method: 'POST', body: { projectId: cp.id } },
-                                );
-                                await useCanvasStore.getState().load();
-                                toast.success(`已拉取云端画布：${pulled.title}`);
-                              } catch (err) {
-                                toast.error(err instanceof Error ? err.message : String(err));
-                              } finally {
-                                setSyncBusy(false);
-                              }
-                            }}
-                          >
-                            <CloudDownload className="size-3" />
-                            <span>拉取</span>
-                          </Button>
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="ghost"
-                            aria-label="删除云端快照"
-                            disabled={syncBusy}
-                            onClick={async () => {
-                              setSyncBusy(true);
-                              try {
-                                await haloLocalApi(
-                                  `/api/halo/backups/cloud-projects/${encodeURIComponent(cp.id)}`,
-                                  { method: 'DELETE' },
-                                );
-                                await loadSyncSnapshots();
-                                toast.success('已删除云端快照');
-                              } catch (err) {
-                                toast.error(err instanceof Error ? err.message : String(err));
-                              } finally {
-                                setSyncBusy(false);
-                              }
-                            }}
-                          >
-                            <Trash2 className="size-3.5" />
-                          </Button>
+            <div className="thin-scrollbar mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto">
+              {syncTab === 'cloud' ? (
+                cloudSnapshots.length > 0 ? (
+                  cloudSnapshots.map((cp) => (
+                    <div
+                      key={cp.id}
+                      className="flex items-center justify-between gap-3 rounded-xl bg-[#f1eee8] px-3.5 py-2.5 text-xs dark:bg-white/[0.05]"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium">{cp.title || cp.id}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {`${cp.node_count} 节点 · v${cp.version}`}
                         </div>
                       </div>
-                    ))
-                  ) : (
-                    <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                      云端暂无同步记录，点击右上角「上传同步」即可备份当前本地画布。
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              {/* Local Snapshots */}
-              <section className="flex flex-col gap-3.5 rounded-xl border border-border/80 bg-background/50 p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold">本机历史快照</h3>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      每日自动落盘快照，防止误删节点或工程。
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={syncBusy}
-                    onClick={async () => {
-                      setSyncBusy(true);
-                      try {
-                        await haloLocalApi('/api/halo/backups/run', { method: 'POST' });
-                        await loadSyncSnapshots();
-                        toast.success('已创建今日画布快照');
-                      } catch (err) {
-                        toast.error(err instanceof Error ? err.message : String(err));
-                      } finally {
-                        setSyncBusy(false);
-                      }
-                    }}
-                  >
-                    <HardDriveDownload className="size-3.5" />
-                    <span>立即备份</span>
-                  </Button>
-                </div>
-
-                <div className="space-y-2">
-                  {localSnapshots.length > 0 ? (
-                    localSnapshots.map((snap) => (
-                      <div
-                        key={snap.dateFolder}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background px-3 py-2 text-xs"
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={syncBusy}
+                        onClick={async () => {
+                          setSyncBusy(true);
+                          try {
+                            await haloLocalApi(
+                              `/api/halo/backups/cloud-pull/${encodeURIComponent(cp.id)}`,
+                              { method: 'POST' },
+                            );
+                            await useCanvasStore.getState().load();
+                            toast.success(`已拉取画布「${cp.title}」到本地`);
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : String(err));
+                          } finally {
+                            setSyncBusy(false);
+                          }
+                        }}
                       >
-                        <div className="tabular-nums text-foreground">
-                          <span className="font-medium">{snap.dateFolder}</span>
-                          <span className="ml-2 text-muted-foreground">
-                            {`${snap.projectCount} 个工程 · ${(snap.totalBytes / 1024).toFixed(1)} KB`}
-                          </span>
-                        </div>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={syncBusy}
-                          onClick={async () => {
-                            setSyncBusy(true);
-                            try {
-                              const res = await haloLocalApi<{ restoredProjects: number }>(
-                                '/api/halo/backups/restore',
-                                { method: 'POST', body: { dateFolder: snap.dateFolder } },
-                              );
-                              await useCanvasStore.getState().load();
-                              toast.success(`已恢复 ${res.restoredProjects} 个画布工程`);
-                            } catch (err) {
-                              toast.error(err instanceof Error ? err.message : String(err));
-                            } finally {
-                              setSyncBusy(false);
-                            }
-                          }}
-                        >
-                          恢复
-                        </Button>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                      暂无本机历史快照，点击「立即备份」即可生成快照。
+                        <CloudDownload className="size-3.5" />
+                        <span>拉取到本地</span>
+                      </Button>
                     </div>
-                  )}
-                </div>
-              </section>
+                  ))
+                ) : (
+                  <p className="py-10 text-center text-xs text-muted-foreground">
+                    暂无云端画布快照，点击右上角「同步全部上云」可备份轻量拓扑结构。
+                  </p>
+                )
+              ) : localSnapshots.length > 0 ? (
+                localSnapshots.map((item) => (
+                  <div
+                    key={item.dateFolder}
+                    className="flex items-center justify-between gap-3 rounded-xl bg-[#f1eee8] px-3.5 py-2.5 text-xs dark:bg-white/[0.05]"
+                  >
+                    <div>
+                      <div className="font-medium">{item.dateFolder}</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {`${item.projectCount} 个画布 · ${(item.totalBytes / 1024).toFixed(1)} KB`}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={syncBusy}
+                      onClick={async () => {
+                        setSyncBusy(true);
+                        try {
+                          const restored = await haloLocalApi<{ restoredCount: number }>(
+                            '/api/halo/backups/restore',
+                            { method: 'POST', body: { dateFolder: item.dateFolder } },
+                          );
+                          await useCanvasStore.getState().load();
+                          toast.success(`已恢复 ${restored.restoredCount} 个画布`);
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setSyncBusy(false);
+                        }
+                      }}
+                    >
+                      恢复
+                    </Button>
+                  </div>
+                ))
+              ) : (
+                <p className="py-10 text-center text-xs text-muted-foreground">
+                  暂无本机历史快照
+                </p>
+              )}
             </div>
           </Dialog.Content>
         </Dialog.Portal>

@@ -1,0 +1,838 @@
+// Package payment implements WeChat Pay V3 Native QR and Alipay Face-to-Face QR收单,
+// active order queries, original-route refunds, and cryptographic webhook verification
+// using pure Go standard library crypto (RSA-SHA256 + AES-256-GCM, zero bloated external SDKs).
+package payment
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/config"
+	"github.com/shopspring/decimal"
+)
+
+const (
+	ChannelWeChatNative = "wechat_native"
+	ChannelAlipayQR     = "alipay_qr"
+)
+
+var ErrChannelUnconfigured = errors.New("payment channel not configured")
+
+type CreateQRInput struct {
+	OrderNo       string
+	Subject       string
+	AmountYuan    decimal.Decimal
+	Channel       string
+	ClientIP      string
+	StrictChannel bool
+	ExpireAt      time.Time
+}
+
+type QRSession struct {
+	OrderNo           string   `json:"order_no"`
+	PayChannel        string   `json:"pay_channel"`
+	CodeURL           string   `json:"code_url"`
+	QRSVGDataURL      string   `json:"qr_svg_data_url"`
+	AvailableChannels []string `json:"available_channels"`
+}
+
+type QueryResult struct {
+	Paid        bool
+	ChannelTxID string
+	RawState    string
+}
+
+type RefundInput struct {
+	OrderNo      string
+	RefundNo     string
+	TotalYuan    decimal.Decimal
+	RefundYuan   decimal.Decimal
+	Reason       string
+}
+
+type RefundResult struct {
+	RefundTxID string
+	Status     string
+}
+
+type WebhookEvent struct {
+	OrderNo     string
+	PayChannel  string
+	ChannelTxID string
+	Paid        bool
+}
+
+type Registry struct {
+	wechatCfg  config.WeChatPayConfig
+	alipayCfg  config.AlipayConfig
+	zpayCfg    config.ZPayConfig
+	wxPrivKey  *rsa.PrivateKey
+	wxPlatPub  *rsa.PublicKey
+	aliPrivKey *rsa.PrivateKey
+	aliPubKey  *rsa.PublicKey
+	httpClient *http.Client
+}
+
+func NewRegistry(wx config.WeChatPayConfig, ali config.AlipayConfig, zpay ...config.ZPayConfig) *Registry {
+	var zp config.ZPayConfig
+	if len(zpay) > 0 {
+		zp = zpay[0]
+	}
+	reg := &Registry{
+		wechatCfg:  wx,
+		alipayCfg:  ali,
+		zpayCfg:    zp,
+		httpClient: &http.Client{Timeout: 12 * time.Second},
+	}
+	if wx.PrivateKeyPEM != "" {
+		if k, err := parseRSAPrivateKey(wx.PrivateKeyPEM); err == nil {
+			reg.wxPrivKey = k
+		}
+	}
+	if wx.PlatformPublicKeyPEM != "" {
+		if k, err := parseRSAPublicKeyOrCert(wx.PlatformPublicKeyPEM); err == nil {
+			reg.wxPlatPub = k
+		}
+	}
+	if ali.PrivateKeyPEM != "" {
+		if k, err := parseRSAPrivateKey(ali.PrivateKeyPEM); err == nil {
+			reg.aliPrivKey = k
+		}
+	}
+	if ali.AlipayPublicKeyPEM != "" {
+		if k, err := parseRSAPublicKeyOrCert(ali.AlipayPublicKeyPEM); err == nil {
+			reg.aliPubKey = k
+		}
+	}
+	return reg
+}
+
+func (r *Registry) WeChatDirectConfigured() bool {
+	return r != nil && r.wechatCfg.Configured() && r.wxPrivKey != nil
+}
+
+func (r *Registry) AlipayDirectConfigured() bool {
+	return r != nil && r.alipayCfg.Configured() && r.aliPrivKey != nil && r.aliPubKey != nil
+}
+
+func (r *Registry) ZPayConfigured() bool {
+	return r != nil && r.zpayCfg.Configured()
+}
+
+func (r *Registry) WeChatConfigured() bool {
+	return r.WeChatDirectConfigured() || (r != nil && r.zpayCfg.SupportsType("wxpay"))
+}
+
+func (r *Registry) AlipayConfigured() bool {
+	return r.AlipayDirectConfigured() || (r != nil && r.zpayCfg.SupportsType("alipay"))
+}
+
+func RenderQRImageDataURL(codeURL string) string {
+	trimmed := strings.TrimSpace(codeURL)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "data:image/") {
+		return trimmed
+	}
+	return RenderQRSVGDataURL(trimmed)
+}
+
+func (r *Registry) AvailableChannels() []string {
+	out := make([]string, 0, 2)
+	if r.AlipayConfigured() {
+		out = append(out, ChannelAlipayQR)
+	}
+	if r.WeChatConfigured() {
+		out = append(out, ChannelWeChatNative)
+	}
+	return out
+}
+
+func NormalizeChannel(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "wechat", ChannelWeChatNative:
+		return ChannelWeChatNative
+	default:
+		return ChannelAlipayQR
+	}
+}
+
+func decimalYuanToFen(amountYuan decimal.Decimal) (int64, error) {
+	if amountYuan.LessThanOrEqual(decimal.Zero) {
+		return 0, errors.New("payment amount must be positive")
+	}
+	fenDec := amountYuan.Mul(decimal.NewFromInt(100)).Round(0)
+	fen := fenDec.IntPart()
+	if fen <= 0 {
+		return 0, errors.New("payment amount in fen must be >= 1")
+	}
+	return fen, nil
+}
+
+func (r *Registry) CreateQRSession(ctx context.Context, in CreateQRInput) (*QRSession, error) {
+	ch := NormalizeChannel(in.Channel)
+	if !in.StrictChannel {
+		if ch == ChannelWeChatNative && !r.WeChatConfigured() && r.AlipayConfigured() {
+			ch = ChannelAlipayQR
+		} else if ch == ChannelAlipayQR && !r.AlipayConfigured() && r.WeChatConfigured() {
+			ch = ChannelWeChatNative
+		}
+	}
+
+	avail := r.AvailableChannels()
+	switch ch {
+	case ChannelWeChatNative:
+		if !r.WeChatConfigured() {
+			return nil, fmt.Errorf("%w: %s", ErrChannelUnconfigured, ch)
+		}
+		var (
+			codeURL string
+			err     error
+		)
+		if r.WeChatDirectConfigured() {
+			codeURL, err = r.wechatCreateNative(ctx, in)
+		} else {
+			codeURL, err = r.zpayCreateQR(ctx, in, "wxpay")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &QRSession{
+			OrderNo:           in.OrderNo,
+			PayChannel:        ChannelWeChatNative,
+			CodeURL:           codeURL,
+			QRSVGDataURL:      RenderQRImageDataURL(codeURL),
+			AvailableChannels: avail,
+		}, nil
+	case ChannelAlipayQR:
+		if !r.AlipayConfigured() {
+			return nil, fmt.Errorf("%w: %s", ErrChannelUnconfigured, ch)
+		}
+		var (
+			codeURL string
+			err     error
+		)
+		if r.AlipayDirectConfigured() {
+			codeURL, err = r.alipayPrecreate(ctx, in)
+		} else {
+			codeURL, err = r.zpayCreateQR(ctx, in, "alipay")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &QRSession{
+			OrderNo:           in.OrderNo,
+			PayChannel:        ChannelAlipayQR,
+			CodeURL:           codeURL,
+			QRSVGDataURL:      RenderQRImageDataURL(codeURL),
+			AvailableChannels: avail,
+		}, nil
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrChannelUnconfigured, ch)
+	}
+}
+
+// QueryOrder actively polls the live upstream payment gateway to heal missed/delayed webhooks.
+func (r *Registry) QueryOrder(ctx context.Context, payChannel, orderNo string) (*QueryResult, error) {
+	ch := NormalizeChannel(payChannel)
+	switch ch {
+	case ChannelWeChatNative:
+		if r.WeChatDirectConfigured() {
+			return r.wechatQueryOrder(ctx, orderNo)
+		}
+		if r.ZPayConfigured() && r.zpayCfg.SupportsType("wxpay") {
+			return r.zpayQueryOrder(ctx, orderNo)
+		}
+		return &QueryResult{Paid: false, RawState: "UNCONFIGURED"}, nil
+	case ChannelAlipayQR:
+		if r.AlipayDirectConfigured() {
+			return r.alipayQueryOrder(ctx, orderNo)
+		}
+		if r.ZPayConfigured() && r.zpayCfg.SupportsType("alipay") {
+			return r.zpayQueryOrder(ctx, orderNo)
+		}
+		return &QueryResult{Paid: false, RawState: "UNCONFIGURED"}, nil
+	default:
+		return &QueryResult{Paid: false, RawState: "UNKNOWN"}, nil
+	}
+}
+
+// RefundOrder executes an original-route refund on WeChat Pay V3, Alipay, or ZPAY.
+func (r *Registry) RefundOrder(ctx context.Context, payChannel, channelTxID string, in RefundInput) (*RefundResult, error) {
+	if strings.TrimSpace(channelTxID) == "" {
+		return nil, errors.New("missing upstream channel transaction id for live refund")
+	}
+	ch := NormalizeChannel(payChannel)
+	switch ch {
+	case ChannelWeChatNative:
+		if r.WeChatDirectConfigured() {
+			return r.wechatRefundOrder(ctx, in)
+		}
+		if r.ZPayConfigured() && r.zpayCfg.SupportsType("wxpay") {
+			return r.zpayRefundOrder(ctx, channelTxID, in)
+		}
+		return nil, errors.New("wechat pay credentials required for live refund")
+	case ChannelAlipayQR:
+		if r.AlipayDirectConfigured() {
+			return r.alipayRefundOrder(ctx, in)
+		}
+		if r.ZPayConfigured() && r.zpayCfg.SupportsType("alipay") {
+			return r.zpayRefundOrder(ctx, channelTxID, in)
+		}
+		return nil, errors.New("alipay credentials required for live refund")
+	default:
+		return nil, errors.New("unsupported refund channel: " + ch)
+	}
+}
+
+// ---------------- 1. WeChat Pay V3 Native (RSA-SHA256 + AES-256-GCM) ----------------
+
+func randomHexNonce(nBytes int) string {
+	b := make([]byte, nBytes)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (r *Registry) buildWeChatV3AuthHeader(method, canonicalPath string, body []byte, now time.Time) (string, error) {
+	if r.wxPrivKey == nil {
+		return "", errors.New("wechat private key not loaded")
+	}
+	ts := strconv.FormatInt(now.Unix(), 10)
+	nonce := randomHexNonce(16)
+	msg := fmt.Sprintf("%s\n%s\n%s\n%s\n%s\n", method, canonicalPath, ts, nonce, string(body))
+	digest := sha256.Sum256([]byte(msg))
+	sigBytes, err := rsa.SignPKCS1v15(rand.Reader, r.wxPrivKey, crypto.SHA256, digest[:])
+	if err != nil {
+		return "", err
+	}
+	sigB64 := base64.StdEncoding.EncodeToString(sigBytes)
+	return fmt.Sprintf(
+		`WECHATPAY2-SHA256-RSA2048 mchid="%s",nonce_str="%s",timestamp="%s",serial_no="%s",signature="%s"`,
+		r.wechatCfg.MchID,
+		nonce,
+		ts,
+		r.wechatCfg.SerialNo,
+		sigB64,
+	), nil
+}
+
+func (r *Registry) wechatDoV3(ctx context.Context, method, pathWithQuery string, payload any) ([]byte, int, error) {
+	var bodyBytes []byte
+	if payload != nil {
+		var err error
+		bodyBytes, err = json.Marshal(payload)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	authHeader, err := r.buildWeChatV3AuthHeader(method, pathWithQuery, bodyBytes, time.Now())
+	if err != nil {
+		return nil, 0, err
+	}
+	apiBase := strings.TrimRight(r.wechatCfg.APIBaseURL, "/")
+	if apiBase == "" {
+		apiBase = "https://api.mch.weixin.qq.com"
+	}
+	var bodyReader io.Reader
+	if len(bodyBytes) > 0 {
+		bodyReader = bytes.NewReader(bodyBytes)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, apiBase+pathWithQuery, bodyReader)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", authHeader)
+
+	resp, err := r.httpClient.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return raw, resp.StatusCode, nil
+}
+
+func (r *Registry) wechatCreateNative(ctx context.Context, in CreateQRInput) (string, error) {
+	fen, err := decimalYuanToFen(in.AmountYuan)
+	if err != nil {
+		return "", err
+	}
+	desc := strings.TrimSpace(in.Subject)
+	if desc == "" {
+		desc = "哈喽画布会员与算力服务"
+	}
+	body := map[string]any{
+		"appid":        r.wechatCfg.AppID,
+		"mchid":        r.wechatCfg.MchID,
+		"description":  desc,
+		"out_trade_no": in.OrderNo,
+		"time_expire":  in.ExpireAt.UTC().Format(time.RFC3339),
+		"notify_url":   r.wechatCfg.NotifyURL,
+		"amount": map[string]any{
+			"total":    fen,
+			"currency": "CNY",
+		},
+	}
+	raw, status, err := r.wechatDoV3(ctx, http.MethodPost, "/v3/pay/transactions/native", body)
+	if err != nil {
+		return "", err
+	}
+	if status >= 300 {
+		return "", fmt.Errorf("wechat native HTTP %d: %s", status, string(raw))
+	}
+	var parsed struct {
+		CodeURL string `json:"code_url"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil || strings.TrimSpace(parsed.CodeURL) == "" {
+		return "", fmt.Errorf("wechat native missing code_url: %s", string(raw))
+	}
+	return strings.TrimSpace(parsed.CodeURL), nil
+}
+
+func (r *Registry) wechatQueryOrder(ctx context.Context, orderNo string) (*QueryResult, error) {
+	path := fmt.Sprintf("/v3/pay/transactions/out-trade-no/%s?mchid=%s",
+		url.PathEscape(orderNo), url.QueryEscape(r.wechatCfg.MchID))
+	raw, status, err := r.wechatDoV3(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if status >= 300 {
+		return nil, fmt.Errorf("wechat query HTTP %d: %s", status, string(raw))
+	}
+	var parsed struct {
+		TradeState    string `json:"trade_state"`
+		TransactionID string `json:"transaction_id"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, err
+	}
+	return &QueryResult{
+		Paid:        parsed.TradeState == "SUCCESS",
+		ChannelTxID: parsed.TransactionID,
+		RawState:    parsed.TradeState,
+	}, nil
+}
+
+func (r *Registry) wechatRefundOrder(ctx context.Context, in RefundInput) (*RefundResult, error) {
+	totalFen, err := decimalYuanToFen(in.TotalYuan)
+	if err != nil {
+		return nil, err
+	}
+	refundFen, err := decimalYuanToFen(in.RefundYuan)
+	if err != nil {
+		return nil, err
+	}
+	refundNo := strings.TrimSpace(in.RefundNo)
+	if refundNo == "" {
+		refundNo = "RF" + in.OrderNo
+	}
+	payload := map[string]any{
+		"out_trade_no":  in.OrderNo,
+		"out_refund_no": refundNo,
+		"reason":        strings.TrimSpace(in.Reason),
+		"amount": map[string]any{
+			"refund":   refundFen,
+			"total":    totalFen,
+			"currency": "CNY",
+		},
+	}
+	raw, status, err := r.wechatDoV3(ctx, http.MethodPost, "/v3/refund/domestic/refunds", payload)
+	if err != nil {
+		return nil, err
+	}
+	if status >= 300 {
+		return nil, fmt.Errorf("wechat refund HTTP %d: %s", status, string(raw))
+	}
+	var parsed struct {
+		RefundID string `json:"refund_id"`
+		Status   string `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, err
+	}
+	return &RefundResult{
+		RefundTxID: parsed.RefundID,
+		Status:     parsed.Status,
+	}, nil
+}
+
+// VerifyWeChatWebhook verifies the WeChat Pay V3 RSA-SHA256 header signature (when PlatformPublicKeyPEM is configured)
+// and decrypts the AES-256-GCM resource ciphertext using APIv3Key.
+func (r *Registry) VerifyWeChatWebhook(headers http.Header, rawBody []byte) (*WebhookEvent, error) {
+	if r == nil || len(strings.TrimSpace(r.wechatCfg.APIv3Key)) != 32 {
+		return nil, errors.New("wechat pay APIv3Key not configured")
+	}
+	ts := strings.TrimSpace(headers.Get("Wechatpay-Timestamp"))
+	nonce := strings.TrimSpace(headers.Get("Wechatpay-Nonce"))
+	sigB64 := strings.TrimSpace(headers.Get("Wechatpay-Signature"))
+
+	if r.wxPlatPub != nil {
+		if ts == "" || nonce == "" || sigB64 == "" {
+			return nil, errors.New("missing wechatpay signature headers")
+		}
+		sigBytes, err := base64.StdEncoding.DecodeString(sigB64)
+		if err != nil {
+			return nil, fmt.Errorf("decode wechatpay signature: %w", err)
+		}
+		signMsg := fmt.Sprintf("%s\n%s\n%s\n", ts, nonce, string(rawBody))
+		digest := sha256.Sum256([]byte(signMsg))
+		if err := rsa.VerifyPKCS1v15(r.wxPlatPub, crypto.SHA256, digest[:], sigBytes); err != nil {
+			return nil, fmt.Errorf("wechatpay signature verification failed: %w", err)
+		}
+	}
+
+	var env struct {
+		EventType string `json:"event_type"`
+		Resource  struct {
+			Algorithm      string `json:"algorithm"`
+			Ciphertext     string `json:"ciphertext"`
+			AssociatedData string `json:"associated_data"`
+			Nonce          string `json:"nonce"`
+		} `json:"resource"`
+	}
+	if err := json.Unmarshal(rawBody, &env); err != nil {
+		return nil, err
+	}
+	cipherBytes, err := base64.StdEncoding.DecodeString(env.Resource.Ciphertext)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher([]byte(strings.TrimSpace(r.wechatCfg.APIv3Key)))
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	if len(env.Resource.Nonce) != gcm.NonceSize() {
+		return nil, errors.New("invalid wechatpay resource nonce size")
+	}
+	plain, err := gcm.Open(nil, []byte(env.Resource.Nonce), cipherBytes, []byte(env.Resource.AssociatedData))
+	if err != nil {
+		return nil, fmt.Errorf("decrypt wechatpay AES-256-GCM payload: %w", err)
+	}
+
+	var tx struct {
+		OutTradeNo    string `json:"out_trade_no"`
+		TransactionID string `json:"transaction_id"`
+		TradeState    string `json:"trade_state"`
+	}
+	if err := json.Unmarshal(plain, &tx); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(tx.OutTradeNo) == "" {
+		return nil, errors.New("wechatpay payload missing out_trade_no")
+	}
+	return &WebhookEvent{
+		OrderNo:     strings.TrimSpace(tx.OutTradeNo),
+		PayChannel:  ChannelWeChatNative,
+		ChannelTxID: strings.TrimSpace(tx.TransactionID),
+		Paid:        tx.TradeState == "SUCCESS",
+	}, nil
+}
+
+// ---------------- 2. Alipay Face-to-Face OpenAPI (RSA2 SHA256WithRSA) ----------------
+
+func buildAlipaySignContent(params map[string]string) string {
+	keys := make([]string, 0, len(params))
+	for k, v := range params {
+		if k == "sign" || v == "" {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte('&')
+		}
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(params[k])
+	}
+	return b.String()
+}
+
+func (r *Registry) alipayCall(ctx context.Context, method string, bizContent map[string]any, withNotify bool) ([]byte, error) {
+	if r.aliPrivKey == nil {
+		return nil, errors.New("alipay private key not loaded")
+	}
+	bizBytes, err := json.Marshal(bizContent)
+	if err != nil {
+		return nil, err
+	}
+	params := map[string]string{
+		"app_id":      r.alipayCfg.AppID,
+		"method":      method,
+		"format":      "JSON",
+		"charset":     "utf-8",
+		"sign_type":   "RSA2",
+		"timestamp":   time.Now().Format("2006-01-02 15:04:05"),
+		"version":     "1.0",
+		"biz_content": string(bizBytes),
+	}
+	if withNotify && strings.TrimSpace(r.alipayCfg.NotifyURL) != "" {
+		params["notify_url"] = strings.TrimSpace(r.alipayCfg.NotifyURL)
+	}
+	signStr := buildAlipaySignContent(params)
+	digest := sha256.Sum256([]byte(signStr))
+	sigBytes, err := rsa.SignPKCS1v15(rand.Reader, r.aliPrivKey, crypto.SHA256, digest[:])
+	if err != nil {
+		return nil, err
+	}
+	params["sign"] = base64.StdEncoding.EncodeToString(sigBytes)
+
+	form := url.Values{}
+	for k, v := range params {
+		form.Set(k, v)
+	}
+	gw := strings.TrimSpace(r.alipayCfg.GatewayURL)
+	if gw == "" {
+		gw = "https://openapi.alipay.com/gateway.do"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, gw, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded;charset=utf-8")
+
+	resp, err := r.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("alipay HTTP %d: %s", resp.StatusCode, string(raw))
+	}
+	return raw, nil
+}
+
+func (r *Registry) alipayPrecreate(ctx context.Context, in CreateQRInput) (string, error) {
+	subj := strings.TrimSpace(in.Subject)
+	if subj == "" {
+		subj = "哈喽画布会员与算力服务"
+	}
+	raw, err := r.alipayCall(ctx, "alipay.trade.precreate", map[string]any{
+		"out_trade_no":    in.OrderNo,
+		"total_amount":    in.AmountYuan.StringFixed(2),
+		"subject":         subj,
+		"timeout_express": "15m",
+	}, true)
+	if err != nil {
+		return "", err
+	}
+	var parsed struct {
+		Resp struct {
+			Code   string `json:"code"`
+			Msg    string `json:"msg"`
+			SubMsg string `json:"sub_msg"`
+			QRCode string `json:"qr_code"`
+		} `json:"alipay_trade_precreate_response"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return "", err
+	}
+	if parsed.Resp.Code != "10000" || strings.TrimSpace(parsed.Resp.QRCode) == "" {
+		return "", fmt.Errorf("alipay precreate error %s: %s %s", parsed.Resp.Code, parsed.Resp.Msg, parsed.Resp.SubMsg)
+	}
+	return strings.TrimSpace(parsed.Resp.QRCode), nil
+}
+
+func (r *Registry) alipayQueryOrder(ctx context.Context, orderNo string) (*QueryResult, error) {
+	raw, err := r.alipayCall(ctx, "alipay.trade.query", map[string]any{
+		"out_trade_no": orderNo,
+	}, false)
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Resp struct {
+			Code        string `json:"code"`
+			TradeStatus string `json:"trade_status"`
+			TradeNo     string `json:"trade_no"`
+		} `json:"alipay_trade_query_response"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, err
+	}
+	paid := parsed.Resp.Code == "10000" && (parsed.Resp.TradeStatus == "TRADE_SUCCESS" || parsed.Resp.TradeStatus == "TRADE_FINISHED")
+	return &QueryResult{
+		Paid:        paid,
+		ChannelTxID: parsed.Resp.TradeNo,
+		RawState:    parsed.Resp.TradeStatus,
+	}, nil
+}
+
+func (r *Registry) alipayRefundOrder(ctx context.Context, in RefundInput) (*RefundResult, error) {
+	refundNo := strings.TrimSpace(in.RefundNo)
+	if refundNo == "" {
+		refundNo = "RF" + in.OrderNo
+	}
+	raw, err := r.alipayCall(ctx, "alipay.trade.refund", map[string]any{
+		"out_trade_no":   in.OrderNo,
+		"refund_amount":  in.RefundYuan.StringFixed(2),
+		"refund_reason":  strings.TrimSpace(in.Reason),
+		"out_request_no": refundNo,
+	}, false)
+	if err != nil {
+		return nil, err
+	}
+	var parsed struct {
+		Resp struct {
+			Code       string `json:"code"`
+			Msg        string `json:"msg"`
+			SubMsg     string `json:"sub_msg"`
+			TradeNo    string `json:"trade_no"`
+			FundChange string `json:"fund_change"`
+		} `json:"alipay_trade_refund_response"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, err
+	}
+	if parsed.Resp.Code != "10000" {
+		return nil, fmt.Errorf("alipay refund error %s: %s %s", parsed.Resp.Code, parsed.Resp.Msg, parsed.Resp.SubMsg)
+	}
+	return &RefundResult{
+		RefundTxID: parsed.Resp.TradeNo,
+		Status:     parsed.Resp.FundChange,
+	}, nil
+}
+
+// VerifyAlipayWebhook verifies an incoming Alipay asynchronous form notification using RSA2 SHA256WithRSA.
+func (r *Registry) VerifyAlipayWebhook(values url.Values) (*WebhookEvent, error) {
+	if r == nil || r.aliPubKey == nil {
+		return nil, errors.New("alipay public key not configured")
+	}
+	sigB64 := strings.TrimSpace(values.Get("sign"))
+	if sigB64 == "" {
+		return nil, errors.New("missing alipay sign field")
+	}
+	flat := make(map[string]string, len(values))
+	for k, arr := range values {
+		if k == "sign" || k == "sign_type" || len(arr) == 0 {
+			continue
+		}
+		if arr[0] != "" {
+			flat[k] = arr[0]
+		}
+	}
+	content := buildAlipaySignContent(flat)
+	sigBytes, err := base64.StdEncoding.DecodeString(sigB64)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256([]byte(content))
+	if err := rsa.VerifyPKCS1v15(r.aliPubKey, crypto.SHA256, digest[:], sigBytes); err != nil {
+		return nil, fmt.Errorf("alipay RSA2 signature verification failed: %w", err)
+	}
+	orderNo := strings.TrimSpace(values.Get("out_trade_no"))
+	if orderNo == "" {
+		return nil, errors.New("alipay webhook missing out_trade_no")
+	}
+	tradeStatus := strings.TrimSpace(values.Get("trade_status"))
+	paid := tradeStatus == "TRADE_SUCCESS" || tradeStatus == "TRADE_FINISHED"
+	return &WebhookEvent{
+		OrderNo:     orderNo,
+		PayChannel:  ChannelAlipayQR,
+		ChannelTxID: strings.TrimSpace(values.Get("trade_no")),
+		Paid:        paid,
+	}, nil
+}
+
+// ---------------- PEM Key Parsing Helpers ----------------
+
+func wrapBase64PEM(raw, header string) string {
+	trimmed := strings.Trim(strings.TrimSpace(raw), `"'`)
+	if idx := strings.Index(trimmed, "-----BEGIN"); idx >= 0 {
+		// Normalize single-line pasted PEM ("-----BEGIN XXX----- MII... -----END XXX-----")
+		endIdx := strings.LastIndex(trimmed, "-----END")
+		if endIdx > idx {
+			firstDashEnd := strings.Index(trimmed[idx+10:], "-----")
+			if firstDashEnd >= 0 {
+				hdrEnd := idx + 10 + firstDashEnd + 5
+				hdr := trimmed[idx:hdrEnd]
+				ftr := trimmed[endIdx:]
+				body := strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "").Replace(trimmed[hdrEnd:endIdx])
+				return hdr + "\n" + body + "\n" + ftr
+			}
+		}
+		return trimmed
+	}
+	cleanBody := strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "").Replace(trimmed)
+	return fmt.Sprintf("-----BEGIN %s-----\n%s\n-----END %s-----", header, cleanBody, header)
+}
+
+func parseRSAPrivateKey(raw string) (*rsa.PrivateKey, error) {
+	pemText := wrapBase64PEM(raw, "PRIVATE KEY")
+	block, _ := pem.Decode([]byte(pemText))
+	if block == nil {
+		return nil, errors.New("invalid RSA private key PEM")
+	}
+	if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+		if rk, ok := key.(*rsa.PrivateKey); ok {
+			return rk, nil
+		}
+	}
+	if rk, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+		return rk, nil
+	}
+	return nil, errors.New("unsupported RSA private key format")
+}
+
+func parseRSAPublicKeyOrCert(raw string) (*rsa.PublicKey, error) {
+	trimmed := strings.TrimSpace(raw)
+	if strings.Contains(trimmed, "BEGIN CERTIFICATE") {
+		block, _ := pem.Decode([]byte(trimmed))
+		if block == nil {
+			return nil, errors.New("invalid certificate PEM")
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		if rk, ok := cert.PublicKey.(*rsa.PublicKey); ok {
+			return rk, nil
+		}
+		return nil, errors.New("certificate does not contain RSA public key")
+	}
+	pemText := wrapBase64PEM(trimmed, "PUBLIC KEY")
+	block, _ := pem.Decode([]byte(pemText))
+	if block == nil {
+		return nil, errors.New("invalid RSA public key PEM")
+	}
+	if pub, err := x509.ParsePKIXPublicKey(block.Bytes); err == nil {
+		if rk, ok := pub.(*rsa.PublicKey); ok {
+			return rk, nil
+		}
+	}
+	if rk, err := x509.ParsePKCS1PublicKey(block.Bytes); err == nil {
+		return rk, nil
+	}
+	return nil, errors.New("unsupported RSA public key format")
+}

@@ -6,9 +6,9 @@
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "electron-vite dev --noSandbox",
     "build": "electron-vite build",
-    "preview": "electron-vite preview",
+    "preview": "electron-vite preview --noSandbox",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src scripts electron.vite.config.ts",
     "check:i18n": "node scripts/check-i18n.mjs",
@@ -75,11 +75,15 @@
     "appId": "com.halocanvas.desktop",
     "productName": "哈喽画布",
     "executableName": "HaloCanvas",
+    "icon": "resources/icon.png",
     "directories": {
+      "buildResources": "resources",
       "output": "release"
     },
     "files": [
       "out/**/*",
+      "resources/icon.png",
+      "resources/icon.ico",
       "package.json"
     ],
     "extraResources": [
@@ -93,6 +97,7 @@
     ],
     "npmRebuild": false,
     "win": {
+      "icon": "resources/icon.ico",
       "target": [
         {
           "target": "nsis",

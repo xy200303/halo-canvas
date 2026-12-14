@@ -1,6 +1,7 @@
 package content
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/i18n"
+	"gorm.io/gorm"
 )
 
 type PromptTemplate struct {
@@ -100,25 +102,41 @@ type Contract interface {
 	UpsertAnnouncement(ctx context.Context, ann Announcement) (Announcement, error)
 	ListReleases(ctx context.Context) ([]AppRelease, error)
 	UpsertRelease(ctx context.Context, rel AppRelease) (AppRelease, error)
+	ListCommunityCanvases(ctx context.Context, filter CommunityListFilter) ([]CommunityCanvas, error)
+	GetCommunityCanvas(ctx context.Context, idOrShareCode, viewerPhone string, isAdmin bool) (*CommunityCanvas, error)
+	PublishCommunityCanvas(ctx context.Context, authorPhone, authorName string, in PublishCommunityCanvasInput) (*CommunityCanvas, error)
+	DeleteCommunityCanvas(ctx context.Context, id, actorPhone string, isAdmin bool) error
+	AdminModerateCommunityCanvas(ctx context.Context, id string, isFeatured *bool, status *string) (*CommunityCanvas, error)
+	ToggleCommunityLike(ctx context.Context, id, userPhone string) (bool, int, error)
+	RecordCommunityRemix(ctx context.Context, idOrShareCode, userPhone string) (*CommunityCanvas, error)
+	ListCommunityComments(ctx context.Context, canvasID, viewerPhone string, isAdmin bool) ([]CommunityComment, error)
+	AddCommunityComment(ctx context.Context, canvasID, authorPhone, authorName, contentText, parentID string) (*CommunityComment, error)
+	DeleteCommunityComment(ctx context.Context, canvasID, commentID, actorPhone string, isAdmin bool) error
 }
 
 var blockedKeywords = []string{"illegal_terror_demo", "csam_prohibited"}
 
 type Service struct {
-	mu            sync.RWMutex
-	prompts       []PromptTemplate
-	sources       []PromptSource
-	sourceCache   map[string][]PromptFeedItem
-	moderations   []ModerationRecord
-	announcements []Announcement
-	releases      []AppRelease
+	mu                sync.RWMutex
+	db                *gorm.DB
+	moderationURL     string
+	moderationAPIKey  string
+	prompts           []PromptTemplate
+	sources           []PromptSource
+	sourceCache       map[string][]PromptFeedItem
+	moderations       []ModerationRecord
+	announcements     []Announcement
+	releases          []AppRelease
+	community         []*CommunityCanvas
+	communityLikes    map[string]map[string]bool
+	communityComments map[string][]CommunityComment
 }
 
 func NewService() *Service {
 	now := time.Now()
 	srcBananaID := uuid.NewString()
 	srcAwesomeID := uuid.NewString()
-	return &Service{
+	svc := &Service{
 		prompts: []PromptTemplate{
 			{
 				ID: uuid.NewString(), Category: "影视分镜", Title: "电影级赛博雨夜推镜",
@@ -202,20 +220,86 @@ func NewService() *Service {
 				PublishedAt:  now,
 			},
 		},
+		communityLikes:    make(map[string]map[string]bool),
+		communityComments: make(map[string][]CommunityComment),
 	}
+	svc.initCommunitySeed(now)
+	return svc
 }
 
-func (s *Service) CheckModeration(_ context.Context, userID, prompt string) error {
-	lower := strings.ToLower(prompt)
+func (s *Service) SetModerationAPI(apiURL, apiKey string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.moderationURL = strings.TrimSpace(apiURL)
+	s.moderationAPIKey = strings.TrimSpace(apiKey)
+}
+
+func (s *Service) CheckModeration(ctx context.Context, userID, prompt string) error {
+	trimmed := strings.TrimSpace(prompt)
+	if trimmed == "" {
+		return nil
+	}
+	lower := strings.ToLower(trimmed)
 	for _, kw := range blockedKeywords {
 		if strings.Contains(lower, kw) {
 			s.mu.Lock()
-			s.moderations = append(s.moderations, ModerationRecord{
+			rec := ModerationRecord{
 				ID: uuid.NewString(), UserID: userID, Content: prompt,
 				Decision: "blocked", Reason: "matched safety rule: " + kw, CreatedAt: time.Now(),
-			})
+			}
+			s.moderations = append(s.moderations, rec)
+			s.persistModerationLocked(rec)
 			s.mu.Unlock()
 			return errs.Forbidden(errs.CodeModerationBlocked)
+		}
+	}
+
+	s.mu.RLock()
+	modURL := s.moderationURL
+	modKey := s.moderationAPIKey
+	s.mu.RUnlock()
+
+	if modURL != "" {
+		modCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+		defer cancel()
+		payload, _ := json.Marshal(map[string]any{"input": trimmed, "content": trimmed})
+		req, err := http.NewRequestWithContext(modCtx, http.MethodPost, modURL, bytes.NewReader(payload))
+		if err == nil {
+			req.Header.Set("Content-Type", "application/json")
+			if modKey != "" {
+				req.Header.Set("Authorization", "Bearer "+modKey)
+			}
+			httpc := &http.Client{Timeout: 3500 * time.Millisecond}
+			if resp, doErr := httpc.Do(req); doErr == nil {
+				raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+				_ = resp.Body.Close()
+				var parsed struct {
+					Blocked bool   `json:"blocked"`
+					Flagged bool   `json:"flagged"`
+					Reason  string `json:"reason"`
+					Results []struct {
+						Flagged bool `json:"flagged"`
+					} `json:"results"`
+				}
+				if json.Unmarshal(raw, &parsed) == nil {
+					isFlagged := parsed.Blocked || parsed.Flagged || (len(parsed.Results) > 0 && parsed.Results[0].Flagged)
+					if isFlagged {
+						reason := strings.TrimSpace(parsed.Reason)
+						if reason == "" {
+							reason = "cloud moderation policy flagged content"
+						}
+						s.mu.Lock()
+						rec := ModerationRecord{
+							ID: uuid.NewString(), UserID: userID, Content: prompt,
+							Decision: "blocked", Reason: reason, CreatedAt: time.Now(),
+						}
+						s.moderations = append(s.moderations, rec)
+						s.persistModerationLocked(rec)
+						s.mu.Unlock()
+						return errs.Forbidden(errs.CodeModerationBlocked)
+					}
+				}
+			}
 		}
 	}
 	return nil
@@ -248,6 +332,7 @@ func (s *Service) UpsertPrompt(_ context.Context, tpl PromptTemplate) (PromptTem
 			tpl.TitleI18n = map[string]string{"zh-CN": tpl.Title}
 		}
 		s.prompts = append(s.prompts, tpl)
+		s.persistPromptLocked(tpl)
 		return tpl, nil
 	}
 	for i := range s.prompts {
@@ -257,10 +342,12 @@ func (s *Service) UpsertPrompt(_ context.Context, tpl PromptTemplate) (PromptTem
 			}
 			tpl.TitleI18n = map[string]string{"zh-CN": tpl.Title}
 			s.prompts[i] = tpl
+			s.persistPromptLocked(tpl)
 			return tpl, nil
 		}
 	}
 	s.prompts = append(s.prompts, tpl)
+	s.persistPromptLocked(tpl)
 	return tpl, nil
 }
 
@@ -286,6 +373,7 @@ func (s *Service) UpsertPromptSource(_ context.Context, src PromptSource) (Promp
 	if src.ID == "" {
 		src.ID = uuid.NewString()
 		s.sources = append(s.sources, src)
+		s.persistPromptSourceLocked(src)
 		return src, nil
 	}
 	for i := range s.sources {
@@ -295,10 +383,12 @@ func (s *Service) UpsertPromptSource(_ context.Context, src PromptSource) (Promp
 			src.LastError = s.sources[i].LastError
 			src.IsBuiltin = s.sources[i].IsBuiltin
 			s.sources[i] = src
+			s.persistPromptSourceLocked(src)
 			return src, nil
 		}
 	}
 	s.sources = append(s.sources, src)
+	s.persistPromptSourceLocked(src)
 	return src, nil
 }
 
@@ -309,6 +399,7 @@ func (s *Service) DeletePromptSource(_ context.Context, id string) error {
 		if s.sources[i].ID == id {
 			delete(s.sourceCache, id)
 			s.sources = append(s.sources[:i], s.sources[i+1:]...)
+			s.deletePersistedPromptSourceLocked(id)
 			return nil
 		}
 	}
@@ -353,17 +444,20 @@ func (s *Service) SyncPromptSource(ctx context.Context, id string) (PromptSource
 
 	if err != nil {
 		s.sources[idx].LastError = err.Error()
+		s.persistPromptSourceLocked(s.sources[idx])
 		return s.sources[idx], nil
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		s.sources[idx].LastError = "HTTP " + resp.Status
+		s.persistPromptSourceLocked(s.sources[idx])
 		return s.sources[idx], nil
 	}
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		s.sources[idx].LastError = err.Error()
+		s.persistPromptSourceLocked(s.sources[idx])
 		return s.sources[idx], nil
 	}
 	items := parseRemotePromptJSON(raw, s.sources[idx])
@@ -371,6 +465,7 @@ func (s *Service) SyncPromptSource(ctx context.Context, id string) (PromptSource
 	s.sources[idx].CachedCount = len(items)
 	s.sources[idx].LastSyncedAt = nowStr
 	s.sources[idx].LastError = ""
+	s.persistPromptSourceLocked(s.sources[idx])
 	return s.sources[idx], nil
 }
 
@@ -570,6 +665,7 @@ func (s *Service) ReviewModerationRecord(_ context.Context, id, decision string)
 		if s.moderations[i].ID == id {
 			s.moderations[i].Decision = decision
 			cp := s.moderations[i]
+			s.persistModerationLocked(cp)
 			return &cp, nil
 		}
 	}
@@ -599,6 +695,7 @@ func (s *Service) UpsertAnnouncement(_ context.Context, ann Announcement) (Annou
 		ann.ID = uuid.NewString()
 		ann.CreatedAt = time.Now()
 		s.announcements = append(s.announcements, ann)
+		s.persistAnnouncementLocked(ann)
 		return ann, nil
 	}
 	for i := range s.announcements {
@@ -609,10 +706,12 @@ func (s *Service) UpsertAnnouncement(_ context.Context, ann Announcement) (Annou
 			ann.TitleI18n = map[string]string{"zh-CN": ann.Title}
 			ann.ContentI18n = map[string]string{"zh-CN": ann.Content}
 			s.announcements[i] = ann
+			s.persistAnnouncementLocked(ann)
 			return ann, nil
 		}
 	}
 	s.announcements = append(s.announcements, ann)
+	s.persistAnnouncementLocked(ann)
 	return ann, nil
 }
 
@@ -631,6 +730,7 @@ func (s *Service) UpsertRelease(_ context.Context, rel AppRelease) (AppRelease, 
 		rel.ID = uuid.NewString()
 		rel.PublishedAt = time.Now()
 		s.releases = append(s.releases, rel)
+		s.persistReleaseLocked(rel)
 		return rel, nil
 	}
 	for i := range s.releases {
@@ -639,9 +739,11 @@ func (s *Service) UpsertRelease(_ context.Context, rel AppRelease) (AppRelease, 
 				rel.PublishedAt = s.releases[i].PublishedAt
 			}
 			s.releases[i] = rel
+			s.persistReleaseLocked(rel)
 			return rel, nil
 		}
 	}
 	s.releases = append(s.releases, rel)
+	s.persistReleaseLocked(rel)
 	return rel, nil
 }

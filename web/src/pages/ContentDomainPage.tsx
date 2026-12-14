@@ -23,6 +23,7 @@ import { DetailDrawer } from '../components/DetailDrawer';
 import { EnterpriseTable, useUrlPaginationParams } from '../components/EnterpriseTable';
 import { useDictOptions } from '../shared/useDictOptions';
 import { useAdminStore } from '../stores/useAdminStore';
+import { CommunityCanvasesAdminView } from './CommunityCanvasesAdminView';
 
 interface PromptDTO {
   id: string;
@@ -91,7 +92,7 @@ export function ContentDomainPage() {
   const token = useAdminStore((s) => s.token);
   const { selectOptions, findDictItem } = useDictOptions();
 
-  const subView = location.pathname.split('/')[2] || 'prompts';
+  const subView = location.pathname.split('/')[2] || 'community';
   const promptTab = searchParams.get('tab') === 'sources' ? 'sources' : 'templates';
   const { page, pageSize } = useUrlPaginationParams(20);
 
@@ -203,6 +204,8 @@ export function ContentDomainPage() {
 
   return (
     <div>
+      {subView === 'community' && <CommunityCanvasesAdminView />}
+
       {subView === 'prompts' && (
         <div>
           <Tabs

@@ -19,18 +19,26 @@ import (
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/async"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/config"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/crypto"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/mailer"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/payment"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/ratelimit"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/redisx"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/sms"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/storage"
+	"gorm.io/gorm"
 )
 
 type Container struct {
 	Cfg           config.Config
+	DB            *gorm.DB
+	Redis         *redisx.Client
 	Access        *middleware.Access
 	RedeemLimiter *ratelimit.Limiter
 	SMSLimiter    *ratelimit.Limiter
 	Storage       *storage.Registry
 	SMSSender     *sms.Sender
+	Payment       *payment.Registry
+	Mailer        *mailer.Sender
 	IAM           iam.Contract
 	Billing       billing.Contract
 	ModelGW       modelgw.Contract
@@ -42,6 +50,10 @@ type Container struct {
 }
 
 func BuildEngine(cfg config.Config) (*gin.Engine, *Container, error) {
+	return BuildEngineWithDB(cfg, nil)
+}
+
+func BuildEngineWithDB(cfg config.Config, db *gorm.DB) (*gin.Engine, *Container, error) {
 	signer, err := crypto.NewEntitlementSignerFromHexSeed(cfg.EntitlementEd25519Hex)
 	if err != nil {
 		return nil, nil, err
@@ -53,15 +65,45 @@ func BuildEngine(cfg config.Config) (*gin.Engine, *Container, error) {
 
 	storageReg := storage.NewRegistry(cfg.AppBaseURL, cfg.Upload, cfg.COS, cfg.OSS)
 	smsSender := sms.NewSender(cfg.SMS)
+	paymentReg := payment.NewRegistry(cfg.WeChatPay, cfg.Alipay, cfg.ZPay)
+	mailSender := mailer.NewSender(cfg.SMTP)
+	var redisCli *redisx.Client
+	if candidate := redisx.New(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB); candidate != nil && candidate.Ping() == nil {
+		redisCli = candidate
+	}
 	iamSvc := iam.NewService(cfg, smsSender)
+	if redisCli != nil {
+		iamSvc.AttachRedis(redisCli)
+	}
 	billingSvc := billing.NewService(signer)
 	mediaBaseURL := cfg.AppBaseURL + "/api/v1/files"
 	modelSvc := modelgw.NewService(vault, mediaBaseURL)
+	modelSvc.SetStorageAndDemoMode(storageReg, cfg.AllowDemoFallback)
 	contentSvc := content.NewService()
+	if cfg.Moderation.Configured() {
+		contentSvc.SetModerationAPI(cfg.Moderation.APIURL, cfg.Moderation.APIKey)
+	}
 	fileSvc := file.NewService(storageReg, cfg.Upload.LinkSecret)
 	syncSvc := gosync.NewService(storageReg, cfg.Upload.SignedURLTTL)
 	genSvc := generation.NewService(billingSvc, modelSvc, contentSvc)
 	adminSvc := admin.NewService(billingSvc, genSvc)
+
+	if db != nil {
+		for _, attach := range []func(*gorm.DB) error{
+			iamSvc.AttachDB,
+			billingSvc.AttachDB,
+			modelSvc.AttachDB,
+			contentSvc.AttachDB,
+			fileSvc.AttachDB,
+			syncSvc.AttachDB,
+			genSvc.AttachDB,
+			adminSvc.AttachDB,
+		} {
+			if err := attach(db); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
 
 	for _, seededPhone := range []string{strings.TrimSpace(cfg.InitUserPhone), strings.TrimSpace(cfg.AdminPhone)} {
 		if iam.IsValidPhone(seededPhone) {
@@ -78,14 +120,35 @@ func BuildEngine(cfg config.Config) (*gin.Engine, *Container, error) {
 			}
 		}
 	})
+	async.Go("billing.periodic_maintenance_sweeper", func() {
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			releasedTaskIDs, _ := billingSvc.SweepMaintenance(context.Background(), 30*time.Minute)
+			if len(releasedTaskIDs) > 0 {
+				genSvc.MarkTasksTimedOut(context.Background(), releasedTaskIDs)
+			}
+		}
+	})
+
+	redeemLim := ratelimit.New(10, time.Minute)
+	smsLim := ratelimit.New(5, time.Minute)
+	if redisCli != nil {
+		redeemLim.AttachRedis(redisCli)
+		smsLim.AttachRedis(redisCli)
+	}
 
 	ct := &Container{
 		Cfg:           cfg,
+		DB:            db,
+		Redis:         redisCli,
 		Access:        middleware.NewAccess(cfg.JWTSecret, iamSvc),
-		RedeemLimiter: ratelimit.New(10, time.Minute),
-		SMSLimiter:    ratelimit.New(5, time.Minute),
+		RedeemLimiter: redeemLim,
+		SMSLimiter:    smsLim,
 		Storage:       storageReg,
 		SMSSender:     smsSender,
+		Payment:       paymentReg,
+		Mailer:        mailSender,
 		IAM:           iamSvc,
 		Billing:       billingSvc,
 		ModelGW:       modelSvc,
@@ -112,6 +175,14 @@ func BuildEngine(cfg config.Config) (*gin.Engine, *Container, error) {
 			"sms_enabled":           smsSender.Enabled(),
 			"wechat_web_configured": cfg.WeChatWeb.Configured(),
 			"wechat_app_configured": cfg.WeChatApp.Configured(),
+			"postgres_persistent":   db != nil,
+			"redis_connected":       redisCli != nil,
+			"wechat_pay_configured": paymentReg.WeChatConfigured(),
+			"alipay_configured":     paymentReg.AlipayConfigured(),
+			"zpay_configured":       paymentReg.ZPayConfigured(),
+			"payment_channels":      paymentReg.AvailableChannels(),
+			"smtp_configured":       mailSender.Enabled(),
+			"moderation_api_active": cfg.Moderation.Configured(),
 		})
 	})
 

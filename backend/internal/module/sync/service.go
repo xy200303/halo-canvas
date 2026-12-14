@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/storage"
+	"gorm.io/gorm"
 )
 
 const (
@@ -53,6 +54,7 @@ type Contract interface {
 
 type Service struct {
 	mu        sync.RWMutex
+	db        *gorm.DB
 	storage   *storage.Registry
 	linkTTL   time.Duration
 	snapshots map[string]map[string]*CloudProjectSnapshot
@@ -175,7 +177,7 @@ func (s *Service) SaveProjectSnapshot(_ context.Context, userPhone string, snap 
 		})
 	}
 
-	if len(rawGraph) > 0 && drv.Name() == "local" {
+	if len(rawGraph) > 0 {
 		_ = drv.Put(objKey, "application/json", bytes.NewReader(rawGraph))
 	}
 	if s.snapshots[userPhone] == nil {
@@ -192,6 +194,7 @@ func (s *Service) SaveProjectSnapshot(_ context.Context, userPhone string, snap 
 	}
 	cp := snap
 	s.snapshots[userPhone][snap.ID] = &cp
+	s.persistSnapshotLocked(&cp)
 	return &cp, nil
 }
 
@@ -219,6 +222,16 @@ func (s *Service) GetProjectSnapshot(_ context.Context, userPhone, projectID str
 		return nil, errs.NotFound()
 	}
 	cp := *snap
+	if cp.GraphJSON == nil && cp.SnapshotKey != "" {
+		if drv, err := s.storage.For(cp.Storage); err == nil {
+			if raw, rErr := drv.Read(cp.SnapshotKey); rErr == nil && len(raw) > 0 {
+				var parsed map[string]any
+				if json.Unmarshal(raw, &parsed) == nil {
+					cp.GraphJSON = parsed
+				}
+			}
+		}
+	}
 	return &cp, nil
 }
 
@@ -233,11 +246,12 @@ func (s *Service) DeleteProjectSnapshot(_ context.Context, userPhone, projectID 
 	if !ok {
 		return errs.NotFound()
 	}
-	if snap.Storage == "local" && snap.SnapshotKey != "" {
-		if drv, err := s.storage.For("local"); err == nil {
+	if snap.SnapshotKey != "" {
+		if drv, err := s.storage.For(snap.Storage); err == nil {
 			_ = drv.Delete(snap.SnapshotKey)
 		}
 	}
+	s.softDeleteSnapshotLocked(userPhone, strings.TrimSpace(projectID))
 	delete(userMap, strings.TrimSpace(projectID))
 	return nil
 }

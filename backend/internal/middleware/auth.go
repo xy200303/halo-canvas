@@ -49,6 +49,16 @@ func NormalizeRoleCode(raw string) string {
 	return r
 }
 
+func (a *Access) OptionalUser() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if claims, err := a.parseBearer(c); err == nil && claims != nil {
+			c.Set(CtxKeyUserID, claims.UserID)
+			c.Set(CtxKeyRole, NormalizeRoleCode(claims.Role))
+		}
+		c.Next()
+	}
+}
+
 func (a *Access) RequireUser() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		claims, err := a.parseBearer(c)

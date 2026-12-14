@@ -79,7 +79,8 @@ var Default = New(
 	Operation{Code: "menu.billing.plans", Domain: "billing", Kind: "menu", Description: "Access subscription plans menu"},
 	Operation{Code: "menu.billing.packs", Domain: "billing", Kind: "menu", Description: "Access credit packs menu"},
 	Operation{Code: "menu.billing.subscriptions", Domain: "billing", Kind: "menu", Description: "Access subscriptions menu"},
-	Operation{Code: "menu.billing.orders", Domain: "billing", Kind: "menu", Description: "Access orders & invoices menu"},
+	Operation{Code: "menu.billing.orders", Domain: "billing", Kind: "menu", Description: "Access orders & refunds menu"},
+	Operation{Code: "menu.billing.invoices", Domain: "billing", Kind: "menu", Description: "Access electronic invoices menu"},
 	Operation{Code: "menu.billing.redeems", Domain: "billing", Kind: "menu", Description: "Access redeem codes menu"},
 	Operation{Code: "menu.billing.ledger", Domain: "billing", Kind: "menu", Description: "Access credit ledger menu"},
 	Operation{Code: "billing:read", Domain: "billing", Kind: "action", Description: "View plans, credit packs, subscriptions, orders, redeems, and ledger"},
@@ -93,6 +94,7 @@ var Default = New(
 	Operation{Code: "models:write", Domain: "models", Kind: "action", Description: "Configure model catalog, pricing matrices, providers, and task retries/refunds"},
 
 	// 4. 内容运营 (Content)
+	Operation{Code: "menu.content.community", Domain: "content", Kind: "menu", Description: "Access community shared canvases menu"},
 	Operation{Code: "menu.content.prompts", Domain: "content", Kind: "menu", Description: "Access prompt templates menu"},
 	Operation{Code: "menu.content.moderation", Domain: "content", Kind: "menu", Description: "Access content moderation menu"},
 	Operation{Code: "menu.content.announcements", Domain: "content", Kind: "menu", Description: "Access announcements menu"},

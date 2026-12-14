@@ -242,9 +242,11 @@ func handleOfficialChatCompletion(c *gin.Context, ct *Container) {
 	}
 
 	var parsed struct {
-		Model    string `json:"model"`
-		Stream   bool   `json:"stream"`
-		Messages []struct {
+		Model               string `json:"model"`
+		Stream              bool   `json:"stream"`
+		MaxTokens           int    `json:"max_tokens"`
+		MaxCompletionTokens int    `json:"max_completion_tokens"`
+		Messages            []struct {
 			Role    string `json:"role"`
 			Content any    `json:"content"`
 		} `json:"messages"`
@@ -260,17 +262,29 @@ func handleOfficialChatCompletion(c *gin.Context, ct *Container) {
 	}
 
 	var lastUserPrompt string
-	for i := len(parsed.Messages) - 1; i >= 0; i-- {
-		if parsed.Messages[i].Role == "user" {
-			switch v := parsed.Messages[i].Content.(type) {
-			case string:
-				lastUserPrompt = v
-			default:
-				b, _ := json.Marshal(v)
-				lastUserPrompt = string(b)
-			}
-			break
+	var fullContextBuilder strings.Builder
+	for i := 0; i < len(parsed.Messages); i++ {
+		var txt string
+		switch v := parsed.Messages[i].Content.(type) {
+		case string:
+			txt = v
+		default:
+			b, _ := json.Marshal(v)
+			txt = string(b)
 		}
+		fullContextBuilder.WriteString(txt)
+		fullContextBuilder.WriteByte('\n')
+		if parsed.Messages[i].Role == "user" {
+			lastUserPrompt = txt
+		}
+	}
+	fullContextPrompt := strings.TrimSpace(fullContextBuilder.String())
+	if fullContextPrompt == "" {
+		fullContextPrompt = lastUserPrompt
+	}
+	reqMaxTokens := parsed.MaxCompletionTokens
+	if reqMaxTokens <= 0 {
+		reqMaxTokens = parsed.MaxTokens
 	}
 
 	userID := c.GetString(middleware.CtxKeyUserID)
@@ -295,7 +309,8 @@ func handleOfficialChatCompletion(c *gin.Context, ct *Container) {
 	est, err := ct.ModelGW.EstimateAndAuthorize(c.Request.Context(), modelgw.UnifiedGenRequest{
 		ModelKey:  modelKey,
 		MediaType: "text",
-		Prompt:    lastUserPrompt,
+		Prompt:    fullContextPrompt,
+		MaxTokens: reqMaxTokens,
 	}, tier, planCode, discount)
 	if err != nil {
 		response.Fail(c, err)
@@ -303,12 +318,50 @@ func handleOfficialChatCompletion(c *gin.Context, ct *Container) {
 	}
 
 	taskID := "chat_" + uuid.NewString()
+	routes, routeErr := ct.ModelGW.ResolveChatRoutes(c.Request.Context(), modelKey)
+	hasLiveCandidate := false
+	for _, rt := range routes {
+		if rt.IsLive {
+			hasLiveCandidate = true
+			break
+		}
+	}
+	if routeErr != nil || !hasLiveCandidate {
+		unconfiguredMsg := "官方模型「" + modelKey + "」尚未在运营后台绑定真实上游 API Key，请在运营后台「模型管理 -> 渠道管理」填入密钥，或在客户端切换自有模型渠道。"
+		if response.Locale(c) == "en-US" {
+			unconfiguredMsg = "Official model '" + modelKey + "' has no live upstream API key configured in Web Admin. Please configure a channel key in Admin or switch to a custom BYOK model."
+		}
+		ct.Generation.RecordSyncCall(c.Request.Context(), generation.SyncCallRecord{
+			TaskID:           taskID,
+			UserID:           userID,
+			MediaType:        "text",
+			ModelKey:         modelKey,
+			Prompt:           lastUserPrompt,
+			Status:           "failed",
+			ErrorCode:        "MODEL_CHANNEL_UNCONFIGURED",
+			ErrorMessage:     unconfiguredMsg,
+			EstimatedYuan:    est.FinalYuan,
+			ChargedYuan:      decimal.Zero,
+			UpstreamCostYuan: decimal.Zero,
+			DiscountRate:     discount,
+			PricingMode:      est.PricingMode,
+		})
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"error": gin.H{
+				"code":    "model_channel_unconfigured",
+				"type":    "service_unavailable",
+				"message": unconfiguredMsg,
+			},
+		})
+		return
+	}
+
 	if _, err := ct.Billing.HoldBalanceForTask(c.Request.Context(), userID, taskID, est.FinalYuan); err != nil {
 		response.Fail(c, err)
 		return
 	}
 
-	promptTokEst := max(1, utf8.RuneCountInString(strings.TrimSpace(lastUserPrompt)))
+	promptTokEst := max(1, utf8.RuneCountInString(fullContextPrompt))
 	settleChatHold := func(pTok, cTok int, costFactor decimal.Decimal) (decimal.Decimal, decimal.Decimal) {
 		charged := est.FinalYuan
 		upCost := est.UpstreamCostYuan
@@ -323,15 +376,6 @@ func handleOfficialChatCompletion(c *gin.Context, ct *Container) {
 			upCost = upCost.Mul(costFactor).Round(6)
 		}
 		return charged, upCost
-	}
-
-	routes, routeErr := ct.ModelGW.ResolveChatRoutes(c.Request.Context(), modelKey)
-	hasLiveCandidate := false
-	for _, rt := range routes {
-		if rt.IsLive {
-			hasLiveCandidate = true
-			break
-		}
 	}
 
 	if routeErr == nil && hasLiveCandidate {

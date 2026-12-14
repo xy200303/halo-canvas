@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024" fill="none">
+  <defs>
+    <linearGradient id="haloTile" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#191F2E"/>
+      <stop offset="100%" stop-color="#0E111A"/>
+    </linearGradient>
+    <linearGradient id="haloCrescent" x1="12" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5B9BFF"/>
+      <stop offset="100%" stop-color="#2E6AE6"/>
+    </linearGradient>
+    <linearGradient id="haloSpark" x1="38.8" y1="20.4" x2="38.8" y2="43.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDFEFF"/>
+      <stop offset="100%" stop-color="#ECF1FB"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="14.2" fill="url(#haloTile)" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="0.8"/>
+  <path d="M48.8 20.7A20.2 20.2 0 1 0 48.8 43.3A16 16 0 1 1 48.8 20.7Z" fill="url(#haloCrescent)"/>
+  <path d="M36.6 22.6Q38.8 20.4 41 22.6L48.2 29.8Q50.4 32 48.2 34.2L41 41.4Q38.8 43.6 36.6 41.4L29.4 34.2Q27.2 32 29.4 29.8Z" fill="url(#haloSpark)"/>
+</svg>

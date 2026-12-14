@@ -35,7 +35,7 @@ export function registerUnauthorizedHandler(fn: UnauthorizedListener) {
 export async function adminRequest<T>(
   path: string,
   options: {
-    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: unknown;
     token?: string | null;
     locale?: string;

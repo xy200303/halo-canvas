@@ -22,7 +22,9 @@ import (
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/crypto"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/i18n"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/storage"
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 )
 
 type UnifiedGenRequest struct {
@@ -31,6 +33,7 @@ type UnifiedGenRequest struct {
 	Prompt      string   `json:"prompt"`
 	Resolution  string   `json:"resolution"`
 	DurationSec int      `json:"duration_sec"`
+	MaxTokens   int      `json:"max_tokens,omitempty"`
 	Voice       string   `json:"voice,omitempty"`
 	Speed       float64  `json:"speed,omitempty"`
 	InputImages []string `json:"input_images,omitempty"`
@@ -228,14 +231,17 @@ func dec(raw string) decimal.Decimal {
 }
 
 type declarativeProvider struct {
-	code      string
-	mediaHost string
+	code              string
+	mediaHost         string
+	storage           *storage.Registry
+	allowDemoFallback bool
 }
 
 func (p *declarativeProvider) Code() string { return p.code }
 
 func (p *declarativeProvider) Execute(ctx context.Context, acc ProviderAccount, decryptedKey string, req UnifiedGenRequest) (*ProviderResult, error) {
-	if decryptedKey != "" && decryptedKey != "sk-seed-placeholder-configure-in-admin" && strings.HasPrefix(acc.BaseURL, "http") {
+	isLiveKey := decryptedKey != "" && decryptedKey != "sk-seed-placeholder-configure-in-admin" && strings.HasPrefix(acc.BaseURL, "http")
+	if isLiveKey {
 		liveRes, liveOK, hardErr := p.tryLiveHTTPInvoke(ctx, acc, decryptedKey, req)
 		if hardErr != nil {
 			return nil, hardErr
@@ -243,6 +249,11 @@ func (p *declarativeProvider) Execute(ctx context.Context, acc ProviderAccount, 
 		if liveOK {
 			return liveRes, nil
 		}
+		if !p.allowDemoFallback {
+			return nil, errors.New("upstream channel returned no media result for protocol " + p.code)
+		}
+	} else if !p.allowDemoFallback {
+		return nil, errors.New("MODEL_CHANNEL_UNCONFIGURED: 官方模型通道「" + acc.Name + "」尚未在运营后台填入真实上游 API Key，本次调用不扣费")
 	}
 
 	taskID := p.code + "_" + uuid.NewString()[:12]
@@ -433,45 +444,13 @@ func (p *declarativeProvider) tryLiveHTTPInvoke(ctx context.Context, acc Provide
 		}
 
 	case "image":
-		size := req.Resolution
-		if size == "" {
-			size = "1024x1024"
-		}
-		payload, _ := json.Marshal(map[string]any{
-			"model":  req.ModelKey,
-			"prompt": req.Prompt,
-			"size":   size,
-		})
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/images/generations", bytes.NewReader(payload))
-		if err != nil {
-			return nil, false, err
-		}
-		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
-		resp, err := httpc.Do(httpReq)
-		if err != nil {
-			return nil, false, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			return nil, false, errors.New("upstream image HTTP " + strconv.Itoa(resp.StatusCode))
-		}
-		if resp.StatusCode >= 300 {
-			return nil, false, nil
-		}
-		rawBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-		var parsed struct {
-			Data []struct {
-				URL string `json:"url"`
-			} `json:"data"`
-		}
-		if json.Unmarshal(rawBytes, &parsed) == nil && len(parsed.Data) > 0 && parsed.Data[0].URL != "" {
-			return &ProviderResult{
-				UpstreamTaskID: p.code + "_" + uuid.NewString()[:10],
-				MediaURL:       parsed.Data[0].URL,
-				Raw:            map[string]any{"provider": p.code, "live": true},
-			}, true, nil
-		}
+		return p.invokeLiveImage(ctx, base, apiKey, req)
+
+	case "video":
+		return p.invokeLiveVideo(ctx, base, apiKey, req)
+
+	case "music":
+		return p.invokeLiveMusic(ctx, base, apiKey, req)
 
 	case "tts":
 		voice := strings.TrimSpace(req.Voice)
@@ -544,13 +523,17 @@ func (p *declarativeProvider) tryLiveHTTPInvoke(ctx context.Context, acc Provide
 			return nil, false, nil
 		}
 		mimeType := "audio/mpeg"
+		ext := "mp3"
 		if strings.HasPrefix(ct, "audio/") {
 			mimeType = strings.Split(ct, ";")[0]
+			if strings.Contains(mimeType, "wav") {
+				ext = "wav"
+			}
 		}
-		dataURL := "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(rawBytes)
+		mediaURL := p.cacheMediaBytesToStorage(rawBytes, mimeType, ext)
 		return &ProviderResult{
 			UpstreamTaskID: p.code + "_" + uuid.NewString()[:10],
-			MediaURL:       dataURL,
+			MediaURL:       mediaURL,
 			Raw:            map[string]any{"provider": p.code, "live": true},
 		}, true, nil
 
@@ -650,15 +633,32 @@ func decodeAudioInputBytes(ctx context.Context, httpc *http.Client, raw string) 
 }
 
 type Service struct {
-	mu          sync.RWMutex
-	vault       *crypto.AESVault
-	mediaHost   string
-	providers   map[string]ModelProvider
-	accounts    map[string]*ProviderAccount
-	models      map[string]*ModelCatalogItem
-	benchmarks  map[string]PublicModelBenchmark
-	pricingCfg  PricingSyncConfig
-	rrCounter   uint64
+	mu                sync.RWMutex
+	db                *gorm.DB
+	storage           *storage.Registry
+	allowDemoFallback bool
+	vault             *crypto.AESVault
+	mediaHost         string
+	providers         map[string]ModelProvider
+	accounts          map[string]*ProviderAccount
+	models            map[string]*ModelCatalogItem
+	benchmarks        map[string]PublicModelBenchmark
+	pricingCfg        PricingSyncConfig
+	rrCounter         uint64
+}
+
+func (s *Service) SetStorageAndDemoMode(reg *storage.Registry, allowDemoFallback bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.storage = reg
+	s.allowDemoFallback = allowDemoFallback
+	for k, prov := range s.providers {
+		if dp, ok := prov.(*declarativeProvider); ok {
+			dp.storage = reg
+			dp.allowDemoFallback = allowDemoFallback
+			s.providers[k] = dp
+		}
+	}
 }
 
 func NewService(vault *crypto.AESVault, publicMediaBase string) *Service {
@@ -1165,6 +1165,7 @@ func (s *Service) UpsertModel(_ context.Context, item ModelCatalogItem) (ModelCa
 	}
 	cp := item
 	s.models[cp.ModelKey] = &cp
+	s.persistModelLocked(&cp)
 	return s.decorateModelLocked(&cp, now), nil
 }
 
@@ -1176,9 +1177,11 @@ func (s *Service) DeleteModel(_ context.Context, modelKey string) error {
 		return errs.NotFound()
 	}
 	delete(s.models, modelKey)
+	s.deletePersistedModelLocked(modelKey)
 	for _, acc := range s.accounts {
 		acc.SupportedModels = slices.DeleteFunc(acc.SupportedModels, func(m string) bool { return m == modelKey })
 		delete(acc.ModelMapping, modelKey)
+		s.persistProviderAccountLocked(acc)
 	}
 	return nil
 }
@@ -1346,7 +1349,12 @@ func (s *Service) UpsertProvider(_ context.Context, acc ProviderAccount, plainAP
 	}
 
 	if _, ok := s.providers[acc.ProviderCode]; !ok && acc.ProviderCode != "" {
-		s.providers[acc.ProviderCode] = &declarativeProvider{code: acc.ProviderCode, mediaHost: s.mediaHost}
+		s.providers[acc.ProviderCode] = &declarativeProvider{
+			code:              acc.ProviderCode,
+			mediaHost:         s.mediaHost,
+			storage:           s.storage,
+			allowDemoFallback: s.allowDemoFallback,
+		}
 	}
 
 	cleanModels := make([]string, 0, len(acc.SupportedModels))
@@ -1392,10 +1400,14 @@ func (s *Service) UpsertProvider(_ context.Context, acc ProviderAccount, plainAP
 	acc.HealthStatus = computeAccountHealth(&acc, now)
 	cp := acc
 	s.accounts[cp.ID] = &cp
+	s.persistProviderAccountLocked(&cp)
 
 	// Auto-create catalog entries with benchmark cost × modality default multiplier for newly bound models
 	for _, mk := range cp.SupportedModels {
 		s.autoEnsureModelLocked(mk, &cp, now)
+		if createdModel, ok := s.models[strings.TrimSpace(mk)]; ok {
+			s.persistModelLocked(createdModel)
+		}
 	}
 	return cp, nil
 }
@@ -1408,6 +1420,7 @@ func (s *Service) DeleteProvider(_ context.Context, id string) error {
 		return errs.NotFound()
 	}
 	delete(s.accounts, id)
+	s.deletePersistedProviderLocked(id)
 	return nil
 }
 
@@ -1529,7 +1542,11 @@ func (s *Service) EstimateAndAuthorize(_ context.Context, req UnifiedGenRequest,
 	case "token":
 		million := decimal.NewFromInt(1_000_000)
 		estPromptTok := decimal.NewFromInt(int64(max(64, utf8.RuneCountInString(req.Prompt))))
-		estOutputTok := decimal.NewFromInt(1024)
+		outTokCount := 2048
+		if req.MaxTokens > 0 {
+			outTokCount = min(max(req.MaxTokens, 256), 32768)
+		}
+		estOutputTok := decimal.NewFromInt(int64(outTokCount))
 		estBase := estPromptTok.Div(million).Mul(rule.InputPricePerMYuan).Add(estOutputTok.Div(million).Mul(rule.OutputPricePerMYuan))
 		estCost := estPromptTok.Div(million).Mul(rule.UpstreamInputCostPerMYuan).Add(estOutputTok.Div(million).Mul(rule.UpstreamOutputCostPerMYuan))
 		if rule.FallbackPriceYuan.GreaterThan(estBase) {
@@ -1787,7 +1804,12 @@ func (s *Service) InvokeProvider(ctx context.Context, req UnifiedGenRequest) (*P
 		accSnap := *accPtr
 		prov, provOK := s.providers[accSnap.ProviderCode]
 		if !provOK {
-			prov = &declarativeProvider{code: accSnap.ProviderCode, mediaHost: s.mediaHost}
+			prov = &declarativeProvider{
+				code:              accSnap.ProviderCode,
+				mediaHost:         s.mediaHost,
+				storage:           s.storage,
+				allowDemoFallback: s.allowDemoFallback,
+			}
 		}
 		s.mu.RUnlock()
 

@@ -160,6 +160,7 @@ func (s *Service) UpsertDictType(_ context.Context, in DictType) (DictType, erro
 	in.UpdatedAt = now
 	cp := in
 	s.dictTypes[cp.Code] = &cp
+	s.persistDictTypeLocked(&cp)
 	cp.ItemCount = len(s.dictItems[cp.Code])
 	return cp, nil
 }
@@ -177,6 +178,7 @@ func (s *Service) DeleteDictType(_ context.Context, code string) error {
 	}
 	delete(s.dictTypes, code)
 	delete(s.dictItems, code)
+	s.deletePersistedDictTypeLocked(code)
 	return nil
 }
 
@@ -245,6 +247,7 @@ func (s *Service) UpsertDictItem(_ context.Context, in DictItem) (DictItem, erro
 			}
 			cp := in
 			list[i] = &cp
+			s.persistDictItemLocked(&cp)
 			return cp, nil
 		}
 	}
@@ -256,6 +259,7 @@ func (s *Service) UpsertDictItem(_ context.Context, in DictItem) (DictItem, erro
 	}
 	cp := in
 	s.dictItems[in.DictCode] = append(list, &cp)
+	s.persistDictItemLocked(&cp)
 	return cp, nil
 }
 
@@ -268,6 +272,7 @@ func (s *Service) DeleteDictItem(_ context.Context, dictCode, itemID string) err
 	for i, it := range list {
 		if it.ID == itemID {
 			s.dictItems[dictCode] = append(list[:i], list[i+1:]...)
+			s.deletePersistedDictItemLocked(dictCode, itemID)
 			return nil
 		}
 	}

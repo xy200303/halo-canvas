@@ -9,6 +9,7 @@ import (
 	"github.com/halocanvas/halo-canvas/backend/internal/module/billing"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/generation"
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 )
 
 type ProviderHealth struct {
@@ -77,6 +78,7 @@ type Contract interface {
 
 type Service struct {
 	mu         sync.RWMutex
+	db         *gorm.DB
 	billingSvc billing.Contract
 	genSvc     generation.Contract
 	audits     []AuditLog
@@ -180,7 +182,7 @@ func (s *Service) GetDashboardSummary(ctx context.Context) (*DashboardSummary, e
 func (s *Service) RecordAudit(adminID, action, targetType, targetID, ip string, detail map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.audits = append(s.audits, AuditLog{
+	entry := AuditLog{
 		ID:         s.nextID,
 		AdminID:    adminID,
 		Action:     action,
@@ -189,8 +191,10 @@ func (s *Service) RecordAudit(adminID, action, targetType, targetID, ip string, 
 		Detail:     detail,
 		IP:         ip,
 		CreatedAt:  time.Now(),
-	})
+	}
 	s.nextID++
+	s.persistAuditLocked(&entry)
+	s.audits = append(s.audits, entry)
 }
 
 func (s *Service) ListAuditLogs(_ context.Context) ([]AuditLog, error) {
@@ -249,5 +253,6 @@ func (s *Service) UpdateSystemSettings(_ context.Context, in SystemSettings) Sys
 	}
 	s.settings.PluginRegistryURL = strings.TrimSpace(in.PluginRegistryURL)
 	s.settings.DocsURL = strings.TrimSpace(in.DocsURL)
+	s.persistSettingsLocked()
 	return s.settings
 }

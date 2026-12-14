@@ -48,7 +48,34 @@ type CloudPromptFeedCache = {
 const CLOUD_CACHE_KEY = "halocanvas:cloud-prompt-feed:v1";
 const CACHE_TTL_MS = 1000 * 60 * 5;
 const promptCacheStore = localforage.createInstance({ name: appDatabase, storeName: "prompt_cache" });
+let memoryPromptFeedCache: CloudPromptFeedCache | null = null;
+let browserPromptCacheBroken = false;
 let inflightFeed: Promise<CloudPromptFeedCache> | null = null;
+
+async function readPromptFeedCache(): Promise<CloudPromptFeedCache | null> {
+    if (!browserPromptCacheBroken) {
+        try {
+            const stored = await promptCacheStore.getItem<CloudPromptFeedCache>(CLOUD_CACHE_KEY);
+            if (stored) {
+                memoryPromptFeedCache = stored;
+                return stored;
+            }
+        } catch {
+            browserPromptCacheBroken = true;
+        }
+    }
+    return memoryPromptFeedCache;
+}
+
+async function writePromptFeedCache(record: CloudPromptFeedCache): Promise<void> {
+    memoryPromptFeedCache = record;
+    if (browserPromptCacheBroken) return;
+    try {
+        await promptCacheStore.setItem(CLOUD_CACHE_KEY, record);
+    } catch {
+        browserPromptCacheBroken = true;
+    }
+}
 
 async function pullCloudPromptFeed(): Promise<CloudPromptFeedCache> {
     const resp = await fetch("/api/halo/prompts/feed");
@@ -87,13 +114,13 @@ async function pullCloudPromptFeed(): Promise<CloudPromptFeedCache> {
         fetchedAt,
         lastSuccessAt: new Date(fetchedAt).toISOString(),
     };
-    await promptCacheStore.setItem(CLOUD_CACHE_KEY, record);
+    await writePromptFeedCache(record);
     return record;
 }
 
 async function getCloudFeed(forceRefresh = false): Promise<CloudPromptFeedCache> {
     if (!forceRefresh) {
-        const cached = await promptCacheStore.getItem<CloudPromptFeedCache>(CLOUD_CACHE_KEY);
+        const cached = await readPromptFeedCache();
         if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
             return cached;
         }
@@ -116,7 +143,7 @@ async function getCloudFeed(forceRefresh = false): Promise<CloudPromptFeedCache>
     try {
         return await inflightFeed;
     } catch (error) {
-        const fallback = await promptCacheStore.getItem<CloudPromptFeedCache>(CLOUD_CACHE_KEY);
+        const fallback = await readPromptFeedCache();
         if (fallback) return fallback;
         throw error;
     }
@@ -191,7 +218,7 @@ export async function refreshDueSources(_maxAgeMs: number): Promise<PromptSource
 }
 
 export async function fetchPromptSourceStatuses(): Promise<Record<string, PromptSourceStatus>> {
-    const cached = await promptCacheStore.getItem<CloudPromptFeedCache>(CLOUD_CACHE_KEY);
+    const cached = await readPromptFeedCache();
     return {
         "halo-cloud": {
             sourceId: "halo-cloud",

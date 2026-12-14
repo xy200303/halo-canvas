@@ -15,6 +15,13 @@ import {
 import { toast } from 'sonner';
 import { Button } from '@infinite-canvas/plugin-sdk/ui/button';
 import { Input } from '@infinite-canvas/plugin-sdk/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@infinite-canvas/plugin-sdk/ui/select';
 import { cn } from '@infinite-canvas/plugin-sdk/ui/utils';
 import AssetsPage from '@infinite-canvas/workbench/pages/assets';
 import { saveMediaAsset } from '@workbench/services/asset-upload';
@@ -67,9 +74,6 @@ function formatModelLabel(item: ChannelModelOption): string {
   return `${item.model}（${item.isOfficial ? '哈喽官方云端' : item.channelName}）`;
 }
 
-const SELECT_CLASS =
-  'h-9 w-full cursor-pointer rounded-lg border border-border bg-background px-3 text-sm font-normal text-foreground transition-colors outline-none hover:border-foreground/25 focus:border-foreground/45';
-
 function AnchorPreviewThumb({ asset }: { asset: Asset }) {
   useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
   useEffect(() => {
@@ -80,7 +84,7 @@ function AnchorPreviewThumb({ asset }: { asset: Asset }) {
   const url = assetCoverUrl(asset);
   if (!url) {
     return (
-      <div className="flex aspect-[4/3] w-full items-center justify-center bg-foreground/[0.04] text-xs text-muted-foreground">
+      <div className="flex aspect-[4/3] w-full items-center justify-center bg-stone-200/60 text-xs text-stone-500 dark:bg-white/5">
         加载预览…
       </div>
     );
@@ -110,18 +114,18 @@ export function HaloAssetsHubPage() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-      {/* Sub-navigation bar across Media / Visual Anchors / Voice Library */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/70 bg-background/95 px-6 py-3">
+      {/* Borderless top segmented pill bar — no stacked horizontal divider lines */}
+      <div className="flex shrink-0 items-center justify-between gap-3 px-6 pt-2 pb-1">
         <div
-          className="inline-flex items-center rounded-xl border border-border bg-foreground/[0.03] p-1"
+          className="inline-flex items-center rounded-full border border-border bg-foreground/[0.03] p-1"
           role="tablist"
-          aria-label="资产与音色分类"
+          aria-label="资产分类"
         >
           {(
             [
-              ['media', '全部媒体资产', Images],
+              ['media', '媒体文件', Images],
               ['anchors', '角色与商品锚点', UserRoundCheck],
-              ['voices', '音色库与声音克隆', Mic],
+              ['voices', '音色与克隆', Mic],
             ] as const
           ).map(([key, label, Icon]) => {
             const active = activeTab === key;
@@ -133,7 +137,7 @@ export function HaloAssetsHubPage() {
                 aria-selected={active}
                 onClick={() => switchTab(key)}
                 className={cn(
-                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs transition-colors',
+                  'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs transition-colors',
                   active
                     ? 'bg-foreground font-medium text-background shadow-2xs'
                     : 'text-muted-foreground hover:text-foreground',
@@ -145,14 +149,6 @@ export function HaloAssetsHubPage() {
             );
           })}
         </div>
-
-        <p className="hidden text-xs text-muted-foreground md:block">
-          {activeTab === 'anchors'
-            ? '固定主角三视图或核心商品白底图，作为多镜头画布的一致性基准锚点'
-            : activeTab === 'voices'
-              ? '管理官方云端与自定义配音音色，支持上传参考干声样本进行零样本声音复刻'
-              : '集中管理画布与对话生成的图片、视频、音频及本地导入素材'}
-        </p>
       </div>
 
       <div className="min-h-0 flex-1 overflow-hidden">
@@ -217,7 +213,7 @@ function VisualAnchorsPanel({ onShootWithAnchor }: { onShootWithAnchor: (id: str
       });
       setAnchorName('');
       setAnchorTrait('');
-      toast.success(`已创建视觉一致性锚点：${cleanTitle}`);
+      toast.success(`已创建视觉锚点：${cleanTitle}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '锚点图片保存失败');
     } finally {
@@ -242,45 +238,45 @@ function VisualAnchorsPanel({ onShootWithAnchor }: { onShootWithAnchor: (id: str
     const nextMeta = { ...asset.metadata };
     delete nextMeta.haloAnchor;
     updateAsset(asset.id, { metadata: nextMeta });
-    toast.success(`已移出锚点列表（原图仍保留在全部媒体中）`);
+    toast.success('已移出锚点列表');
   };
 
   return (
-    <div className="thin-scrollbar h-full overflow-y-auto px-6 py-8">
+    <div className="thin-scrollbar h-full overflow-y-auto px-6 py-6">
       <div className="mx-auto flex max-w-6xl flex-col gap-7">
-        {/* Create New Anchor Card */}
-        <section className="rounded-2xl border border-border bg-card p-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h2 className="text-base font-semibold">新建角色 / 商品一致性锚点</h2>
-              <p className="mt-1 text-xs text-muted-foreground">
-                上传主角三视图、定妆照或电商产品实拍图；AI 导演排布多镜头画布时会自动将其作为第 1 列基准参考源扇出连线，防止跨镜头“换脸”或“商品走形”。
-              </p>
-            </div>
-          </div>
+        <section className="rounded-2xl bg-[#f1eee8] p-5 dark:bg-white/[0.045]">
+          <h2 className="text-base font-semibold">新建角色 / 商品一致性锚点</h2>
+          <p className="mt-1 text-xs text-stone-600 dark:text-stone-400">
+            上传主角定妆照或商品白底图，AI 导演建画布时会自动将其作为左侧基准节点扇出连线，避免跨镜头形象漂移。
+          </p>
 
-          <div className="mt-4 grid gap-3 sm:grid-cols-[150px_220px_minmax(0,1fr)_auto]">
-            <select
-              className={SELECT_CLASS}
+          <div className="mt-4 grid gap-2.5 sm:grid-cols-[150px_220px_minmax(0,1fr)_auto]">
+            <Select
               value={anchorType}
-              onChange={(e) => setAnchorType(e.target.value as typeof anchorType)}
-              aria-label="锚点类型"
+              onValueChange={(v) => setAnchorType(v as typeof anchorType)}
             >
-              <option value="character">主角人物设定</option>
-              <option value="product">电商商品主体</option>
-              <option value="scene">固定场景影调</option>
-            </select>
+              <SelectTrigger className="w-full bg-background">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="character">主角人物</SelectItem>
+                <SelectItem value="product">电商商品</SelectItem>
+                <SelectItem value="scene">固定场景</SelectItem>
+              </SelectContent>
+            </Select>
 
             <Input
+              className="bg-background"
               value={anchorName}
               onChange={(e) => setAnchorName(e.target.value)}
-              placeholder="锚点名称（如：女主林夏 / 冷萃茶瓶）"
+              placeholder="锚点名称（如：冷萃茶瓶）"
             />
 
             <Input
+              className="bg-background"
               value={anchorTrait}
               onChange={(e) => setAnchorTrait(e.target.value)}
-              placeholder="特征锁定描述（如：银短发黑色机能夹克 / 磨砂青瓷玻璃瓶金箔标）"
+              placeholder="特征锁定说明（选填）"
             />
 
             <input
@@ -300,16 +296,13 @@ function VisualAnchorsPanel({ onShootWithAnchor }: { onShootWithAnchor: (id: str
               onClick={() => fileInputRef.current?.click()}
             >
               <Plus className="size-4" />
-              <span>{uploading ? '保存中…' : '上传锚点参考图'}</span>
+              <span>{uploading ? '保存中…' : '上传参考图'}</span>
             </Button>
           </div>
         </section>
 
-        {/* Active Anchors Grid */}
         <section className="space-y-3.5">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold">已固化锚点（{anchorAssets.length}）</h3>
-          </div>
+          <h3 className="text-sm font-semibold">已固化锚点 ({anchorAssets.length})</h3>
 
           {anchorAssets.length > 0 ? (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -323,23 +316,25 @@ function VisualAnchorsPanel({ onShootWithAnchor }: { onShootWithAnchor: (id: str
                 return (
                   <div
                     key={item.id}
-                    className="flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-foreground/25"
+                    className="flex flex-col overflow-hidden rounded-2xl bg-[#f1eee8] p-3 transition hover:bg-[#ebe6dc] dark:bg-white/[0.045] dark:hover:bg-white/[0.075]"
                   >
-                    <AnchorPreviewThumb asset={item} />
-                    <div className="flex flex-1 flex-col justify-between gap-3 p-4">
+                    <div className="overflow-hidden rounded-xl">
+                      <AnchorPreviewThumb asset={item} />
+                    </div>
+                    <div className="flex flex-1 flex-col justify-between gap-3 px-1 pt-3">
                       <div>
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-sm font-semibold">{item.title}</span>
-                          <span className="shrink-0 rounded-md bg-foreground/[0.06] px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                          <span className="shrink-0 rounded bg-background/80 px-2 py-0.5 text-[11px] text-stone-600 dark:text-stone-300">
                             {catLabel}
                           </span>
                         </div>
-                        <p className="mt-1.5 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                        <p className="mt-1 line-clamp-2 text-xs leading-5 text-stone-600 dark:text-stone-400">
                           {lockText}
                         </p>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center justify-between gap-2">
                         <Button
                           type="button"
                           size="xs"
@@ -347,11 +342,11 @@ function VisualAnchorsPanel({ onShootWithAnchor }: { onShootWithAnchor: (id: str
                           onClick={() => onShootWithAnchor(item.id)}
                         >
                           <Clapperboard className="size-3.5" />
-                          <span>带入新画布开拍</span>
+                          <span>带入首页开拍</span>
                         </Button>
                         <Button
                           type="button"
-                          size="xs"
+                          size="icon-xs"
                           variant="ghost"
                           title="移出锚点列表"
                           onClick={() => unmarkAnchor(item)}
@@ -365,36 +360,35 @@ function VisualAnchorsPanel({ onShootWithAnchor }: { onShootWithAnchor: (id: str
               })}
             </div>
           ) : (
-            <div className="rounded-2xl border border-dashed border-border px-6 py-12 text-center">
-              <UserRoundCheck className="mx-auto size-7 text-muted-foreground/60" />
+            <div className="rounded-2xl bg-[#f1eee8] px-6 py-12 text-center dark:bg-white/[0.04]">
+              <UserRoundCheck className="mx-auto size-7 text-stone-400" />
               <div className="mt-2.5 text-sm font-medium">暂未设置角色或商品锚点</div>
-              <p className="mx-auto mt-1 max-w-md text-xs leading-5 text-muted-foreground">
-                点击上方「上传锚点参考图」，或从下方已有图片资产中一键升级为锚点。
+              <p className="mx-auto mt-1 max-w-md text-xs leading-5 text-stone-500">
+                点击上方「上传参考图」，或从下方近期图片资产中一键升级为锚点。
               </p>
             </div>
           )}
         </section>
 
-        {/* Quick Promote from Existing Media Assets */}
         {nonAnchorImages.length > 0 ? (
           <section className="space-y-3">
-            <h3 className="text-xs font-medium text-muted-foreground">
-              从近期图片资产快速设为一致性锚点
-            </h3>
+            <h3 className="text-xs font-medium text-stone-500">从近期图片快速设为锚点</h3>
             <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {nonAnchorImages.map((img) => (
                 <div
                   key={img.id}
-                  className="group overflow-hidden rounded-xl border border-border bg-card"
+                  className="overflow-hidden rounded-xl bg-[#f1eee8] p-2 dark:bg-white/[0.045]"
                 >
-                  <AnchorPreviewThumb asset={img} />
-                  <div className="p-2.5">
+                  <div className="overflow-hidden rounded-lg">
+                    <AnchorPreviewThumb asset={img} />
+                  </div>
+                  <div className="pt-2">
                     <div className="truncate text-xs font-medium">{img.title}</div>
                     <Button
                       type="button"
                       variant="outline"
                       size="xs"
-                      className="mt-2 w-full"
+                      className="mt-1.5 w-full bg-background"
                       onClick={() => promoteExistingImage(img)}
                     >
                       <Sparkles className="size-3" />
@@ -465,26 +459,28 @@ function VoiceStudioPanel() {
   const openChannelSettings = () => openConfigDialog(false, 'builtin:channels');
 
   return (
-    <div className="thin-scrollbar h-full overflow-y-auto px-6 py-8">
+    <div className="thin-scrollbar h-full overflow-y-auto px-6 py-6">
       <div className="mx-auto grid max-w-6xl gap-5 md:grid-cols-2">
-        <section className="space-y-4 rounded-2xl border border-border bg-card p-6">
+        <section className="space-y-4 rounded-2xl bg-[#f1eee8] p-6 dark:bg-white/[0.045]">
           <div>
             <h2 className="text-base font-semibold">个人与角色音色库</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              保存常用音色标识或上传 10–30 秒干净人声样本进行零样本声音克隆；设为默认后，画布配音与拆镜复刻将自动沿用该声线。
+            <p className="mt-1 text-xs leading-5 text-stone-600 dark:text-stone-400">
+              保存常用音色标识或上传 10–30 秒干净人声样本进行零样本声音克隆；设为默认后画布配音将自动沿用该声线。
             </p>
           </div>
 
           <div className="grid gap-2.5 sm:grid-cols-2">
             <Input
+              className="bg-background"
               value={newVoiceName}
               onChange={(e) => setNewVoiceName(e.target.value)}
-              placeholder="音色名称（如：纪录片沉稳男声）…"
+              placeholder="音色名称（如：沉稳男声）"
             />
             <Input
+              className="bg-background"
               value={newVoiceParam}
               onChange={(e) => setNewVoiceParam(e.target.value)}
-              placeholder="音色 ID（选填，如 alloy / female-shaonv）…"
+              placeholder="音色 ID（选填，如 alloy）"
             />
           </div>
 
@@ -507,7 +503,7 @@ function VoiceStudioPanel() {
                     );
                     setUploadedSampleKey(up.storageKey);
                     setUploadedSampleName(file.name);
-                    toast.success('参考录音已保存，可用于支持声音克隆的渠道');
+                    toast.success('参考录音已保存');
                   } catch (err) {
                     toast.error(err instanceof Error ? err.message : String(err));
                   } finally {
@@ -519,12 +515,13 @@ function VoiceStudioPanel() {
                 type="button"
                 variant="outline"
                 size="sm"
+                className="bg-background"
                 disabled={busy}
                 onClick={() => sampleFileRef.current?.click()}
               >
                 <Upload className="size-3.5" />
                 <span>
-                  {uploadedSampleName ? `已选：${uploadedSampleName}` : '上传克隆参考干声（选填）'}
+                  {uploadedSampleName ? `已选：${uploadedSampleName}` : '上传克隆参考干声'}
                 </span>
               </Button>
             </div>
@@ -562,7 +559,7 @@ function VoiceStudioPanel() {
             </Button>
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          <label className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-400">
             <input
               type="checkbox"
               className="accent-stone-950 dark:accent-stone-100"
@@ -576,13 +573,13 @@ function VoiceStudioPanel() {
             {(voiceStatus?.voices ?? []).map((v) => (
               <div
                 key={v.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background/60 px-3.5 py-2.5 text-sm"
+                className="flex items-center justify-between gap-2 rounded-xl bg-background/85 px-3.5 py-2.5 text-sm dark:bg-white/[0.05]"
               >
                 <div className="min-w-0">
                   <div className="truncate font-medium">{v.name}</div>
                   <div className="truncate text-xs text-muted-foreground">
                     {[
-                      v.voiceParam ? `音色 ID: ${v.voiceParam}` : '默认声线',
+                      v.voiceParam ? `ID: ${v.voiceParam}` : '默认声线',
                       v.sampleStorageKey ? '含克隆样本' : null,
                     ]
                       .filter(Boolean)
@@ -603,12 +600,12 @@ function VoiceStudioPanel() {
                       toast.success(`已设为默认音色：${v.name}`);
                     }}
                   >
-                    {voiceStatus?.selectedVoiceId === v.id ? '当前默认' : '设为默认'}
+                    {voiceStatus?.selectedVoiceId === v.id ? '默认' : '设为默认'}
                   </Button>
                   {(voiceStatus?.voices.length ?? 0) > 1 ? (
                     <Button
                       type="button"
-                      size="xs"
+                      size="icon-xs"
                       variant="ghost"
                       aria-label="删除音色"
                       onClick={async () => {
@@ -628,30 +625,30 @@ function VoiceStudioPanel() {
           </div>
         </section>
 
-        <section className="space-y-4 rounded-2xl border border-border bg-card p-6">
+        <section className="space-y-4 rounded-2xl bg-[#f1eee8] p-6 dark:bg-white/[0.045]">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold">在线配音试听与生成</h2>
-              <p className="mt-1 text-xs text-muted-foreground">
-                直接使用已启用的官方云端配音模型，或切换为你在「设置 → 模型渠道」自配的 TTS 服务。
+              <h2 className="text-base font-semibold">在线配音试听</h2>
+              <p className="mt-1 text-xs leading-5 text-stone-600 dark:text-stone-400">
+                支持官方云端配音通道，或切换为「设置 ➔ 模型渠道」中自配的 TTS 服务。
               </p>
             </div>
             <Button type="button" variant="ghost" size="sm" onClick={openChannelSettings}>
               <SlidersHorizontal className="size-3.5" />
-              <span>配置配音渠道</span>
+              <span>配音渠道</span>
             </Button>
           </div>
 
           {audioModels.length > 0 && voiceStatus ? (
             <>
-              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_124px]">
-                <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">
-                  配音模型
-                  <select
-                    className={SELECT_CLASS}
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_136px]">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-stone-600 dark:text-stone-400">
+                    配音模型
+                  </span>
+                  <Select
                     value={voiceStatus.selectedAudioModel}
-                    onChange={async (e) => {
-                      const val = e.target.value;
+                    onValueChange={async (val) => {
                       await haloLocalApi('/api/halo/voice/select-model', {
                         method: 'POST',
                         body: { modelValue: val },
@@ -659,31 +656,39 @@ function VoiceStudioPanel() {
                       await reloadVoices();
                     }}
                   >
-                    {audioModels.map((m) => (
-                      <option key={m.value} value={m.value}>
-                        {formatModelLabel(m)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    <SelectTrigger className="w-full bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {audioModels.map((m) => (
+                        <SelectItem key={m.value} value={m.value}>
+                          {formatModelLabel(m)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
 
-                <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">
-                  朗读语速
-                  <select
-                    className={SELECT_CLASS}
-                    value={ttsSpeed}
-                    onChange={(e) => setTtsSpeed(e.target.value)}
-                  >
-                    <option value="0.85">0.85x 舒缓</option>
-                    <option value="1.0">1.0x 自然</option>
-                    <option value="1.15">1.15x 明快</option>
-                    <option value="1.3">1.3x 紧凑</option>
-                  </select>
-                </label>
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-stone-600 dark:text-stone-400">
+                    朗读语速
+                  </span>
+                  <Select value={ttsSpeed} onValueChange={setTtsSpeed}>
+                    <SelectTrigger className="w-full bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0.85">0.85x 舒缓</SelectItem>
+                      <SelectItem value="1.0">1.0x 自然</SelectItem>
+                      <SelectItem value="1.15">1.15x 明快</SelectItem>
+                      <SelectItem value="1.3">1.3x 紧凑</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
               <textarea
-                className="min-h-[112px] w-full rounded-xl border border-border bg-background p-3 text-sm leading-6 outline-none focus:border-foreground/40"
+                className="min-h-[112px] w-full rounded-xl border border-input bg-background p-3 text-sm leading-6 outline-none focus-visible:border-ring"
                 value={ttsSampleText}
                 onChange={(e) => setTtsSampleText(e.target.value)}
               />
@@ -722,7 +727,7 @@ function VoiceStudioPanel() {
                     }
                   }}
                 >
-                  {busy ? '正在合成配音…' : '合成试听音频'}
+                  {busy ? '正在合成…' : '合成试听音频'}
                 </Button>
 
                 {lastAudioMeta ? (
@@ -741,16 +746,16 @@ function VoiceStudioPanel() {
               ) : null}
             </>
           ) : (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-background/60 px-6 py-12 text-center">
-              <Mic className="size-7 text-muted-foreground/60" />
+            <div className="flex flex-col items-center justify-center gap-3 rounded-xl bg-background/80 px-6 py-12 text-center dark:bg-white/[0.04]">
+              <Mic className="size-7 text-stone-400" />
               <div className="space-y-1">
                 <div className="text-sm font-medium">当前暂无就绪的配音渠道</div>
-                <p className="max-w-sm text-xs leading-5 text-muted-foreground">
-                  请在「设置 → 模型渠道」添加自有配音服务（支持 MiniMax Speech、OpenAI Speech、Fish Audio、ElevenLabs 或本机 Qwen3-TTS），或在运营后台启用官方配音通道。
+                <p className="max-w-sm text-xs leading-5 text-stone-500">
+                  可在「设置 ➔ 模型渠道」添加自有配音服务，或在运营后台启用官方配音模型。
                 </p>
               </div>
               <Button type="button" size="sm" onClick={openChannelSettings}>
-                <span>前往设置配置配音渠道</span>
+                <span>前往配置配音渠道</span>
                 <ArrowUpRight className="size-3.5" />
               </Button>
             </div>

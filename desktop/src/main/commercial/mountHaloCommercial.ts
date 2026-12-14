@@ -14,6 +14,8 @@ import {
 } from './EntitlementGuard';
 import Decimal from 'decimal.js';
 import type { OfficialModelPricingRule } from '../../shared/billingDisplay';
+import { HaloUpdateService } from '../updater/HaloUpdateService';
+import { mountHaloCommunityRoutes } from './mountHaloCommunity';
 import type { SqliteCommercialStore } from './SqliteCommercialStore';
 
 export interface CloudOfficialModelItem {
@@ -217,6 +219,7 @@ export function mountHaloCommercial(
   sqliteStore: SqliteCommercialStore,
 ): void {
   const deviceFp = deriveDeviceFingerprint();
+  const updateService = new HaloUpdateService(sqliteStore, cloudFetchJson);
 
   registerPluginRegistryHook(() => {
     const base = sqliteStore.readState().cloudApiBase.replace(/\/+$/, '');
@@ -354,6 +357,7 @@ export function mountHaloCommercial(
     let supportContact = '';
     let billingDisplayMode: 'credits' | 'cny' = st.billingDisplayMode;
     let creditsPerYuan = st.creditsPerYuan;
+    let paymentChannels: string[] = [];
 
     try {
       const pub = (await cloudFetchJson(st.cloudApiBase, '/api/v1/auth/public-config', {
@@ -364,6 +368,7 @@ export function mountHaloCommercial(
         support_contact?: string;
         billing_display_mode?: string;
         credits_per_yuan?: string;
+        payment_channels?: string[];
       };
       authConfig = {
         register_enabled: Boolean(pub?.register_enabled ?? true),
@@ -372,6 +377,9 @@ export function mountHaloCommercial(
       };
       docsUrl = typeof pub?.docs_url === 'string' ? pub.docs_url.trim() : '';
       supportContact = typeof pub?.support_contact === 'string' ? pub.support_contact.trim() : '';
+      if (Array.isArray(pub?.payment_channels)) {
+        paymentChannels = pub.payment_channels.filter((ch) => typeof ch === 'string');
+      }
       if (pub?.billing_display_mode === 'cny' || pub?.billing_display_mode === 'credits') {
         billingDisplayMode = pub.billing_display_mode;
         sqliteStore.set('billing_display_mode', billingDisplayMode);
@@ -419,6 +427,7 @@ export function mountHaloCommercial(
           mode: billingDisplayMode,
           creditsPerYuan,
         },
+        paymentChannels,
         localGatewayUrl: localServerUrl(),
         mcpEndpoint: `${localServerUrl()}/mcp`,
         deviceFingerprint: deviceFp,
@@ -473,6 +482,36 @@ export function mountHaloCommercial(
         { locale: st.locale, timeoutMs: 6000 },
       );
       res.json({ ok: true, data });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, false);
+    }
+  });
+
+  app.get('/api/halo/update/status', async (req, res) => {
+    try {
+      const status =
+        req.query.check === '1'
+          ? await updateService.checkForUpdates()
+          : updateService.getStatus();
+      res.json({ ok: true, data: status });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, false);
+    }
+  });
+
+  app.post('/api/halo/update/download', async (_req, res) => {
+    try {
+      const status = await updateService.startDownload();
+      res.json({ ok: true, data: status });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, false);
+    }
+  });
+
+  app.post('/api/halo/update/install', async (req, res) => {
+    try {
+      const result = await updateService.installAndRestart(Boolean(req.body?.open_external));
+      res.json({ ok: true, data: result });
     } catch (error) {
       sendCommercialError(res, error, sqliteStore, false);
     }
@@ -686,27 +725,132 @@ export function mountHaloCommercial(
     }
   });
 
-  app.post('/api/halo/purchase-demo', async (req, res) => {
+  app.get('/api/halo/orders', async (_req, res) => {
     try {
       const st = sqliteStore.readState();
       if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
-      const order = (await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/orders', {
+      const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/orders', {
+        token: st.accessToken,
+        locale: st.locale,
+      });
+      res.json({ ok: true, data });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, true);
+    }
+  });
+
+  app.post('/api/halo/orders', async (req, res) => {
+    try {
+      const st = sqliteStore.readState();
+      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
+      const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/orders', {
         method: 'POST',
         token: st.accessToken,
         locale: st.locale,
         body: {
           order_type: req.body?.order_type ?? 'subscription',
           target_code: req.body?.target_code,
+          pay_channel: req.body?.pay_channel ?? 'alipay_qr',
           tos_version: 'v1.0',
         },
-      })) as { order_no: string };
-      await cloudFetchJson(st.cloudApiBase, `/api/v1/billing/orders/${order.order_no}/mock-pay`, {
+      });
+      res.json({ ok: true, data });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, true);
+    }
+  });
+
+  app.post('/api/halo/orders/:orderNo/pay', async (req, res) => {
+    try {
+      const st = sqliteStore.readState();
+      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
+      const orderNo = encodeURIComponent(String(req.params.orderNo || '').trim());
+      const data = await cloudFetchJson(st.cloudApiBase, `/api/v1/billing/orders/${orderNo}/pay`, {
+        method: 'POST',
+        token: st.accessToken,
+        locale: st.locale,
+        body: { pay_channel: req.body?.pay_channel ?? 'alipay_qr' },
+      });
+      res.json({ ok: true, data });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, true);
+    }
+  });
+
+  app.get('/api/halo/orders/:orderNo', async (req, res) => {
+    try {
+      const st = sqliteStore.readState();
+      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
+      const orderNo = encodeURIComponent(String(req.params.orderNo || '').trim());
+      const data = (await cloudFetchJson(st.cloudApiBase, `/api/v1/billing/orders/${orderNo}`, {
+        token: st.accessToken,
+        locale: st.locale,
+      })) as { status?: string };
+      if (data?.status === 'paid') {
+        await issueAndPersistEntitlement(st.accessToken);
+      }
+      res.json({ ok: true, data });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, true);
+    }
+  });
+
+  app.post('/api/halo/orders/:orderNo/cancel', async (req, res) => {
+    try {
+      const st = sqliteStore.readState();
+      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
+      const orderNo = encodeURIComponent(String(req.params.orderNo || '').trim());
+      const data = await cloudFetchJson(st.cloudApiBase, `/api/v1/billing/orders/${orderNo}/cancel`, {
         method: 'POST',
         token: st.accessToken,
         locale: st.locale,
       });
-      const { claims, wallet } = await issueAndPersistEntitlement(st.accessToken);
-      res.json({ ok: true, data: { claims, wallet } });
+      res.json({ ok: true, data });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, true);
+    }
+  });
+
+  app.get('/api/halo/invoices', async (_req, res) => {
+    try {
+      const st = sqliteStore.readState();
+      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
+      const list = (await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/invoices', {
+        token: st.accessToken,
+        locale: st.locale,
+      })) as Array<Record<string, unknown>>;
+      const enriched = (Array.isArray(list) ? list : []).map((inv) => ({
+        ...inv,
+        pdf_download_url:
+          typeof inv.pdf_file_id === 'string' && inv.pdf_file_id.startsWith('/api/')
+            ? `${st.cloudApiBase}${inv.pdf_file_id}`
+            : typeof inv.pdf_url === 'string' && inv.pdf_url
+              ? inv.pdf_url
+              : '',
+      }));
+      res.json({ ok: true, data: enriched });
+    } catch (error) {
+      sendCommercialError(res, error, sqliteStore, true);
+    }
+  });
+
+  app.post('/api/halo/invoices', async (req, res) => {
+    try {
+      const st = sqliteStore.readState();
+      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
+      const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/invoices', {
+        method: 'POST',
+        token: st.accessToken,
+        locale: st.locale,
+        body: {
+          order_no: req.body?.order_no,
+          title_type: req.body?.title_type,
+          title_name: req.body?.title_name,
+          tax_no: req.body?.tax_no,
+          email: req.body?.email,
+        },
+      });
+      res.json({ ok: true, data });
     } catch (error) {
       sendCommercialError(res, error, sqliteStore, true);
     }
@@ -746,5 +890,13 @@ export function mountHaloCommercial(
     } catch (error) {
       sendCommercialError(res, error, sqliteStore, true);
     }
+  });
+
+  mountHaloCommunityRoutes(app, {
+    sqliteStore,
+    getLocalGatewayUrl: localServerUrl,
+    cloudFetchJson,
+    uploadMediaViaBackend: uploadReferenceMediaViaBackend,
+    sendError: sendCommercialError,
   });
 }

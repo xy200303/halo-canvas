@@ -1,8 +1,9 @@
-import { applicationActions, callScripts } from '@infinite-canvas/plugin-sdk/builtin';
+import { Share2 } from 'lucide-react';
+import { applicationActions, callScripts, menus } from '@infinite-canvas/plugin-sdk/builtin';
 import { builtinPlugin } from '@workbench/lib/plugins/registry';
 import { registerHaloAgentTools } from '../studio/haloAgentTools';
 import { HALO_MODEL_PRESETS } from '../studio/haloModelPresets';
-import { HaloCanvasExportAction } from './HaloExportPublishModal';
+import { HaloCanvasExportAction, openHaloExportShareModal } from './HaloExportPublishModal';
 
 export interface HaloWindowBridgeState {
   isFullScreen: boolean;
@@ -26,7 +27,7 @@ let contributed = false;
 
 /**
  * Keeps the top-right bar clean (only Window controls on non-canvas pages),
- * while theme switching lives inside Settings -> Appearance (`Ctrl + ,`).
+ * while theme switching lives in the minimal top-right utility strip & Settings -> Appearance.
  */
 const HIDDEN_UPSTREAM_ACTION_IDS = new Set([
   'builtin:docs',
@@ -39,7 +40,7 @@ export function registerHaloCommercialExtension(): void {
   if (contributed) return;
   contributed = true;
 
-  // 1. Prune external doc/github links; inject FFmpeg Compose & Publish Kit into Canvas Topbar
+  // 1. Prune external doc/github links; inject unified Export & Share action into Canvas Topbar
   builtinPlugin.extensions.contribute(applicationActions, {
     id: 'builtin:halo-commercial-extension',
     value: {
@@ -51,7 +52,7 @@ export function registerHaloCommercialExtension(): void {
           const exportAction = {
             id: 'builtin:halo-export-publish',
             type: 'content' as const,
-            title: '合成与宣发',
+            title: '导出与分享',
             content: <HaloCanvasExportAction />,
           };
           if (agentIdx >= 0) {
@@ -66,7 +67,36 @@ export function registerHaloCommercialExtension(): void {
     },
   });
 
-  // 2. 16 built-in one-click BYOK & Pool call-script presets (Muse / Doubao / Seedance / Kling / Vidu / Flux / Qwen3-TTS...)
+  // 2. Inject "分享到社区…" into native top-left Canvas Project Menu (☰)
+  builtinPlugin.extensions.contribute(menus, {
+    id: 'builtin:halo-canvas-share-menu',
+    value: {
+      id: 'builtin:halo-canvas-share-menu',
+      locations: ['canvas.projectMenu'],
+      transform: ({ canvas, target, items }) => {
+        if (target.location !== 'canvas.projectMenu') return items;
+        const next = [...items];
+        const idx = next.findIndex((item) => item.id === 'builtin:export');
+        const shareEntry = {
+          id: 'builtin:halo-share-community',
+          type: 'action' as const,
+          title: '分享到社区…',
+          icon: <Share2 />,
+          run: () => {
+            openHaloExportShareModal(canvas.projectId, 'community');
+          },
+        };
+        if (idx >= 0) {
+          next.splice(idx, 0, shareEntry);
+        } else {
+          next.push(shareEntry);
+        }
+        return next;
+      },
+    },
+  });
+
+  // 3. 16 built-in one-click BYOK & Pool call-script presets
   for (const preset of HALO_MODEL_PRESETS) {
     builtinPlugin.extensions.contribute(callScripts, {
       id: preset.id,
@@ -74,6 +104,6 @@ export function registerHaloCommercialExtension(): void {
     });
   }
 
-  // 3. Full MuseCanvas workflow MCP & Canvas Agent tools
+  // 4. Full HaloCanvas workflow MCP & Canvas Agent tools
   registerHaloAgentTools();
 }

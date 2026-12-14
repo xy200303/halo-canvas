@@ -1,20 +1,25 @@
 package router
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/halocanvas/halo-canvas/backend/internal/middleware"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/admin"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/billing"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/content"
+	"github.com/halocanvas/halo-canvas/backend/internal/module/file"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/generation"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/iam"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/modelgw"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/mailer"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/opregistry"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/payment"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/response"
 	"github.com/shopspring/decimal"
 )
@@ -141,12 +146,40 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 			Reason string `json:"reason"`
 		}
 		_ = c.ShouldBindJSON(&body)
-		if err := ct.Billing.RefundOrderClawback(c.Request.Context(), c.Param("orderNo"), body.Reason); err != nil {
+		orderNo := c.Param("orderNo")
+		ord, err := ct.Billing.GetOrder(c.Request.Context(), "", orderNo, true)
+		if err != nil {
 			response.Fail(c, err)
 			return
 		}
-		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "refund_order_clawback", "order", c.Param("orderNo"), c.ClientIP(), map[string]any{"reason": body.Reason})
-		response.OK(c, gin.H{"refunded": true})
+		if ord.Status != "paid" {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		rfRes, rfErr := ct.Payment.RefundOrder(c.Request.Context(), ord.PayChannel, ord.ChannelTxID, payment.RefundInput{
+			OrderNo:    ord.OrderNo,
+			RefundNo:   "RF" + ord.OrderNo,
+			TotalYuan:  ord.PayableYuan,
+			RefundYuan: ord.PayableYuan,
+			Reason:     body.Reason,
+		})
+		if rfErr != nil {
+			response.Fail(c, errs.New(errs.CodePaymentGatewayError, http.StatusBadGateway, nil))
+			return
+		}
+		if rfRes != nil && rfRes.RefundTxID != "" {
+			ct.Billing.SetOrderRefundTx(c.Request.Context(), orderNo, rfRes.RefundTxID)
+		}
+		if err := ct.Billing.RefundOrderClawback(c.Request.Context(), orderNo, body.Reason); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "refund_order_clawback", "order", orderNo, c.ClientIP(), map[string]any{
+			"reason":       body.Reason,
+			"pay_channel":  ord.PayChannel,
+			"refund_tx_id": rfRes.RefundTxID,
+		})
+		response.OK(c, gin.H{"refunded": true, "refund_tx_id": rfRes.RefundTxID})
 	})
 
 	adm.GET("/redeem-codes", ct.Access.Require("billing:read"), func(c *gin.Context) {
@@ -188,14 +221,90 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 	adm.POST("/invoices/:id/issue", ct.Access.Require("billing:write"), func(c *gin.Context) {
 		var body struct {
 			PDFFileID string `json:"pdf_file_id"`
+			PDFBase64 string `json:"pdf_base64"`
+			FileName  string `json:"file_name"`
 		}
 		_ = c.ShouldBindJSON(&body)
-		inv, err := ct.Billing.IssueInvoiceAdmin(c.Request.Context(), c.Param("id"), body.PDFFileID)
+		invID := strings.TrimSpace(c.Param("id"))
+		allInv, _ := ct.Billing.ListAllInvoicesAdmin(c.Request.Context())
+		var target *billing.InvoiceRequest
+		for i := range allInv {
+			if allInv[i].ID == invID {
+				target = &allInv[i]
+				break
+			}
+		}
+		if target == nil {
+			response.Fail(c, errs.NotFound())
+			return
+		}
+
+		var pdfBytes []byte
+		pdfRef := strings.TrimSpace(body.PDFFileID)
+		if b64 := strings.TrimSpace(body.PDFBase64); b64 != "" {
+			if comma := strings.IndexByte(b64, ','); comma >= 0 && strings.HasPrefix(b64, "data:") {
+				b64 = b64[comma+1:]
+			}
+			if decoded, dErr := base64.StdEncoding.DecodeString(b64); dErr == nil && len(decoded) > 0 {
+				pdfBytes = decoded
+			}
+		}
+		if len(pdfBytes) == 0 && pdfRef == "" {
+			pdfBytes = mailer.BuildElectronicInvoicePDF(mailer.InvoicePDFInput{
+				InvoiceID:  target.ID,
+				OrderNo:    target.OrderNo,
+				TitleType:  target.TitleType,
+				TitleName:  target.TitleName,
+				TaxNo:      target.TaxNo,
+				AmountYuan: target.AmountYuan.StringFixed(2),
+				Email:      target.Email,
+				IssuedAt:   time.Now(),
+			})
+		}
+		if len(pdfBytes) > 0 {
+			fName := strings.TrimSpace(body.FileName)
+			if fName == "" {
+				fName = "HaloCanvas_Invoice_" + target.OrderNo + ".pdf"
+			}
+			if savedFile, sErr := ct.File.SaveFile(c.Request.Context(), file.SaveFileInput{
+				UserPhone:   target.UserPhone,
+				Scene:       file.SceneInvoice,
+				FolderPath:  "/invoices",
+				FileName:    fName,
+				ContentType: "application/pdf",
+				Data:        pdfBytes,
+			}); sErr == nil && savedFile != nil {
+				pdfRef = savedFile.SignedURL
+			}
+		}
+
+		inv, err := ct.Billing.IssueInvoiceAdmin(c.Request.Context(), invID, pdfRef)
 		if err != nil {
 			response.Fail(c, err)
 			return
 		}
-		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "issue_invoice", "invoice", inv.ID, c.ClientIP(), nil)
+
+		reqBase := resolveRequestBaseURL(c, ct.Cfg.AppBaseURL)
+		downloadURL := pdfRef
+		if strings.HasPrefix(pdfRef, "/") {
+			downloadURL = reqBase + pdfRef
+		}
+		if ct.Mailer != nil && ct.Mailer.Enabled() && strings.TrimSpace(inv.Email) != "" {
+			if mErr := ct.Mailer.SendInvoiceEmail(inv.Email, inv.OrderNo, inv.AmountYuan.StringFixed(2), downloadURL, pdfBytes); mErr != nil {
+				ct.Billing.SetInvoiceEmailDelivery(c.Request.Context(), inv.ID, false, mErr.Error())
+				inv.EmailSent = false
+				inv.EmailError = mErr.Error()
+			} else {
+				ct.Billing.SetInvoiceEmailDelivery(c.Request.Context(), inv.ID, true, "")
+				inv.EmailSent = true
+				inv.EmailError = ""
+			}
+		}
+
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "issue_invoice", "invoice", inv.ID, c.ClientIP(), map[string]any{
+			"order_no":   inv.OrderNo,
+			"email_sent": inv.EmailSent,
+		})
 		response.OK(c, inv)
 	})
 
@@ -500,6 +609,72 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 		saved, _ := ct.Content.UpsertRelease(c.Request.Context(), rel)
 		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "upsert_release", "release", saved.Version, c.ClientIP(), nil)
 		response.OK(c, saved)
+	})
+
+	adm.GET("/community/canvases", ct.Access.Require("content:read"), func(c *gin.Context) {
+		list, err := ct.Content.ListCommunityCanvases(c.Request.Context(), content.CommunityListFilter{
+			Sort:       c.DefaultQuery("sort", "latest"),
+			Category:   c.Query("category"),
+			Keyword:    c.Query("q"),
+			AdminView:  true,
+			StatusOnly: c.Query("status"),
+		})
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		paginateSlice(c, list)
+	})
+
+	adm.PATCH("/community/canvases/:id", ct.Access.Require("content:write"), func(c *gin.Context) {
+		var body struct {
+			IsFeatured *bool   `json:"is_featured"`
+			Status     *string `json:"status"`
+		}
+		if err := c.ShouldBindJSON(&body); err != nil {
+			response.Fail(c, errs.BadRequest())
+			return
+		}
+		updated, err := ct.Content.AdminModerateCommunityCanvas(c.Request.Context(), c.Param("id"), body.IsFeatured, body.Status)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "moderate_community_canvas", "community_canvas", updated.ID, c.ClientIP(), map[string]any{
+			"is_featured": updated.IsFeatured,
+			"status":      updated.Status,
+		})
+		response.OK(c, updated)
+	})
+
+	adm.DELETE("/community/canvases/:id", ct.Access.Require("content:write"), func(c *gin.Context) {
+		id := c.Param("id")
+		if err := ct.Content.DeleteCommunityCanvas(c.Request.Context(), id, c.GetString(middleware.CtxKeyUserID), true); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_community_canvas", "community_canvas", id, c.ClientIP(), nil)
+		response.OK(c, gin.H{"deleted": true, "id": id})
+	})
+
+	adm.GET("/community/canvases/:id/comments", ct.Access.Require("content:read"), func(c *gin.Context) {
+		comments, err := ct.Content.ListCommunityComments(c.Request.Context(), c.Param("id"), c.GetString(middleware.CtxKeyUserID), true)
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		response.OK(c, comments)
+	})
+
+	adm.DELETE("/community/canvases/:id/comments/:commentId", ct.Access.Require("content:write"), func(c *gin.Context) {
+		canvasID := c.Param("id")
+		commentID := c.Param("commentId")
+		if err := ct.Content.DeleteCommunityComment(c.Request.Context(), canvasID, commentID, c.GetString(middleware.CtxKeyUserID), true); err != nil {
+			response.Fail(c, err)
+			return
+		}
+		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_community_comment", "community_comment", commentID, c.ClientIP(), map[string]any{"canvas_id": canvasID})
+		response.OK(c, gin.H{"deleted": true, "comment_id": commentID})
 	})
 
 	// 5. 系统管理（手机号主键用户/管理员初始化、密码重置、登录与微信/短信配置、积分调账）

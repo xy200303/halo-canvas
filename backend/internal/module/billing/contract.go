@@ -120,9 +120,15 @@ type Order struct {
 	PayableYuan  decimal.Decimal `json:"payable_yuan"`
 	IsPromo      bool            `json:"is_promo"`
 	TosVersion   string          `json:"tos_version"`
+	PayChannel   string          `json:"pay_channel,omitempty"`
+	ChannelTxID  string          `json:"channel_tx_id,omitempty"`
+	CodeURL      string          `json:"code_url,omitempty"`
 	Status       string          `json:"status"`
 	ExpiresAt    time.Time       `json:"expires_at"`
 	PaidAt       *time.Time      `json:"paid_at,omitempty"`
+	RefundedAt   *time.Time      `json:"refunded_at,omitempty"`
+	RefundReason string          `json:"refund_reason,omitempty"`
+	RefundTxID   string          `json:"refund_tx_id,omitempty"`
 	CreatedAt    time.Time       `json:"created_at"`
 }
 
@@ -171,6 +177,8 @@ type InvoiceRequest struct {
 	Email      string          `json:"email"`
 	Status     string          `json:"status"` // "pending" | "issued"
 	PDFFileID  string          `json:"pdf_file_id"`
+	EmailSent  bool            `json:"email_sent"`
+	EmailError string          `json:"email_error,omitempty"`
 	IssuedAt   *time.Time      `json:"issued_at,omitempty"`
 	CreatedAt  time.Time       `json:"created_at"`
 }
@@ -198,8 +206,12 @@ type Contract interface {
 	ClaimDeviceTrial(ctx context.Context, userID, deviceFP, clientIP string) (*Subscription, error)
 	QuoteUpgrade(ctx context.Context, userID, targetPlanCode string) (*UpgradeQuote, error)
 	CreateOrder(ctx context.Context, userID, orderType, targetCode, tosVersion string) (*Order, error)
+	GetOrder(ctx context.Context, userID, orderNo string, isAdmin bool) (*Order, error)
+	ListUserOrders(ctx context.Context, userID string) ([]Order, error)
+	SetOrderPaymentSession(ctx context.Context, orderNo, payChannel, codeURL string) (*Order, error)
 	ConfirmOrderPaid(ctx context.Context, orderNo, payChannel, channelTxID string) (*Order, error)
 	CancelPendingOrder(ctx context.Context, userID, orderNo string) error
+	SetOrderRefundTx(ctx context.Context, orderNo, refundTxID string)
 	RefundOrderClawback(ctx context.Context, orderNo, reason string) error
 	RedeemCode(ctx context.Context, userID, rawCode, clientIP string) (string, error)
 	CreateRedeemBatch(ctx context.Context, batchNo, rewardType, planCode string, grantYuan decimal.Decimal, count int) ([]string, error)
@@ -208,9 +220,11 @@ type Contract interface {
 	ListUserInvoices(ctx context.Context, userPhone string) ([]InvoiceRequest, error)
 	ListAllInvoicesAdmin(ctx context.Context) ([]InvoiceRequest, error)
 	IssueInvoiceAdmin(ctx context.Context, invoiceID, pdfFileID string) (*InvoiceRequest, error)
+	SetInvoiceEmailDelivery(ctx context.Context, invoiceID string, sent bool, errMsg string)
 	HoldBalanceForTask(ctx context.Context, userID, taskID string, amountYuan decimal.Decimal) (*CreditHold, error)
 	CaptureTaskHold(ctx context.Context, taskID string, actualYuan ...decimal.Decimal) error
 	ReleaseTaskHold(ctx context.Context, taskID, reason string) error
+	SweepMaintenance(ctx context.Context, holdTimeout time.Duration) ([]string, int)
 	GetUserSnapshot(ctx context.Context, userID string) (*Subscription, CreditWallet, []LedgerEntry, error)
 	GrantWelcomeBalanceOnce(ctx context.Context, userID string, amountYuan decimal.Decimal) (bool, error)
 	AdminAdjustBalance(ctx context.Context, userID string, deltaYuan decimal.Decimal, remark string) (CreditWallet, error)

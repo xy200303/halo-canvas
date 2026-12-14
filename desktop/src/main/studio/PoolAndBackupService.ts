@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { HaloEntitlementClaims } from '../commercial/EntitlementGuard';
 import type { SqliteCommercialStore } from '../commercial/SqliteCommercialStore';
 
@@ -45,7 +44,7 @@ export class PoolAndBackupService {
   constructor(store: SqliteCommercialStore, workspaceDir: string) {
     this.store = store;
     this.workspaceDir = workspaceDir;
-    this.backupRootDir = join(homedir(), '.halocanvas', 'backups');
+    this.backupRootDir = join(dirname(workspaceDir), 'backups');
   }
 
   private readPool(): PoolAccountItem[] {

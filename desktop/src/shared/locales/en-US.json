@@ -20,6 +20,7 @@
     "tabPlans": "Plans",
     "tabPacks": "Top Up",
     "tabBenefits": "Benefits",
+    "tabOrders": "Orders & Invoices",
     "tabAccount": "Account",
     "lifetimeRule": "Lifetime License Policy: Software capabilities (free BYOK channels, local MCP, native Go halo CLI, watermark-free export, 3 devices, VIP models & 15% compute discount) never expire; includes finite non-expiring welcome balance, with top-up packs available for cloud API usage.",
     "sameTierBtn": "Current Plan",

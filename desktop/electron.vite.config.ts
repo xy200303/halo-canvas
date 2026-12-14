@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import tailwindcss from '@tailwindcss/postcss';
@@ -19,6 +19,25 @@ const radixUiDir = dirname(req.resolve('radix-ui/package.json'));
  * Skip redundant whole-chunk esbuild renderChunk pass (aligned with agent-anchor)
  * to avoid Windows %TEMP%/esbuild-* lock contention on large chunks.
  */
+function syncResourcesBrandLogo() {
+  const srcLogo = resolve(import.meta.dirname, 'resources/logo.svg');
+  const pubLogo = resolve(workbenchDir, 'public/logo.svg');
+  const syncOnce = () => {
+    if (existsSync(srcLogo)) {
+      copyFileSync(srcLogo, pubLogo);
+    }
+  };
+  return {
+    name: 'sync-resources-brand-logo',
+    buildStart() {
+      syncOnce();
+    },
+    configureServer() {
+      syncOnce();
+    },
+  };
+}
+
 function skipChunkEsbuildTranspile() {
   return {
     name: 'skip-chunk-esbuild-transpile',
@@ -126,7 +145,7 @@ export default defineConfig(({ mode }) => {
       __APP_VERSION__: JSON.stringify(localVersion),
       __APP_RELEASES__: JSON.stringify(parseChangelog(localChangelog)),
     },
-    plugins: [skipChunkEsbuildTranspile(), react()],
+    plugins: [syncResourcesBrandLogo(), skipChunkEsbuildTranspile(), react()],
     server: {
       port: 5173,
       proxy: {

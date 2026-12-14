@@ -175,3 +175,45 @@ func TestHardwareTrialLockAndDeviceRebindLimit(t *testing.T) {
 		t.Fatalf("expected CodeRedeemCodeInvalid (not BAD_REQUEST), got %v", err)
 	}
 }
+
+func TestSweepMaintenanceOrphanHoldReleaseAndRollingGrants(t *testing.T) {
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	svc, clock := newTestBillingService(t, base)
+	ctx := context.Background()
+	userID := "13900001111"
+
+	ord, err := svc.CreateOrder(ctx, userID, "subscription", "quarterly", "v1.0")
+	if err != nil {
+		t.Fatalf("create quarterly order: %v", err)
+	}
+	if _, err := svc.ConfirmOrderPaid(ctx, ord.OrderNo, "wechat_native", "wx_tx_01"); err != nil {
+		t.Fatalf("confirm paid: %v", err)
+	}
+
+	// Freeze ¥3.50 for a video task that subsequently hangs
+	if _, err := svc.HoldBalanceForTask(ctx, userID, "hung_video_task_1", decimal.RequireFromString("3.50")); err != nil {
+		t.Fatalf("hold balance: %v", err)
+	}
+
+	// Advance 35 minutes -> orphan hold (>30m) must auto-release back to AvailableYuan=15.00, FrozenYuan=0
+	*clock = base.Add(35 * time.Minute)
+	released, _ := svc.SweepMaintenance(ctx, 30*time.Minute)
+	if len(released) != 1 || released[0] != "hung_video_task_1" {
+		t.Fatalf("expected hung_video_task_1 released, got %v", released)
+	}
+	_, wAfterRelease, _, _ := svc.GetUserSnapshot(ctx, userID)
+	if !wAfterRelease.AvailableYuan.Equal(decimal.RequireFromString("15.00")) || !wAfterRelease.FrozenYuan.IsZero() {
+		t.Fatalf("expected Available=15.00 Frozen=0 after orphan sweep, got %+v", wAfterRelease)
+	}
+
+	// Advance 31 days -> background SweepMaintenance proactively grants cycle #2 (+¥15.00 -> ¥30.00) even without IssueEntitlement
+	*clock = base.Add(31 * 24 * time.Hour)
+	_, advanced := svc.SweepMaintenance(ctx, 30*time.Minute)
+	if advanced != 1 {
+		t.Fatalf("expected 1 subscriber advanced, got %d", advanced)
+	}
+	sub, wCycle2, _, _ := svc.GetUserSnapshot(ctx, userID)
+	if sub == nil || sub.GrantedCycles != 2 || !wCycle2.AvailableYuan.Equal(decimal.RequireFromString("30.00")) {
+		t.Fatalf("expected cycle 2 granted (Available=30.00), sub=%+v wallet=%+v", sub, wCycle2)
+	}
+}

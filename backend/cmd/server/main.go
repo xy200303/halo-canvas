@@ -13,6 +13,7 @@ import (
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/config"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/database"
 	"github.com/halocanvas/halo-canvas/backend/internal/router"
+	"gorm.io/gorm"
 )
 
 func main() {
@@ -25,8 +26,9 @@ func main() {
 		os.Exit(1)
 	}
 
+	var db *gorm.DB
 	if cfg.DatabaseDSN != "" {
-		db, err := database.ConnectAndMigrate(cfg.DatabaseDSN)
+		db, err = database.ConnectAndMigrate(cfg.DatabaseDSN)
 		if err != nil {
 			slog.Error("database migration failed", slog.String("err", err.Error()))
 			os.Exit(1)
@@ -38,7 +40,7 @@ func main() {
 		slog.Info("postgresql goose migrations and baseline accounts seeded")
 	}
 
-	engine, _, err := router.BuildEngine(*cfg)
+	engine, _, err := router.BuildEngineWithDB(*cfg, db)
 	if err != nil {
 		slog.Error("failed to wire server", slog.String("err", err.Error()))
 		os.Exit(1)

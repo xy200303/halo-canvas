@@ -53,6 +53,12 @@ export const ADMIN_MENU_TREE: AdminMenuItem[] = [
         requiredPerm: 'menu.billing.subscriptions',
       },
       { key: '/billing/orders', labelKey: 'menu.billingOrders', icon: 'wallet', requiredPerm: 'menu.billing.orders' },
+      {
+        key: '/billing/invoices',
+        labelKey: 'menu.billingInvoices',
+        icon: 'file-text',
+        requiredPerm: 'menu.billing.invoices',
+      },
       { key: '/billing/redeems', labelKey: 'menu.billingRedeems', icon: 'gift', requiredPerm: 'menu.billing.redeems' },
       {
         key: '/billing/ledger',
@@ -87,6 +93,12 @@ export const ADMIN_MENU_TREE: AdminMenuItem[] = [
     labelKey: 'menu.content',
     icon: 'content',
     children: [
+      {
+        key: '/content/community',
+        labelKey: 'menu.contentCommunity',
+        icon: 'appstore',
+        requiredPerm: 'menu.content.community',
+      },
       {
         key: '/content/prompts',
         labelKey: 'menu.contentPrompts',

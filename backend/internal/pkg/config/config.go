@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -80,6 +81,95 @@ func (w WeChatAppConfig) Configured() bool {
 	return strings.TrimSpace(w.AppID) != "" && strings.TrimSpace(w.AppSecret) != ""
 }
 
+type WeChatPayConfig struct {
+	AppID                string
+	MchID                string
+	SerialNo             string
+	PrivateKeyPEM        string
+	APIv3Key             string
+	PlatformPublicKeyPEM string
+	NotifyURL            string
+	APIBaseURL           string
+}
+
+func (w WeChatPayConfig) Configured() bool {
+	return strings.TrimSpace(w.AppID) != "" &&
+		strings.TrimSpace(w.MchID) != "" &&
+		strings.TrimSpace(w.SerialNo) != "" &&
+		strings.TrimSpace(w.PrivateKeyPEM) != "" &&
+		len(strings.TrimSpace(w.APIv3Key)) == 32
+}
+
+type AlipayConfig struct {
+	AppID              string
+	PrivateKeyPEM      string
+	AlipayPublicKeyPEM string
+	NotifyURL          string
+	GatewayURL         string
+}
+
+func (a AlipayConfig) Configured() bool {
+	return strings.TrimSpace(a.AppID) != "" &&
+		strings.TrimSpace(a.PrivateKeyPEM) != "" &&
+		strings.TrimSpace(a.AlipayPublicKeyPEM) != ""
+}
+
+type ZPayConfig struct {
+	PID       string
+	Key       string
+	APIBase   string   // default https://zpayz.cn
+	Channels  []string // e.g. ["alipay", "wxpay"]
+	CID       string   // optional channel ID filter
+	NotifyURL string
+}
+
+func (z ZPayConfig) Configured() bool {
+	return strings.TrimSpace(z.PID) != "" && strings.TrimSpace(z.Key) != ""
+}
+
+func (z ZPayConfig) SupportsType(payType string) bool {
+	if !z.Configured() {
+		return false
+	}
+	if len(z.Channels) == 0 {
+		return payType == "alipay" || payType == "wxpay"
+	}
+	for _, ch := range z.Channels {
+		switch strings.ToLower(strings.TrimSpace(ch)) {
+		case "alipay", "alipay_qr":
+			if payType == "alipay" {
+				return true
+			}
+		case "wxpay", "wechat", "wechat_native":
+			if payType == "wxpay" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type SMTPConfig struct {
+	Host     string
+	Port     int
+	User     string
+	Password string
+	From     string
+}
+
+func (s SMTPConfig) Configured() bool {
+	return strings.TrimSpace(s.Host) != "" && s.Port > 0 && strings.TrimSpace(s.From) != ""
+}
+
+type ModerationConfig struct {
+	APIURL string
+	APIKey string
+}
+
+func (m ModerationConfig) Configured() bool {
+	return strings.TrimSpace(m.APIURL) != ""
+}
+
 type Config struct {
 	AppEnv                string
 	HTTPAddr              string
@@ -98,12 +188,18 @@ type Config struct {
 	InitUserPhone         string
 	InitUserPassword      string
 	InitUserName          string
+	AllowDemoFallback     bool
 	Upload                UploadConfig
 	COS                   COSConfig
 	OSS                   OSSConfig
 	SMS                   SMSConfig
 	WeChatWeb             WeChatWebConfig
 	WeChatApp             WeChatAppConfig
+	WeChatPay             WeChatPayConfig
+	Alipay                AlipayConfig
+	ZPay                  ZPayConfig
+	SMTP                  SMTPConfig
+	Moderation            ModerationConfig
 }
 
 func Load() Config {
@@ -114,7 +210,47 @@ func Load() Config {
 	return *cfg
 }
 
+func loadDotEnvFile(filePath string) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	// Allow long RSA2 PEM lines up to 64 KB
+	scanner.Buffer(make([]byte, 0, 16*1024), 64*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		eq := strings.IndexByte(line, '=')
+		if eq <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:eq])
+		val := strings.TrimSpace(line[eq+1:])
+		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+			val = val[1 : len(val)-1]
+		} else if strings.HasPrefix(val, "#") {
+			val = ""
+		} else if hashIdx := strings.Index(val, " #"); hashIdx >= 0 {
+			val = strings.TrimSpace(val[:hashIdx])
+		}
+		if key != "" {
+			if _, exists := os.LookupEnv(key); !exists {
+				_ = os.Setenv(key, val)
+			}
+		}
+	}
+}
+
 func LoadFromEnv() (*Config, error) {
+	for _, candidate := range []string{".env.local", ".env", "../.env.local", "../.env"} {
+		loadDotEnvFile(candidate)
+	}
 	appEnv := getEnv("APP_ENV", "dev")
 	isProd := appEnv == "prod" || appEnv == "production"
 
@@ -187,7 +323,7 @@ func LoadFromEnv() (*Config, error) {
 		AppBaseURL:            appBaseURL,
 		SPADistPath:           strings.TrimSpace(os.Getenv("SPA_DIST_PATH")),
 		DatabaseDSN:           getEnv("DATABASE_DSN", os.Getenv("POSTGRES_DSN")),
-		RedisAddr:             getEnv("REDIS_ADDR", "127.0.0.1:6379"),
+		RedisAddr:             strings.TrimSpace(os.Getenv("REDIS_ADDR")),
 		RedisPassword:         os.Getenv("REDIS_PASSWORD"),
 		RedisDB:               getEnvIntZero("REDIS_DB", 0),
 		JWTSecret:             jwtSecret,
@@ -199,6 +335,7 @@ func LoadFromEnv() (*Config, error) {
 		InitUserPhone:         getEnv("INIT_USER_PHONE", "13800138000"),
 		InitUserPassword:      getEnv("INIT_USER_PASSWORD", "User@2026"),
 		InitUserName:          getEnv("INIT_USER_NAME", "默认创作者"),
+		AllowDemoFallback:     strings.EqualFold(strings.TrimSpace(os.Getenv("ALLOW_DEMO_FALLBACK")), "true"),
 		Upload: UploadConfig{
 			Mode:         uploadMode,
 			LocalDir:     getEnv("UPLOAD_LOCAL_DIR", getEnv("STORAGE_LOCAL_DIR", "./tmp/storage")),
@@ -227,7 +364,66 @@ func LoadFromEnv() (*Config, error) {
 			AppID:     strings.TrimSpace(os.Getenv("WECHAT_APP_APP_ID")),
 			AppSecret: strings.TrimSpace(os.Getenv("WECHAT_APP_APP_SECRET")),
 		},
+		WeChatPay: WeChatPayConfig{
+			AppID:                strings.TrimSpace(os.Getenv("WECHAT_PAY_APP_ID")),
+			MchID:                strings.TrimSpace(os.Getenv("WECHAT_PAY_MCH_ID")),
+			SerialNo:             strings.TrimSpace(os.Getenv("WECHAT_PAY_SERIAL_NO")),
+			PrivateKeyPEM:        strings.ReplaceAll(strings.TrimSpace(os.Getenv("WECHAT_PAY_PRIVATE_KEY_PEM")), `\n`, "\n"),
+			APIv3Key:             strings.TrimSpace(os.Getenv("WECHAT_PAY_APIV3_KEY")),
+			PlatformPublicKeyPEM: strings.ReplaceAll(strings.TrimSpace(os.Getenv("WECHAT_PAY_PLATFORM_PUBLIC_KEY_PEM")), `\n`, "\n"),
+			NotifyURL:            getEnv("WECHAT_PAY_NOTIFY_URL", appBaseURL+"/api/v1/webhooks/payment/wechat"),
+			APIBaseURL:           getEnv("WECHAT_PAY_API_BASE", "https://api.mch.weixin.qq.com"),
+		},
+		Alipay: AlipayConfig{
+			AppID:              strings.TrimSpace(os.Getenv("ALIPAY_APP_ID")),
+			PrivateKeyPEM:      strings.ReplaceAll(strings.TrimSpace(os.Getenv("ALIPAY_PRIVATE_KEY_PEM")), `\n`, "\n"),
+			AlipayPublicKeyPEM: strings.ReplaceAll(strings.TrimSpace(os.Getenv("ALIPAY_PUBLIC_KEY_PEM")), `\n`, "\n"),
+			NotifyURL:          getEnv("ALIPAY_NOTIFY_URL", appBaseURL+"/api/v1/webhooks/payment/alipay"),
+			GatewayURL:         getEnv("ALIPAY_GATEWAY_URL", "https://openapi.alipay.com/gateway.do"),
+		},
+		ZPay: loadZPayConfig(appBaseURL),
+		SMTP: SMTPConfig{
+			Host:     strings.TrimSpace(os.Getenv("SMTP_HOST")),
+			Port:     getEnvInt("SMTP_PORT", 465),
+			User:     strings.TrimSpace(os.Getenv("SMTP_USER")),
+			Password: os.Getenv("SMTP_PASS"),
+			From:     getEnv("SMTP_FROM", strings.TrimSpace(os.Getenv("SMTP_USER"))),
+		},
+		Moderation: ModerationConfig{
+			APIURL: strings.TrimSpace(os.Getenv("MODERATION_API_URL")),
+			APIKey: strings.TrimSpace(os.Getenv("MODERATION_API_KEY")),
+		},
 	}, nil
+}
+
+func loadZPayConfig(appBaseURL string) ZPayConfig {
+	pid := getEnv("ZPAY_PID", os.Getenv("EPAY_PID"))
+	key := getEnv("ZPAY_KEY", os.Getenv("EPAY_KEY"))
+	rawBase := getEnv("ZPAY_API_BASE", getEnv("EPAY_API_BASE", "https://zpayz.cn"))
+	rawBase = strings.TrimRight(strings.TrimSpace(rawBase), "/")
+	rawBase = strings.TrimSuffix(rawBase, "/mapi.php")
+	rawBase = strings.TrimSuffix(rawBase, "/submit.php")
+	rawBase = strings.TrimSuffix(rawBase, "/api.php")
+	if rawBase == "" {
+		rawBase = "https://zpayz.cn"
+	}
+
+	rawChannels := getEnv("ZPAY_CHANNELS", getEnv("EPAY_CHANNELS", "alipay,wxpay"))
+	channels := make([]string, 0, 2)
+	for _, item := range strings.Split(rawChannels, ",") {
+		if clean := strings.ToLower(strings.TrimSpace(item)); clean != "" {
+			channels = append(channels, clean)
+		}
+	}
+
+	return ZPayConfig{
+		PID:       strings.TrimSpace(pid),
+		Key:       strings.TrimSpace(key),
+		APIBase:   rawBase,
+		Channels:  channels,
+		CID:       strings.TrimSpace(getEnv("ZPAY_CID", os.Getenv("EPAY_CID"))),
+		NotifyURL: getEnv("ZPAY_NOTIFY_URL", getEnv("EPAY_NOTIFY_URL", appBaseURL+"/api/v1/webhooks/payment/zpay")),
+	}
 }
 
 func resolveMasterKeyHex(rawHex, fallbackSeed string, isProd bool) (string, error) {
