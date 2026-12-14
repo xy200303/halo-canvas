@@ -497,8 +497,8 @@ func (s *Service) RegisterByPhone(_ context.Context, in RegisterInput) (*AuthRes
 	if _, exists := s.admins[phone]; exists {
 		return nil, errs.Conflict(errs.CodePhoneAlreadyExists, map[string]string{"phone": phone})
 	}
-	if strings.TrimSpace(in.SMSCode) != "" && s.smsSender.Enabled() {
-		if !s.otpStore.Verify(phone, in.SMSCode, time.Now()) {
+	if s.smsSender.Enabled() && strings.TrimSpace(in.WeChatBindTicket) == "" {
+		if strings.TrimSpace(in.SMSCode) == "" || !s.otpStore.Verify(phone, in.SMSCode, time.Now()) {
 			return nil, errs.New(errs.CodeSMSCodeInvalid, http.StatusBadRequest, nil)
 		}
 	}
