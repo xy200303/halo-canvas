@@ -1,5 +1,4 @@
 *.sh text eol=lf
 deploy/Dockerfile text eol=lf
 deploy/Dockerfile.dockerignore text eol=lf
-deploy/openresty/*.conf text eol=lf
 *.sql text eol=lf
