@@ -3,6 +3,7 @@ package modelgw
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -51,6 +52,12 @@ func TestAsyncVideoMusicImageLiveAdaptersAnd30DayStorageCache(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/images/generations":
 			b64 := base64.StdEncoding.EncodeToString([]byte("fake-png-bytes"))
 			_, _ = w.Write([]byte(`{"data":[{"b64_json":"` + b64 + `"}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/t2a_v2":
+			hexMP3 := hex.EncodeToString([]byte("fake-minimax-t2a-mp3"))
+			_, _ = w.Write([]byte(`{"data":{"audio":"` + hexMP3 + `"},"base_resp":{"status_code":0}}`))
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/models/gemini-2.5-flash-image:generateContent"):
+			b64 := base64.StdEncoding.EncodeToString([]byte("fake-gemini-img-bytes"))
+			_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"` + b64 + `"}}]}}]` + `}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -147,4 +154,44 @@ func TestAsyncVideoMusicImageLiveAdaptersAnd30DayStorageCache(t *testing.T) {
 		t.Fatalf("invoke live b64_json image failed: %v", err)
 	}
 	assertCached30d(imgRes.MediaURL, "fake-png-bytes")
+
+	// 5. Configure live MiniMax Speech T2A v2 TTS channel -> hex decoded & persisted into 30-day storage!
+	_, _ = svc.UpsertProvider(ctx, ProviderAccount{
+		Modality:        "tts",
+		ProviderCode:    "minimax_tts",
+		Name:            "Test Live MiniMax TTS",
+		BaseURL:         upstream.URL,
+		Priority:        99,
+		Weight:          100,
+		CostFactor:      decimal.RequireFromString("1.00"),
+		SupportedModels: []string{"minimax-speech-2.8"},
+		IsActive:        true,
+	}, "sk-live-mm-tts-key")
+	ttsRes, err := svc.InvokeProvider(ctx, UnifiedGenRequest{
+		ModelKey: "minimax-speech-2.8", MediaType: "tts", Prompt: "哈喽画布官方配音测试",
+	})
+	if err != nil || ttsRes == nil {
+		t.Fatalf("invoke live minimax_tts failed: %v", err)
+	}
+	assertCached30d(ttsRes.MediaURL, "fake-minimax-t2a-mp3")
+
+	// 6. Configure live Gemini Image channel -> inlineData decoded & persisted into 30-day storage!
+	_, _ = svc.UpsertProvider(ctx, ProviderAccount{
+		Modality:        "image",
+		ProviderCode:    "gemini_image",
+		Name:            "Test Live Gemini Image",
+		BaseURL:         upstream.URL + "/v1beta",
+		Priority:        99,
+		Weight:          100,
+		CostFactor:      decimal.RequireFromString("1.00"),
+		SupportedModels: []string{"gemini-2.5-flash-image"},
+		IsActive:        true,
+	}, "AIzaSy-test-gemini-key")
+	gemImgRes, err := svc.InvokeProvider(ctx, UnifiedGenRequest{
+		ModelKey: "gemini-2.5-flash-image", MediaType: "image", Prompt: "cinematic cyberpunk alley",
+	})
+	if err != nil || gemImgRes == nil {
+		t.Fatalf("invoke live gemini_image failed: %v", err)
+	}
+	assertCached30d(gemImgRes.MediaURL, "fake-gemini-img-bytes")
 }

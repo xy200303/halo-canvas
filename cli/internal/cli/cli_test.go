@@ -49,6 +49,8 @@ func TestResolveRuntimeConfigAndToolInvocation(t *testing.T) {
 		t.Fatalf("expected %s, got %s", srv.URL, resolved.URL)
 	}
 
+	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
 	t.Setenv("GATEWAY_PORT", strings.TrimPrefix(srv.URL, "http://127.0.0.1:"))
 
 	var out, errBuf bytes.Buffer

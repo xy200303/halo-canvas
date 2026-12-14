@@ -385,15 +385,22 @@ func handleOfficialChatCompletion(c *gin.Context, ct *Container) {
 				continue
 			}
 			started := time.Now()
-			if rt.Protocol == "anthropic_messages" {
-				ok, statusCode, outTxt, pTok, cTok, anthErr := invokeAnthropicAsOpenAI(
-					c.Request.Context(),
-					c,
-					rt,
-					modelKey,
-					rawBody,
-					promptTokEst,
+			if rt.Protocol == "anthropic_messages" || rt.Protocol == "gemini_generate" || rt.Protocol == "openai_responses" {
+				var (
+					ok          bool
+					statusCode  int
+					outTxt      string
+					pTok, cTok  int
+					compatErr   error
 				)
+				switch rt.Protocol {
+				case "anthropic_messages":
+					ok, statusCode, outTxt, pTok, cTok, compatErr = invokeAnthropicAsOpenAI(c.Request.Context(), c, rt, modelKey, rawBody, promptTokEst)
+				case "gemini_generate":
+					ok, statusCode, outTxt, pTok, cTok, compatErr = invokeGeminiAsOpenAI(c.Request.Context(), c, rt, modelKey, rawBody, promptTokEst)
+				case "openai_responses":
+					ok, statusCode, outTxt, pTok, cTok, compatErr = invokeOpenAIResponsesAsOpenAI(c.Request.Context(), c, rt, modelKey, rawBody, promptTokEst)
+				}
 				lat := max(1, int(time.Since(started).Milliseconds()))
 				if ok {
 					ct.ModelGW.RecordRouteOutcome(rt.ChannelID, true, lat)
@@ -432,8 +439,8 @@ func handleOfficialChatCompletion(c *gin.Context, ct *Container) {
 					return
 				}
 				errMsg := "HTTP " + strconv.Itoa(statusCode)
-				if anthErr != nil {
-					errMsg = anthErr.Error()
+				if compatErr != nil {
+					errMsg = compatErr.Error()
 				}
 				ct.ModelGW.RecordRouteOutcome(rt.ChannelID, false, lat)
 				attempts = append(attempts, modelgw.RouteAttempt{
@@ -455,9 +462,6 @@ func handleOfficialChatCompletion(c *gin.Context, ct *Container) {
 			forwarded, _ := json.Marshal(bodyMap)
 
 			endpoint := strings.TrimRight(rt.BaseURL, "/") + "/chat/completions"
-			if rt.Protocol == "openai_responses" {
-				endpoint = strings.TrimRight(rt.BaseURL, "/") + "/responses"
-			}
 
 			httpReq, reqErr := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, endpoint, bytes.NewReader(forwarded))
 			if reqErr == nil {

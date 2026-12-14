@@ -1177,12 +1177,26 @@ export function ModelsDomainPage() {
               {
                 title: '密钥池',
                 dataIndex: 'masked_api_key',
-                render: (v: string) => <code>{v}</code>,
+                render: (v: string) =>
+                  !v || v === 'sk-s****dmin' || v === '****' ? (
+                    <Tag color="warning" style={{ margin: 0 }}>
+                      待填写真实密钥
+                    </Tag>
+                  ) : (
+                    <code>{v}</code>
+                  ),
               },
               {
                 title: '健康度与延迟',
                 key: 'health',
                 render: (_, r) => {
+                  const unconfiguredKey =
+                    !r.masked_api_key ||
+                    r.masked_api_key === 'sk-s****dmin' ||
+                    r.masked_api_key === '****';
+                  if (r.is_active && unconfiguredKey) {
+                    return <Badge status="warning" text="待填密钥（客户端暂隐藏）" />;
+                  }
                   const hs = r.health_status || (r.is_active ? 'healthy' : 'disabled');
                   return (
                     <div>
@@ -1388,9 +1402,23 @@ export function ModelsDomainPage() {
                   if (activeCnt === 0) {
                     return <Tag color="error">无在线渠道（客户端已隐藏）</Tag>;
                   }
+                  if (r.has_live_channel === false) {
+                    return (
+                      <Space size={4} wrap>
+                        <Tag color="warning" style={{ margin: 0 }}>
+                          待填密钥（客户端暂隐藏）
+                        </Tag>
+                        {bound.slice(0, 1).map((ch) => (
+                          <Tag key={ch.id} style={{ margin: 0 }}>
+                            {ch.name}
+                          </Tag>
+                        ))}
+                      </Space>
+                    );
+                  }
                   return (
                     <Space size={4} wrap>
-                      <Tag color="success" style={{ margin: 0 }}>{`${activeCnt} 渠道在线`}</Tag>
+                      <Tag color="success" style={{ margin: 0 }}>{`${activeCnt} 渠道就绪`}</Tag>
                       {bound.slice(0, 2).map((ch) => (
                         <Tooltip
                           key={ch.id}

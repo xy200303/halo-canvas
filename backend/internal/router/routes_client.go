@@ -815,11 +815,11 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 		}
 		if task != nil && task.ResultPayload != nil {
 			reqBase := resolveRequestBaseURL(c, ct.Cfg.AppBaseURL)
-			if strings.Contains(task.ResultPayload.MediaURL, "/api/v1/files/demo-asset/") {
+			if strings.Contains(task.ResultPayload.MediaURL, "/api/v1/files/demo-asset/") || strings.Contains(task.ResultPayload.MediaURL, "/api/v1/files/object?") {
 				cp := *task
 				payloadCopy := *task.ResultPayload
 				payloadCopy.MediaURL = rewriteLocalStorageOrigin(payloadCopy.MediaURL, reqBase)
-				if strings.Contains(payloadCopy.ThumbnailURL, "/api/v1/files/demo-asset/") {
+				if strings.Contains(payloadCopy.ThumbnailURL, "/api/v1/files/demo-asset/") || strings.Contains(payloadCopy.ThumbnailURL, "/api/v1/files/object?") {
 					payloadCopy.ThumbnailURL = rewriteLocalStorageOrigin(payloadCopy.ThumbnailURL, reqBase)
 				}
 				cp.ResultPayload = &payloadCopy

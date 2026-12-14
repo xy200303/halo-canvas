@@ -66,6 +66,7 @@ export interface HaloOfficialModelSummary {
   media_type: string;
   min_tier_level: number;
   locked_by_tier: boolean;
+  has_live_channel?: boolean;
   pricing_rule?: OfficialModelPricingRule;
 }
 
@@ -246,6 +247,23 @@ interface HaloCommercialStore {
   redeem: (code: string) => Promise<void>;
 }
 
+let lastOfficialChannelSignature = '';
+
+function buildOfficialChannelSignature(
+  signedIn: boolean,
+  tierLevel: number,
+  models: HaloOfficialModelSummary[],
+): string {
+  if (!signedIn) return 'guest';
+  const modelDigest = models
+    .map(
+      (m) =>
+        `${m.model_key}:${m.media_type}:${m.locked_by_tier ? '1' : '0'}:${m.has_live_channel === false ? '0' : '1'}`,
+    )
+    .join(',');
+  return `${tierLevel}|${modelDigest}`;
+}
+
 function notifyAuthAndChannelsChanged(): void {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('halocanvas:channels-reload'));
@@ -302,6 +320,12 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
       const modeRaw = cat.billing_display_mode || st.billingDisplay?.mode || 'credits';
       const ratioRaw = cat.credits_per_yuan || st.billingDisplay?.creditsPerYuan || '100';
 
+      const nextSignedIn = Boolean(st.signedIn);
+      const nextTierLevel = Number(st.claims?.tier_level ?? 0);
+      const nextSig = buildOfficialChannelSignature(nextSignedIn, nextTierLevel, officialModels);
+      const channelsChanged = nextSig !== lastOfficialChannelSignature;
+      lastOfficialChannelSignature = nextSig;
+
       set({
         hydrated: true,
         cloudReachable: st.cloudReachable !== false,
@@ -317,17 +341,19 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
           creditsPerYuan: String(ratioRaw),
         },
         locale: st.locale === 'en-US' ? 'en-US' : 'zh-CN',
-        signedIn: Boolean(st.signedIn),
+        signedIn: nextSignedIn,
         accountName: st.user?.nickname || st.user?.phone || 'Guest',
         planCode: st.claims?.plan_code ?? 'free',
-        tierLevel: Number(st.claims?.tier_level ?? 0),
+        tierLevel: nextTierLevel,
         subscriptionExpiresAt: st.claims?.subscription_expires_at ?? null,
         entitlements: {
           ...DEFAULT_ENTITLEMENTS,
           ...(st.claims?.entitlements ?? {}),
         },
         officialModels,
-        officialChannelActive: Boolean(st.officialChannelActive ?? officialModels.length > 0),
+        officialChannelActive: Boolean(
+          officialModels.some((m) => !m.locked_by_tier && m.has_live_channel !== false),
+        ),
         availableYuan: String(st.wallet?.available_yuan ?? '0.00'),
         frozenYuan: String(st.wallet?.frozen_yuan ?? '0.00'),
         debtYuan: String(st.wallet?.debt_yuan ?? '0.00'),
@@ -342,6 +368,9 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
             ? st.paymentChannels
             : [],
       });
+      if (channelsChanged) {
+        notifyAuthAndChannelsChanged();
+      }
     } catch {
       set({ hydrated: true, cloudReachable: false, signedIn: false });
     }

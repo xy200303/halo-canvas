@@ -177,6 +177,7 @@ export interface ModelCatalogDTO {
   price_sync_source?: string;
   price_updated_at?: string;
   active_channel_count?: number;
+  has_live_channel?: boolean;
   bound_channels?: BoundChannelBriefDTO[];
   sort_order?: number;
   is_active: boolean;

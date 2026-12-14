@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strconv"
 	"strings"
@@ -211,13 +212,168 @@ func (p *declarativeProvider) invokeLiveImage(ctx context.Context, base, apiKey 
 		}
 	}
 
-	// Protocol C: Standard OpenAI-compatible /images/generations (supports both url and b64_json, plus Volcengine Seedream)
+	// Protocol C: Google Gemini Image / Imagen native generateContent & predict
+	if p.code == "gemini_image" {
+		gBase := base
+		if !strings.Contains(gBase, "/v1") {
+			gBase += "/v1beta"
+		}
+		cleanModel := strings.TrimPrefix(req.ModelKey, "models/")
+		if strings.HasPrefix(strings.ToLower(cleanModel), "imagen-") {
+			raw, status, err := doJSONRequest(ctx, httpc, http.MethodPost, gBase+"/models/"+cleanModel+":predict?key="+apiKey, map[string]string{
+				"x-goog-api-key": apiKey,
+			}, map[string]any{
+				"instances":  []map[string]any{{"prompt": req.Prompt}},
+				"parameters": map[string]any{"sampleCount": 1},
+			})
+			if err != nil {
+				return nil, false, err
+			}
+			if status >= 400 {
+				return nil, false, fmt.Errorf("upstream imagen HTTP %d: %s", status, string(raw))
+			}
+			var pred struct {
+				Predictions []struct {
+					BytesBase64 string `json:"bytesBase64Encoded"`
+					MimeType    string `json:"mimeType"`
+				} `json:"predictions"`
+			}
+			if json.Unmarshal(raw, &pred) == nil && len(pred.Predictions) > 0 && pred.Predictions[0].BytesBase64 != "" {
+				if decoded, dErr := base64.StdEncoding.DecodeString(pred.Predictions[0].BytesBase64); dErr == nil && len(decoded) > 0 {
+					mimeType := pred.Predictions[0].MimeType
+					if mimeType == "" {
+						mimeType = "image/png"
+					}
+					mediaURL := p.cacheMediaBytesToStorage(decoded, mimeType, "png")
+					return &ProviderResult{
+						UpstreamTaskID: "imagen_" + uuid.NewString()[:10],
+						MediaURL:       mediaURL,
+						ThumbnailURL:   mediaURL,
+						Raw:            map[string]any{"provider": p.code, "live": true},
+					}, true, nil
+				}
+			}
+			return nil, false, errors.New("imagen response missing image bytes")
+		}
+
+		parts := []map[string]any{{"text": req.Prompt}}
+		for _, imgRef := range req.InputImages {
+			if imgBytes, mimeType, ok := decodeImageInputBytes(ctx, httpc, imgRef); ok && len(imgBytes) > 0 {
+				parts = append(parts, map[string]any{
+					"inlineData": map[string]any{
+						"mimeType": mimeType,
+						"data":     base64.StdEncoding.EncodeToString(imgBytes),
+					},
+				})
+			}
+		}
+		raw, status, err := doJSONRequest(ctx, httpc, http.MethodPost, gBase+"/models/"+cleanModel+":generateContent?key="+apiKey, map[string]string{
+			"x-goog-api-key": apiKey,
+		}, map[string]any{
+			"contents": []map[string]any{{"role": "user", "parts": parts}},
+			"generationConfig": map[string]any{
+				"responseModalities": []string{"TEXT", "IMAGE"},
+			},
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		if status >= 400 {
+			return nil, false, fmt.Errorf("upstream gemini image HTTP %d: %s", status, string(raw))
+		}
+		var gem struct {
+			Candidates []struct {
+				Content struct {
+					Parts []struct {
+						InlineData *struct {
+							MimeType    string `json:"mimeType"`
+							MimeTypeAlt string `json:"mime_type"`
+							Data        string `json:"data"`
+						} `json:"inlineData"`
+						InlineDataSnake *struct {
+							MimeType    string `json:"mime_type"`
+							MimeTypeAlt string `json:"mimeType"`
+							Data        string `json:"data"`
+						} `json:"inline_data"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		if json.Unmarshal(raw, &gem) == nil {
+			for _, cand := range gem.Candidates {
+				for _, pt := range cand.Content.Parts {
+					b64Data := ""
+					mimeType := ""
+					if pt.InlineData != nil && pt.InlineData.Data != "" {
+						b64Data = pt.InlineData.Data
+						mimeType = pt.InlineData.MimeType
+						if mimeType == "" {
+							mimeType = pt.InlineData.MimeTypeAlt
+						}
+					} else if pt.InlineDataSnake != nil && pt.InlineDataSnake.Data != "" {
+						b64Data = pt.InlineDataSnake.Data
+						mimeType = pt.InlineDataSnake.MimeType
+						if mimeType == "" {
+							mimeType = pt.InlineDataSnake.MimeTypeAlt
+						}
+					}
+					if b64Data != "" {
+						if decoded, dErr := base64.StdEncoding.DecodeString(b64Data); dErr == nil && len(decoded) > 0 {
+							if mimeType == "" {
+								mimeType = "image/png"
+							}
+							mediaURL := p.cacheMediaBytesToStorage(decoded, mimeType, "png")
+							return &ProviderResult{
+								UpstreamTaskID: "gemini_img_" + uuid.NewString()[:10],
+								MediaURL:       mediaURL,
+								ThumbnailURL:   mediaURL,
+								Raw:            map[string]any{"provider": p.code, "live": true},
+							}, true, nil
+						}
+					}
+				}
+			}
+		}
+		return nil, false, errors.New("gemini image response missing inlineData")
+	}
+
+	// Protocol D: Official OpenAI /images/edits multipart when editing reference images against api.openai.com
+	if p.code == "openai_images" && len(req.InputImages) > 0 && strings.Contains(base, "api.openai.com") {
+		if imgBytes, _, ok := decodeImageInputBytes(ctx, httpc, req.InputImages[0]); ok && len(imgBytes) > 0 {
+			var formBuf bytes.Buffer
+			mw := multipart.NewWriter(&formBuf)
+			_ = mw.WriteField("model", req.ModelKey)
+			_ = mw.WriteField("prompt", req.Prompt)
+			_ = mw.WriteField("size", size)
+			fw, fErr := mw.CreateFormFile("image", "reference.png")
+			if fErr == nil {
+				_, _ = fw.Write(imgBytes)
+				_ = mw.Close()
+				editReq, rErr := http.NewRequestWithContext(ctx, http.MethodPost, base+"/images/edits", &formBuf)
+				if rErr == nil {
+					editReq.Header.Set("Content-Type", mw.FormDataContentType())
+					editReq.Header.Set("Authorization", "Bearer "+apiKey)
+					if editResp, dErr := httpc.Do(editReq); dErr == nil {
+						editRaw, _ := io.ReadAll(io.LimitReader(editResp.Body, 12<<20))
+						_ = editResp.Body.Close()
+						if editResp.StatusCode < 300 {
+							if res, parsedOK := p.parseOpenAIImageData(ctx, editRaw); parsedOK {
+								return res, true, nil
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Protocol E: Standard OpenAI-compatible /images/generations (supports both url and b64_json, plus Volcengine Seedream)
 	body := map[string]any{
 		"model":  req.ModelKey,
 		"prompt": req.Prompt,
 		"size":   size,
 	}
-	if len(req.InputImages) > 0 {
+	if len(req.InputImages) > 0 && !strings.Contains(base, "api.openai.com") {
 		body["image"] = req.InputImages[0]
 	}
 	raw, status, err := doJSONRequest(ctx, httpc, http.MethodPost, base+"/images/generations", map[string]string{
@@ -232,6 +388,13 @@ func (p *declarativeProvider) invokeLiveImage(ctx context.Context, base, apiKey 
 	if status >= 300 {
 		return nil, false, fmt.Errorf("upstream image HTTP %d: %s", status, string(raw))
 	}
+	if res, parsedOK := p.parseOpenAIImageData(ctx, raw); parsedOK {
+		return res, true, nil
+	}
+	return nil, false, nil
+}
+
+func (p *declarativeProvider) parseOpenAIImageData(ctx context.Context, raw []byte) (*ProviderResult, bool) {
 	var parsed struct {
 		Data []struct {
 			URL     string `json:"url"`
@@ -248,7 +411,7 @@ func (p *declarativeProvider) invokeLiveImage(ctx context.Context, base, apiKey 
 					MediaURL:       mediaURL,
 					ThumbnailURL:   mediaURL,
 					Raw:            map[string]any{"provider": p.code, "live": true},
-				}, true, nil
+				}, true
 			}
 		}
 		if parsed.Data[0].URL != "" {
@@ -258,10 +421,56 @@ func (p *declarativeProvider) invokeLiveImage(ctx context.Context, base, apiKey 
 				MediaURL:       cached,
 				ThumbnailURL:   cached,
 				Raw:            map[string]any{"provider": p.code, "live": true},
-			}, true, nil
+			}, true
 		}
 	}
-	return nil, false, nil
+	return nil, false
+}
+
+func decodeImageInputBytes(ctx context.Context, httpc *http.Client, raw string) ([]byte, string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, "", false
+	}
+	if strings.HasPrefix(trimmed, "data:") {
+		comma := strings.IndexByte(trimmed, ',')
+		if comma < 5 {
+			return nil, "", false
+		}
+		mimeType := strings.Split(trimmed[5:comma], ";")[0]
+		if mimeType == "" {
+			mimeType = "image/png"
+		}
+		decoded, err := base64.StdEncoding.DecodeString(trimmed[comma+1:])
+		if err != nil || len(decoded) == 0 {
+			return nil, "", false
+		}
+		return decoded, mimeType, true
+	}
+	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, trimmed, nil)
+		if err != nil {
+			return nil, "", false
+		}
+		resp, err := httpc.Do(req)
+		if err != nil {
+			return nil, "", false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			return nil, "", false
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 15<<20))
+		if err != nil || len(data) == 0 {
+			return nil, "", false
+		}
+		ct := strings.Split(strings.TrimSpace(resp.Header.Get("Content-Type")), ";")[0]
+		if ct == "" {
+			ct = "image/png"
+		}
+		return data, ct, true
+	}
+	return nil, "", false
 }
 
 // ---------------- 2. Live Video Generation (Volcengine Ark Seedance / Aliyun Wan / Kling / Vidu / MiniMax / OpenAI Videos) ----------------
@@ -324,19 +533,30 @@ func (p *declarativeProvider) invokeLiveVideo(ctx context.Context, base, apiKey 
 	case "aliyun_wan_video":
 		// Alibaba Bailian DashScope Wan Video: POST /services/aigc/video-generation/video-synthesis + GET /tasks/{task_id}
 		inputObj := map[string]any{"prompt": req.Prompt}
+		paramsObj := map[string]any{
+			"duration": durSec,
+		}
 		if len(req.InputImages) > 0 && strings.TrimSpace(req.InputImages[0]) != "" {
 			inputObj["img_url"] = strings.TrimSpace(req.InputImages[0])
+			paramsObj["resolution"] = strings.ToUpper(resSpec)
+		} else {
+			sizeVal := "1280*720"
+			if strings.Contains(strings.ToLower(resSpec), "1080") {
+				sizeVal = "1920*1080"
+			} else if strings.Contains(resSpec, "*") {
+				sizeVal = resSpec
+			} else if strings.Contains(resSpec, "x") {
+				sizeVal = strings.ReplaceAll(resSpec, "x", "*")
+			}
+			paramsObj["size"] = sizeVal
 		}
 		raw, status, err := doJSONRequest(pollCtx, httpc, http.MethodPost, base+"/services/aigc/video-generation/video-synthesis", map[string]string{
 			"Authorization":     "Bearer " + apiKey,
 			"X-DashScope-Async": "enable",
 		}, map[string]any{
-			"model": req.ModelKey,
-			"input": inputObj,
-			"parameters": map[string]any{
-				"resolution": strings.ToUpper(resSpec),
-				"duration":   durSec,
-			},
+			"model":      req.ModelKey,
+			"input":      inputObj,
+			"parameters": paramsObj,
 		})
 		if err != nil {
 			return nil, false, err
@@ -441,11 +661,66 @@ func (p *declarativeProvider) invokeLiveVideo(ctx context.Context, base, apiKey 
 			Raw:            map[string]any{"provider": p.code, "live": true},
 		}, true, nil
 
+	case "gemini_veo_video":
+		gBase := base
+		if !strings.Contains(gBase, "/v1") {
+			gBase += "/v1beta"
+		}
+		cleanModel := strings.TrimPrefix(req.ModelKey, "models/")
+		inst := map[string]any{"prompt": req.Prompt}
+		if len(req.InputImages) > 0 {
+			if imgBytes, mimeType, ok := decodeImageInputBytes(pollCtx, httpc, req.InputImages[0]); ok && len(imgBytes) > 0 {
+				inst["image"] = map[string]any{
+					"bytesBase64Encoded": base64.StdEncoding.EncodeToString(imgBytes),
+					"mimeType":           mimeType,
+				}
+			}
+		}
+		raw, status, err := doJSONRequest(pollCtx, httpc, http.MethodPost, gBase+"/models/"+cleanModel+":predictLongRunning?key="+apiKey, map[string]string{
+			"x-goog-api-key": apiKey,
+		}, map[string]any{
+			"instances": []map[string]any{inst},
+			"parameters": map[string]any{
+				"durationSeconds": durSec,
+			},
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		if status >= 400 {
+			return nil, false, fmt.Errorf("gemini veo submit HTTP %d: %s", status, string(raw))
+		}
+		opName := extractNestedString(raw, "name")
+		if opName == "" {
+			return nil, false, errors.New("gemini veo missing operation name")
+		}
+		pollURL := gBase + "/" + strings.TrimLeft(opName, "/") + "?key=" + apiKey
+		vidURL, err := pollGeminiVeoOperation(pollCtx, httpc, pollURL, apiKey)
+		if err != nil {
+			return nil, false, err
+		}
+		cached := p.cacheRemoteMediaURLToStorage(ctx, vidURL, "video/mp4", "mp4")
+		return &ProviderResult{
+			UpstreamTaskID: opName,
+			MediaURL:       cached,
+			DurationMs:     durSec * 1000,
+			Raw:            map[string]any{"provider": p.code, "live": true},
+		}, true, nil
+
 	default:
-		// OpenAI Sora / Vidu / Gemini Veo / Unified NewAPI /videos/generations (supports both sync URL and async task polling)
+		// OpenAI Sora (/videos or /videos/generations) / Vidu / Unified NewAPI
+		reqHdr := authHdr
 		submitPath := "/videos/generations"
 		if p.code == "vidu_video" && strings.Contains(base, "vidu") {
+			if strings.Contains(base, "api.vidu.") {
+				reqHdr = map[string]string{"Authorization": "Token " + apiKey}
+			}
 			submitPath = "/ent/v2/text2video"
+			if len(req.InputImages) > 0 {
+				submitPath = "/ent/v2/img2video"
+			}
+		} else if p.code == "openai_sora_video" {
+			submitPath = "/videos"
 		}
 		payload := map[string]any{
 			"model":      req.ModelKey,
@@ -457,7 +732,11 @@ func (p *declarativeProvider) invokeLiveVideo(ctx context.Context, base, apiKey 
 			payload["images"] = req.InputImages
 			payload["image"] = req.InputImages[0]
 		}
-		raw, status, err := doJSONRequest(pollCtx, httpc, http.MethodPost, base+submitPath, authHdr, payload)
+		raw, status, err := doJSONRequest(pollCtx, httpc, http.MethodPost, base+submitPath, reqHdr, payload)
+		if err == nil && status == http.StatusNotFound && p.code == "openai_sora_video" {
+			submitPath = "/videos/generations"
+			raw, status, err = doJSONRequest(pollCtx, httpc, http.MethodPost, base+submitPath, reqHdr, payload)
+		}
 		if err != nil {
 			return nil, false, err
 		}
@@ -481,13 +760,16 @@ func (p *declarativeProvider) invokeLiveVideo(ctx context.Context, base, apiKey 
 		if taskID == "" {
 			return nil, false, errors.New("video upstream returned neither media url nor task_id")
 		}
-		pollEndpoint := base + "/videos/generations/" + taskID
+		pollEndpoint := base + submitPath + "/" + taskID
 		if p.code == "vidu_video" && strings.Contains(base, "vidu") {
 			pollEndpoint = base + "/ent/v2/tasks/" + taskID + "/creations"
 		}
-		vidURL, err := pollGenericAsyncMediaURL(pollCtx, httpc, pollEndpoint, authHdr)
+		vidURL, err := pollGenericAsyncMediaURL(pollCtx, httpc, pollEndpoint, reqHdr)
 		if err != nil {
 			return nil, false, err
+		}
+		if p.code == "openai_sora_video" && vidURL == "" {
+			vidURL = base + submitPath + "/" + taskID + "/content"
 		}
 		cached := p.cacheRemoteMediaURLToStorage(ctx, vidURL, "video/mp4", "mp4")
 		return &ProviderResult{
@@ -657,6 +939,322 @@ func (p *declarativeProvider) invokeLiveMusic(ctx context.Context, base, apiKey 
 			}, true, nil
 		}
 		return nil, false, errors.New("audio generation returned no media url")
+	}
+}
+
+// ---------------- 4. Live TTS & Voice Cloning (MiniMax /t2a_v2 + Aliyun CosyVoice + Volcengine OpenSpeech + ElevenLabs + OpenAI Speech) ----------------
+
+func (p *declarativeProvider) invokeLiveTTS(ctx context.Context, base, apiKey string, req UnifiedGenRequest) (*ProviderResult, bool, error) {
+	httpc := &http.Client{Timeout: 60 * time.Second}
+	voice := strings.TrimSpace(req.Voice)
+	spd := req.Speed
+	if spd < 0.5 || spd > 2.0 {
+		spd = 1.0
+	}
+
+	switch p.code {
+	case "minimax_tts":
+		mmVoice := voice
+		if mmVoice == "" || mmVoice == "alloy" {
+			mmVoice = "male-qn-qingse"
+		}
+		raw, status, err := doJSONRequest(ctx, httpc, http.MethodPost, base+"/t2a_v2", map[string]string{
+			"Authorization": "Bearer " + apiKey,
+		}, map[string]any{
+			"model":  req.ModelKey,
+			"text":   req.Prompt,
+			"stream": false,
+			"voice_setting": map[string]any{
+				"voice_id": mmVoice,
+				"speed":    spd,
+				"vol":      1.0,
+				"pitch":    0,
+			},
+			"audio_setting": map[string]any{
+				"sample_rate": 32000,
+				"bitrate":     128000,
+				"format":      "mp3",
+			},
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		if status == http.StatusNotFound {
+			// Proxy gateway exposing MiniMax via /audio/speech
+			return p.invokeOpenAISpeechTTS(ctx, httpc, base, apiKey, req.ModelKey, req.Prompt, mmVoice, spd)
+		}
+		if status >= 400 {
+			return nil, false, fmt.Errorf("minimax t2a_v2 HTTP %d: %s", status, string(raw))
+		}
+		if directURL := extractAnyMediaURL(raw); directURL != "" {
+			cached := p.cacheRemoteMediaURLToStorage(ctx, directURL, "audio/mpeg", "mp3")
+			return &ProviderResult{
+				UpstreamTaskID: "mm_tts_" + uuid.NewString()[:10],
+				MediaURL:       cached,
+				Raw:            map[string]any{"provider": p.code, "live": true, "voice": mmVoice},
+			}, true, nil
+		}
+		hexAudio := extractNestedString(raw, "data", "audio")
+		if hexAudio != "" {
+			if decoded, hErr := hex.DecodeString(hexAudio); hErr == nil && len(decoded) > 0 {
+				mediaURL := p.cacheMediaBytesToStorage(decoded, "audio/mpeg", "mp3")
+				return &ProviderResult{
+					UpstreamTaskID: "mm_tts_" + uuid.NewString()[:10],
+					MediaURL:       mediaURL,
+					Raw:            map[string]any{"provider": p.code, "live": true, "voice": mmVoice},
+				}, true, nil
+			}
+		}
+		return nil, false, fmt.Errorf("minimax t2a_v2 returned no audio payload: %s", string(raw))
+
+	case "aliyun_cosyvoice":
+		if strings.Contains(base, "/compatible-mode") {
+			v := voice
+			if v == "" {
+				v = "Cherry"
+			}
+			return p.invokeOpenAISpeechTTS(ctx, httpc, base, apiKey, req.ModelKey, req.Prompt, v, spd)
+		}
+		aliVoice := voice
+		if aliVoice == "" || aliVoice == "alloy" {
+			if strings.Contains(strings.ToLower(req.ModelKey), "qwen") {
+				aliVoice = "Cherry"
+			} else {
+				aliVoice = "longxiaochun"
+			}
+		}
+		raw, status, err := doJSONRequest(ctx, httpc, http.MethodPost, base+"/services/aigc/multimodal-generation/generation", map[string]string{
+			"Authorization": "Bearer " + apiKey,
+		}, map[string]any{
+			"model": req.ModelKey,
+			"input": map[string]any{
+				"text":  req.Prompt,
+				"voice": aliVoice,
+			},
+		})
+		if err == nil && status < 300 {
+			if audURL := extractAnyMediaURL(raw); audURL != "" {
+				cached := p.cacheRemoteMediaURLToStorage(ctx, audURL, "audio/wav", "wav")
+				return &ProviderResult{
+					UpstreamTaskID: "ali_tts_" + uuid.NewString()[:10],
+					MediaURL:       cached,
+					Raw:            map[string]any{"provider": p.code, "live": true, "voice": aliVoice},
+				}, true, nil
+			}
+			if b64 := extractNestedString(raw, "output", "audio", "data"); b64 != "" {
+				if decoded, dErr := base64.StdEncoding.DecodeString(b64); dErr == nil && len(decoded) > 0 {
+					mediaURL := p.cacheMediaBytesToStorage(decoded, "audio/wav", "wav")
+					return &ProviderResult{
+						UpstreamTaskID: "ali_tts_" + uuid.NewString()[:10],
+						MediaURL:       mediaURL,
+						Raw:            map[string]any{"provider": p.code, "live": true, "voice": aliVoice},
+					}, true, nil
+				}
+			}
+		}
+		// Fallback to OpenAI-compatible /audio/speech for NewAPI / DashScope compatible gateways
+		return p.invokeOpenAISpeechTTS(ctx, httpc, base, apiKey, req.ModelKey, req.Prompt, aliVoice, spd)
+
+	case "volc_openspeech":
+		if strings.Contains(base, "openspeech.bytedance.com") {
+			appID := ""
+			accessToken := apiKey
+			if parts := strings.SplitN(apiKey, "|", 2); len(parts) == 2 {
+				appID = strings.TrimSpace(parts[0])
+				accessToken = strings.TrimSpace(parts[1])
+			}
+			volcVoice := voice
+			if volcVoice == "" || volcVoice == "alloy" {
+				volcVoice = "BV700_streaming"
+			}
+			raw, status, err := doJSONRequest(ctx, httpc, http.MethodPost, base+"/tts", map[string]string{
+				"Authorization": "Bearer;" + accessToken,
+			}, map[string]any{
+				"app": map[string]any{
+					"appid":   appID,
+					"token":   accessToken,
+					"cluster": "volcano_tts",
+				},
+				"user": map[string]any{"uid": "halocanvas"},
+				"audio": map[string]any{
+					"voice_type":  volcVoice,
+					"encoding":    "mp3",
+					"speed_ratio": spd,
+				},
+				"request": map[string]any{
+					"reqid":     uuid.NewString(),
+					"text":      req.Prompt,
+					"text_type": "plain",
+					"operation": "query",
+				},
+			})
+			if err != nil {
+				return nil, false, err
+			}
+			if status >= 400 {
+				return nil, false, fmt.Errorf("volcengine openspeech HTTP %d: %s", status, string(raw))
+			}
+			if b64 := extractNestedString(raw, "data"); b64 != "" {
+				if decoded, dErr := base64.StdEncoding.DecodeString(b64); dErr == nil && len(decoded) > 0 {
+					mediaURL := p.cacheMediaBytesToStorage(decoded, "audio/mpeg", "mp3")
+					return &ProviderResult{
+						UpstreamTaskID: "volc_tts_" + uuid.NewString()[:10],
+						MediaURL:       mediaURL,
+						Raw:            map[string]any{"provider": p.code, "live": true, "voice": volcVoice},
+					}, true, nil
+				}
+			}
+			return nil, false, fmt.Errorf("volcengine openspeech missing audio data: %s", string(raw))
+		}
+		if voice == "" {
+			voice = "alloy"
+		}
+		return p.invokeOpenAISpeechTTS(ctx, httpc, base, apiKey, req.ModelKey, req.Prompt, voice, spd)
+
+	case "elevenlabs_tts":
+		elVoice := voice
+		if elVoice == "" || elVoice == "alloy" {
+			elVoice = "JBFqnCBsd6RMkjVDRZzb"
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"text":     req.Prompt,
+			"model_id": req.ModelKey,
+		})
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/text-to-speech/"+elVoice, bytes.NewReader(payload))
+		if err != nil {
+			return nil, false, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("xi-api-key", apiKey)
+		resp, err := httpc.Do(httpReq)
+		if err != nil {
+			return nil, false, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			return nil, false, fmt.Errorf("elevenlabs tts HTTP %d: %s", resp.StatusCode, string(raw))
+		}
+		rawBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+		if len(rawBytes) == 0 {
+			return nil, false, errors.New("elevenlabs tts returned empty audio")
+		}
+		mediaURL := p.cacheMediaBytesToStorage(rawBytes, "audio/mpeg", "mp3")
+		return &ProviderResult{
+			UpstreamTaskID: "el_tts_" + uuid.NewString()[:10],
+			MediaURL:       mediaURL,
+			Raw:            map[string]any{"provider": p.code, "live": true, "voice": elVoice},
+		}, true, nil
+
+	default:
+		if voice == "" {
+			voice = "alloy"
+		}
+		return p.invokeOpenAISpeechTTS(ctx, httpc, base, apiKey, req.ModelKey, req.Prompt, voice, spd)
+	}
+}
+
+func (p *declarativeProvider) invokeOpenAISpeechTTS(
+	ctx context.Context,
+	httpc *http.Client,
+	base, apiKey, modelKey, prompt, voice string,
+	speed float64,
+) (*ProviderResult, bool, error) {
+	payload, _ := json.Marshal(map[string]any{
+		"model": modelKey,
+		"input": prompt,
+		"voice": voice,
+		"speed": speed,
+	})
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/audio/speech", bytes.NewReader(payload))
+	if err != nil {
+		return nil, false, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+	resp, err := httpc.Do(httpReq)
+	if err != nil {
+		return nil, false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		return nil, false, errors.New("upstream audio HTTP " + strconv.Itoa(resp.StatusCode))
+	}
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, false, fmt.Errorf("upstream audio HTTP %d: %s", resp.StatusCode, string(raw))
+	}
+	ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+	rawBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
+	if len(rawBytes) == 0 {
+		return nil, false, nil
+	}
+	if strings.Contains(ct, "application/json") {
+		if u := extractAnyMediaURL(rawBytes); u != "" {
+			cached := p.cacheRemoteMediaURLToStorage(ctx, u, "audio/mpeg", "mp3")
+			return &ProviderResult{
+				UpstreamTaskID: p.code + "_" + uuid.NewString()[:10],
+				MediaURL:       cached,
+				Raw:            map[string]any{"provider": p.code, "live": true},
+			}, true, nil
+		}
+		return nil, false, nil
+	}
+	mimeType := "audio/mpeg"
+	ext := "mp3"
+	if strings.HasPrefix(ct, "audio/") {
+		mimeType = strings.Split(ct, ";")[0]
+		if strings.Contains(mimeType, "wav") {
+			ext = "wav"
+		}
+	}
+	mediaURL := p.cacheMediaBytesToStorage(rawBytes, mimeType, ext)
+	return &ProviderResult{
+		UpstreamTaskID: p.code + "_" + uuid.NewString()[:10],
+		MediaURL:       mediaURL,
+		Raw:            map[string]any{"provider": p.code, "live": true},
+	}, true, nil
+}
+
+func pollGeminiVeoOperation(ctx context.Context, httpc *http.Client, pollURL, apiKey string) (string, error) {
+	wait := defaultPollInitialInterval
+	for {
+		raw, status, err := doJSONRequest(ctx, httpc, http.MethodGet, pollURL, map[string]string{
+			"x-goog-api-key": apiKey,
+		}, nil)
+		if err != nil {
+			return "", err
+		}
+		if status >= 400 {
+			return "", fmt.Errorf("veo poll HTTP %d: %s", status, string(raw))
+		}
+		var op struct {
+			Done  bool           `json:"done"`
+			Error map[string]any `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &op)
+		if len(op.Error) > 0 {
+			return "", fmt.Errorf("veo operation failed: %s", string(raw))
+		}
+		if op.Done {
+			if mediaURL := extractAnyMediaURL(raw); mediaURL != "" {
+				if strings.Contains(mediaURL, "generativelanguage.googleapis.com") && !strings.Contains(mediaURL, "key=") {
+					sep := "?"
+					if strings.Contains(mediaURL, "?") {
+						sep = "&"
+					}
+					mediaURL += sep + "key=" + apiKey
+				}
+				return mediaURL, nil
+			}
+			return "", errors.New("veo operation finished without video uri")
+		}
+		if err := sleepWithContext(ctx, wait); err != nil {
+			return "", err
+		}
+		if wait < defaultPollMaxInterval {
+			wait = min(defaultPollMaxInterval, wait*2)
+		}
 	}
 }
 

@@ -321,6 +321,67 @@ func (p *declarativeProvider) tryLiveHTTPInvoke(ctx context.Context, acc Provide
 
 	switch NormalizeModality(req.MediaType) {
 	case "text":
+		if p.code == "gemini_generate" {
+			gBase := base
+			if !strings.Contains(gBase, "/v1") {
+				gBase += "/v1beta"
+			}
+			cleanModel := strings.TrimPrefix(req.ModelKey, "models/")
+			payload, _ := json.Marshal(map[string]any{
+				"contents": []map[string]any{
+					{"role": "user", "parts": []map[string]any{{"text": req.Prompt}}},
+				},
+			})
+			httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, gBase+"/models/"+cleanModel+":generateContent?key="+apiKey, bytes.NewReader(payload))
+			if err != nil {
+				return nil, false, err
+			}
+			httpReq.Header.Set("Content-Type", "application/json")
+			httpReq.Header.Set("x-goog-api-key", apiKey)
+			resp, err := httpc.Do(httpReq)
+			if err != nil {
+				return nil, false, err
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+				return nil, false, errors.New("upstream gemini HTTP " + strconv.Itoa(resp.StatusCode))
+			}
+			if resp.StatusCode >= 300 {
+				return nil, false, nil
+			}
+			rawBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+			var parsed struct {
+				Candidates []struct {
+					Content struct {
+						Parts []struct {
+							Text string `json:"text"`
+						} `json:"parts"`
+					} `json:"content"`
+				} `json:"candidates"`
+				UsageMetadata struct {
+					PromptTokenCount     int `json:"promptTokenCount"`
+					CandidatesTokenCount int `json:"candidatesTokenCount"`
+				} `json:"usageMetadata"`
+			}
+			if json.Unmarshal(rawBytes, &parsed) == nil && len(parsed.Candidates) > 0 && len(parsed.Candidates[0].Content.Parts) > 0 {
+				var sb strings.Builder
+				for _, pt := range parsed.Candidates[0].Content.Parts {
+					sb.WriteString(pt.Text)
+				}
+				txt := sb.String()
+				if txt != "" {
+					return &ProviderResult{
+						UpstreamTaskID:   "gemini_" + uuid.NewString()[:10],
+						TextOutput:       txt,
+						PromptTokens:     max(1, parsed.UsageMetadata.PromptTokenCount),
+						CompletionTokens: max(1, parsed.UsageMetadata.CandidatesTokenCount),
+						Raw:              map[string]any{"provider": p.code, "live": true},
+					}, true, nil
+				}
+			}
+			return nil, false, nil
+		}
+
 		if p.code == "anthropic_messages" {
 			payload, _ := json.Marshal(map[string]any{
 				"model":      req.ModelKey,
@@ -453,89 +514,7 @@ func (p *declarativeProvider) tryLiveHTTPInvoke(ctx context.Context, acc Provide
 		return p.invokeLiveMusic(ctx, base, apiKey, req)
 
 	case "tts":
-		voice := strings.TrimSpace(req.Voice)
-		if voice == "" {
-			voice = "alloy"
-		}
-		spd := req.Speed
-		if spd < 0.5 || spd > 2.0 {
-			spd = 1.0
-		}
-		endpoint := base + "/audio/speech"
-		bodyMap := map[string]any{
-			"model": req.ModelKey,
-			"input": req.Prompt,
-			"voice": voice,
-			"speed": spd,
-		}
-		if p.code == "elevenlabs_tts" {
-			endpoint = base + "/text-to-speech/" + voice
-			bodyMap = map[string]any{
-				"text":     req.Prompt,
-				"model_id": req.ModelKey,
-			}
-		}
-		payload, _ := json.Marshal(bodyMap)
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-		if err != nil {
-			return nil, false, err
-		}
-		httpReq.Header.Set("Content-Type", "application/json")
-		if p.code == "elevenlabs_tts" {
-			httpReq.Header.Set("xi-api-key", apiKey)
-		} else {
-			httpReq.Header.Set("Authorization", "Bearer "+apiKey)
-		}
-		resp, err := httpc.Do(httpReq)
-		if err != nil {
-			return nil, false, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			return nil, false, errors.New("upstream audio HTTP " + strconv.Itoa(resp.StatusCode))
-		}
-		if resp.StatusCode >= 300 {
-			return nil, false, nil
-		}
-		ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
-		rawBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
-		if len(rawBytes) == 0 {
-			return nil, false, nil
-		}
-		if strings.Contains(ct, "application/json") {
-			var parsed struct {
-				URL      string `json:"url"`
-				AudioURL string `json:"audio_url"`
-			}
-			if json.Unmarshal(rawBytes, &parsed) == nil {
-				u := parsed.URL
-				if u == "" {
-					u = parsed.AudioURL
-				}
-				if u != "" {
-					return &ProviderResult{
-						UpstreamTaskID: p.code + "_" + uuid.NewString()[:10],
-						MediaURL:       u,
-						Raw:            map[string]any{"provider": p.code, "live": true},
-					}, true, nil
-				}
-			}
-			return nil, false, nil
-		}
-		mimeType := "audio/mpeg"
-		ext := "mp3"
-		if strings.HasPrefix(ct, "audio/") {
-			mimeType = strings.Split(ct, ";")[0]
-			if strings.Contains(mimeType, "wav") {
-				ext = "wav"
-			}
-		}
-		mediaURL := p.cacheMediaBytesToStorage(rawBytes, mimeType, ext)
-		return &ProviderResult{
-			UpstreamTaskID: p.code + "_" + uuid.NewString()[:10],
-			MediaURL:       mediaURL,
-			Raw:            map[string]any{"provider": p.code, "live": true},
-		}, true, nil
+		return p.invokeLiveTTS(ctx, base, apiKey, req)
 
 	case "asr":
 		rawAudio, fileName, decodeOK := decodeAudioInputBytes(ctx, httpc, req.InputAudio)
@@ -1447,15 +1426,19 @@ func (s *Service) ProbeProvider(ctx context.Context, id string) (*ProviderProbeR
 			ChannelID:   cp.ID,
 			ChannelName: cp.Name,
 			Protocol:    cp.ProviderCode,
-			Reachable:   true,
-			LatencyMs:   18,
-			StatusText:  "内置演示密钥（填入真实 API Key 后自动切换为上游在线探活）",
+			Reachable:   false,
+			LatencyMs:   0,
+			StatusText:  "尚未配置真实 API Key，请点击「编辑」填入上游密钥后再测速",
 		}, nil
 	}
 
 	probeURL := strings.TrimRight(cp.BaseURL, "/") + "/models"
-	if cp.ProviderCode == "gemini_generate" || cp.ProviderCode == "gemini_image" {
-		probeURL = strings.TrimRight(cp.BaseURL, "/") + "/models?key=" + firstKey
+	if cp.ProviderCode == "gemini_generate" || cp.ProviderCode == "gemini_image" || cp.ProviderCode == "gemini_veo_video" {
+		gBase := strings.TrimRight(cp.BaseURL, "/")
+		if !strings.Contains(gBase, "/v1") {
+			gBase += "/v1beta"
+		}
+		probeURL = gBase + "/models?key=" + firstKey
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
 	if err != nil {
@@ -1464,10 +1447,15 @@ func (s *Service) ProbeProvider(ctx context.Context, id string) (*ProviderProbeR
 			Reachable: false, LatencyMs: 0, StatusText: err.Error(),
 		}, nil
 	}
-	req.Header.Set("Authorization", "Bearer "+firstKey)
 	if cp.ProviderCode == "anthropic_messages" {
 		req.Header.Set("x-api-key", firstKey)
 		req.Header.Set("anthropic-version", "2023-06-01")
+	} else if cp.ProviderCode == "elevenlabs_tts" || cp.ProviderCode == "elevenlabs_sfx" {
+		req.Header.Set("xi-api-key", firstKey)
+	} else if cp.ProviderCode == "vidu_video" && strings.Contains(cp.BaseURL, "api.vidu.") {
+		req.Header.Set("Authorization", "Token "+firstKey)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+firstKey)
 	}
 	httpc := &http.Client{Timeout: 6 * time.Second}
 	resp, err := httpc.Do(req)
@@ -1483,13 +1471,17 @@ func (s *Service) ProbeProvider(ctx context.Context, id string) (*ProviderProbeR
 
 	reachable := resp.StatusCode < 500 && resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden
 	s.RecordRouteOutcome(cp.ID, reachable, lat)
+	statusTxt := "HTTP " + strconv.Itoa(resp.StatusCode)
+	if reachable && resp.StatusCode == http.StatusNotFound {
+		statusTxt = "网关连通正常（该原生协议无 /models 列表端点）"
+	}
 	return &ProviderProbeResult{
 		ChannelID:   cp.ID,
 		ChannelName: cp.Name,
 		Protocol:    cp.ProviderCode,
 		Reachable:   reachable,
 		LatencyMs:   lat,
-		StatusText:  "HTTP " + strconv.Itoa(resp.StatusCode),
+		StatusText:  statusTxt,
 	}, nil
 }
 

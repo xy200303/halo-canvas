@@ -9,6 +9,16 @@ import { callScriptsSaved } from "@workbench/stores/use-call-script-store";
 import type { ModelAdapter, ModelRequestOptions } from "./types";
 import { observeModels } from "./observe";
 
+let officialBalanceRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleOfficialWalletRefresh(groupId: string | undefined): void {
+    if (groupId !== "halo-official-group" || typeof window === "undefined") return;
+    if (officialBalanceRefreshTimer) clearTimeout(officialBalanceRefreshTimer);
+    officialBalanceRefreshTimer = setTimeout(() => {
+        window.dispatchEvent(new CustomEvent("halocanvas:preferences-updated"));
+    }, 900);
+}
+
 async function taskRequest(url: string, init: RequestInit) {
     try {
         const response = await fetch(url, init);
@@ -201,6 +211,7 @@ export function createHttpModels(): ModelAdapter {
             } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
             options?.signal?.throwIfAborted();
             if (!completed) throw new ModelExecutionError("MODEL_UNAVAILABLE");
+            scheduleOfficialWalletRefresh(groupId);
             return result!;
         } catch (error) {
             options?.signal?.throwIfAborted();
@@ -233,6 +244,7 @@ export function createHttpModels(): ModelAdapter {
         },
         async queryVideoTask(request, options) {
             const task = await tasks.wait(request.taskId, { signal: options?.signal, target: options?.target, onTerminalFailure: options?.onTerminal });
+            scheduleOfficialWalletRefresh(request.call.groupId);
             const asset = task.result as ModelAsset;
             return { status: "completed", result: { url: modelAssetUrl(asset), mimeType: asset.mimeType } };
         },
@@ -241,10 +253,12 @@ export function createHttpModels(): ModelAdapter {
             const headers = new Headers(init?.headers);
             const protocolHeaders = Object.fromEntries(["anthropic-version", "anthropic-beta", "openai-beta"].filter((name) => headers.has(name)).map((name) => [name, headers.get(name)!]));
             try {
-                return await fetch("/api/models/agent", {
+                const resp = await fetch("/api/models/agent", {
                     method: "POST", headers: { "content-type": "application/json" }, signal: init?.signal,
                     body: JSON.stringify({ groupId: config.groupId, model: config.model, protocol, protocolHeaders, stream: protocol === "gemini" ? new URL(url).searchParams.get("alt") === "sse" : Boolean(JSON.parse(init!.body as string).stream), body: JSON.parse(init!.body as string) }),
                 });
+                scheduleOfficialWalletRefresh(config.groupId);
+                return resp;
             } catch {
                 init?.signal?.throwIfAborted();
                 throw new ModelExecutionError("MODEL_UNAVAILABLE");

@@ -437,7 +437,7 @@ export function mountHaloCommercial(
         claims,
         wallet,
         officialModels,
-        officialChannelActive: officialModels.length > 0,
+        officialChannelActive: officialModels.some((m) => !m.locked_by_tier && m.has_live_channel !== false),
         spendConfirmThresholdYuan: st.spendConfirmThresholdYuan,
       },
     });
