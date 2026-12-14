@@ -419,6 +419,7 @@ export function mountHaloCommercial(
       ok: true,
       data: {
         locale: st.locale,
+        cloudApiBase: st.cloudApiBase,
         cloudReachable,
         authConfig,
         docsUrl,

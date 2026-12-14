@@ -75,7 +75,7 @@ function createGatewayProxy(ws = false) {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, import.meta.dirname, '');
   const resolvedCloudApiBase =
-    env.HALO_CLOUD_API_BASE || env.CLOUD_API_BASE || 'http://127.0.0.1:8080';
+    env.HALO_CLOUD_API_BASE || env.CLOUD_API_BASE || 'https://halo.etvec.cn';
 
   return {
   main: {

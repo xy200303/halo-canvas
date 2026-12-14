@@ -26,7 +26,7 @@ export function resolveCloudApiBase(): string {
   if (typeof __HALO_CLOUD_API_BASE__ === 'string' && __HALO_CLOUD_API_BASE__.trim()) {
     return __HALO_CLOUD_API_BASE__.trim().replace(/\/+$/, '');
   }
-  return 'http://127.0.0.1:8080';
+  return 'https://halo.etvec.cn';
 }
 
 export class SqliteCommercialStore {
@@ -42,6 +42,14 @@ export class SqliteCommercialStore {
         value TEXT NOT NULL
       );
     `);
+    const activeCloudBase = resolveCloudApiBase();
+    const prevCloudBase = this.get('last_cloud_api_base', '');
+    if (prevCloudBase !== activeCloudBase) {
+      if (prevCloudBase !== '') {
+        this.clearAuthSession();
+      }
+      this.set('last_cloud_api_base', activeCloudBase);
+    }
   }
 
   get(key: string, fallback = ''): string {
