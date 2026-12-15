@@ -55,7 +55,6 @@ type CreditPack struct {
 type Subscription struct {
 	ID                       string          `json:"id"`
 	UserID                   string          `json:"user_id"`
-	PlanID                   string          `json:"plan_id"`
 	PlanCode                 string          `json:"plan_code"`
 	TierLevel                int             `json:"tier_level"`
 	OrderID                  string          `json:"order_id,omitempty"`
@@ -71,7 +70,6 @@ type Subscription struct {
 	TotalGrantedYuan         decimal.Decimal `json:"total_granted_yuan"`
 	RebindUsedCount          int             `json:"rebind_used_count"`
 	RebindResetAt            *time.Time      `json:"rebind_reset_at"`
-	OverrideEntitlements     map[string]any  `json:"override_entitlements,omitempty"`
 	currentCycleGrantYuan    decimal.Decimal
 	currentCycleConsumedYuan decimal.Decimal
 }

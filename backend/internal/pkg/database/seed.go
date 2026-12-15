@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/config"
@@ -10,8 +11,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// SeedBaseline idempotently initializes essential bootstrap accounts (using phone as primary key),
-// the two core Casbin RBAC roles (`admin` & `user` — completely decoupled from membership plans),
+// SeedBaseline idempotently initializes essential bootstrap accounts in the unified `users` table
+// (using phone as primary key + `role_code`), the two core Casbin RBAC roles (`admin` & `user` in `sys_roles`),
 // and baseline credit wallets in PostgreSQL (`ON CONFLICT DO NOTHING`, zero destructive overwrites).
 func SeedBaseline(ctx context.Context, db *gorm.DB, cfg config.Config) error {
 	if db == nil {
@@ -19,35 +20,21 @@ func SeedBaseline(ctx context.Context, db *gorm.DB, cfg config.Config) error {
 	}
 	tx := db.WithContext(ctx)
 
+	adminPermsJSON, _ := json.Marshal(opregistry.Default.AllCodes())
+	userPermsJSON := `["client:workspace"]`
+
 	// 1. Seed the two core Casbin RBAC roles: `admin` (管理员) and `user` (普通用户)
 	if err := tx.Exec(`
-		INSERT INTO sys_roles (code, name, description, is_builtin, status)
+		INSERT INTO sys_roles (code, name, description, is_builtin, status, permissions)
 		VALUES
-			('admin', '管理员', '拥有运营管理后台与系统配置全部权限', TRUE, 'active'),
-			('user',  '普通用户', '拥有客户端工作台与创作使用权限（不含运营后台权限；会员权益由订阅独立判定）', TRUE, 'active')
+			('admin', '管理员', '拥有运营管理后台与系统配置全部权限', TRUE, 'active', $1::jsonb),
+			('user',  '普通用户', '拥有客户端工作台与创作使用权限（不含运营后台权限；会员权益由订阅独立判定）', TRUE, 'active', $2::jsonb)
 		ON CONFLICT (code) DO NOTHING
-	`).Error; err != nil {
+	`, string(adminPermsJSON), userPermsJSON).Error; err != nil {
 		return err
 	}
 
-	for _, code := range opregistry.Default.AllCodes() {
-		if err := tx.Exec(`
-			INSERT INTO sys_role_perms (role_code, perm_code)
-			VALUES ('admin', $1)
-			ON CONFLICT (role_code, perm_code) DO NOTHING
-		`, code).Error; err != nil {
-			return err
-		}
-	}
-	if err := tx.Exec(`
-		INSERT INTO sys_role_perms (role_code, perm_code)
-		VALUES ('user', 'client:workspace')
-		ON CONFLICT (role_code, perm_code) DO NOTHING
-	`).Error; err != nil {
-		return err
-	}
-
-	// 2. Seed initial admin account
+	// 2. Seed initial admin account directly in unified `users` table
 	if adminPhone := strings.TrimSpace(cfg.AdminPhone); adminPhone != "" && strings.TrimSpace(cfg.AdminPassword) != "" {
 		adminHash, err := bcrypt.GenerateFromPassword([]byte(cfg.AdminPassword), bcrypt.DefaultCost)
 		if err != nil {
@@ -58,17 +45,10 @@ func SeedBaseline(ctx context.Context, db *gorm.DB, cfg config.Config) error {
 			adminName = "系统管理员"
 		}
 		if err := tx.Exec(`
-			INSERT INTO admin_users (phone, name, password_hash, role, is_active)
-			VALUES ($1, $2, $3, 'admin', TRUE)
-			ON CONFLICT (phone) DO NOTHING
-		`, adminPhone, adminName, string(adminHash)).Error; err != nil {
-			return err
-		}
-		if err := tx.Exec(`
-			INSERT INTO sys_user_roles (user_phone, role_code)
-			VALUES ($1, 'admin')
-			ON CONFLICT (user_phone, role_code) DO NOTHING
-		`, adminPhone).Error; err != nil {
+			INSERT INTO users (phone, password_hash, nickname, preferred_locale, status, role_code)
+			VALUES ($1, $2, $3, 'zh-CN', 'active', 'admin')
+			ON CONFLICT (phone) DO UPDATE SET role_code = 'admin'
+		`, adminPhone, string(adminHash), adminName).Error; err != nil {
 			return err
 		}
 	}
@@ -84,17 +64,10 @@ func SeedBaseline(ctx context.Context, db *gorm.DB, cfg config.Config) error {
 			userName = "默认创作者"
 		}
 		if err := tx.Exec(`
-			INSERT INTO users (phone, password_hash, nickname, preferred_locale, status)
-			VALUES ($1, $2, $3, 'zh-CN', 'active')
+			INSERT INTO users (phone, password_hash, nickname, preferred_locale, status, role_code)
+			VALUES ($1, $2, $3, 'zh-CN', 'active', 'user')
 			ON CONFLICT (phone) DO NOTHING
 		`, userPhone, string(userHash), userName).Error; err != nil {
-			return err
-		}
-		if err := tx.Exec(`
-			INSERT INTO sys_user_roles (user_phone, role_code)
-			VALUES ($1, 'user')
-			ON CONFLICT (user_phone, role_code) DO NOTHING
-		`, userPhone).Error; err != nil {
 			return err
 		}
 		if err := tx.Exec(`

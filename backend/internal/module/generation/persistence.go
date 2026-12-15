@@ -14,20 +14,20 @@ import (
 type generationTaskRow struct {
 	ID               string          `gorm:"column:id;primaryKey"`
 	IdempotencyKey   string          `gorm:"column:idempotency_key"`
+	CallMode         string          `gorm:"column:call_mode"`
 	UserPhone        string          `gorm:"column:user_phone"`
 	MediaType        string          `gorm:"column:media_type"`
 	ModelKey         string          `gorm:"column:model_key"`
 	Status           string          `gorm:"column:status"`
-	RequestPayload   []byte          `gorm:"column:request_payload;type:jsonb"`
-	ResultPayload    []byte          `gorm:"column:result_payload;type:jsonb"`
-	AIGCTraceMeta    []byte          `gorm:"column:aigc_trace_meta;type:jsonb"`
+	PromptPreview    string          `gorm:"column:prompt_preview"`
+	MediaURL         string          `gorm:"column:media_url"`
+	AuxLookupID      string          `gorm:"column:aux_lookup_id"`
 	UpstreamTaskID   string          `gorm:"column:upstream_task_id"`
 	ErrorCode        string          `gorm:"column:error_code"`
 	ErrorMessage     string          `gorm:"column:error_message"`
 	EstimatedYuan    decimal.Decimal `gorm:"column:estimated_yuan;type:numeric(20,6)"`
 	ChargedYuan      decimal.Decimal `gorm:"column:charged_yuan;type:numeric(20,6)"`
 	UpstreamCostYuan decimal.Decimal `gorm:"column:upstream_cost_yuan;type:numeric(20,6)"`
-	GrossProfitYuan  decimal.Decimal `gorm:"column:gross_profit_yuan;type:numeric(20,6)"`
 	ChannelID        *string         `gorm:"column:channel_id"`
 	ChannelName      string          `gorm:"column:channel_name"`
 	Protocol         string          `gorm:"column:protocol"`
@@ -45,19 +45,16 @@ type generationTaskRow struct {
 
 func (generationTaskRow) TableName() string { return "generation_tasks" }
 
+func truncatePromptPreview(raw string) string {
+	s := strings.TrimSpace(raw)
+	runes := []rune(s)
+	if len(runes) > 2000 {
+		return string(runes[:2000])
+	}
+	return s
+}
+
 func toGenerationTaskRow(t *Task) generationTaskRow {
-	reqBytes, _ := json.Marshal(t.RequestPayload)
-	if len(reqBytes) == 0 {
-		reqBytes = []byte("{}")
-	}
-	var resBytes []byte
-	if t.ResultPayload != nil {
-		resBytes, _ = json.Marshal(t.ResultPayload)
-	}
-	traceBytes, _ := json.Marshal(t.AIGCTraceMeta)
-	if len(traceBytes) == 0 {
-		traceBytes = []byte("{}")
-	}
 	attemptsBytes, _ := json.Marshal(t.RouteAttempts)
 	if len(attemptsBytes) == 0 || string(attemptsBytes) == "null" {
 		attemptsBytes = []byte("[]")
@@ -75,23 +72,35 @@ func toGenerationTaskRow(t *Task) generationTaskRow {
 	if pm == "" {
 		pm = "fixed"
 	}
+	callMode := t.CallMode
+	if callMode == "" {
+		if strings.HasPrefix(t.ID, "chat_") || strings.HasPrefix(t.ID, "call_") {
+			callMode = "sync"
+		} else {
+			callMode = "async"
+		}
+	}
+	mediaURL := ""
+	if t.ResultPayload != nil {
+		mediaURL = t.ResultPayload.MediaURL
+	}
 	return generationTaskRow{
 		ID:               t.ID,
 		IdempotencyKey:   t.IdempotencyKey,
+		CallMode:         callMode,
 		UserPhone:        t.UserID,
 		MediaType:        t.MediaType,
 		ModelKey:         t.ModelKey,
 		Status:           t.Status,
-		RequestPayload:   reqBytes,
-		ResultPayload:    resBytes,
-		AIGCTraceMeta:    traceBytes,
+		PromptPreview:    truncatePromptPreview(t.RequestPayload.Prompt),
+		MediaURL:         mediaURL,
+		AuxLookupID:      t.AuxLookupID,
 		UpstreamTaskID:   t.UpstreamTaskID,
 		ErrorCode:        t.ErrorCode,
 		ErrorMessage:     t.ErrorMessage,
 		EstimatedYuan:    t.EstimatedYuan,
 		ChargedYuan:      t.ChargedYuan,
 		UpstreamCostYuan: t.UpstreamCostYuan,
-		GrossProfitYuan:  t.GrossProfitYuan,
 		ChannelID:        chPtr,
 		ChannelName:      t.ChannelName,
 		Protocol:         t.Protocol,
@@ -109,26 +118,43 @@ func toGenerationTaskRow(t *Task) generationTaskRow {
 }
 
 func fromGenerationTaskRow(r generationTaskRow) *Task {
-	var req modelgw.UnifiedGenRequest
-	_ = json.Unmarshal(r.RequestPayload, &req)
-	var res *modelgw.ProviderResult
-	if len(r.ResultPayload) > 0 && string(r.ResultPayload) != "null" {
-		var parsed modelgw.ProviderResult
-		if json.Unmarshal(r.ResultPayload, &parsed) == nil {
-			res = &parsed
-		}
-	}
-	var trace AIGCTraceMetadata
-	_ = json.Unmarshal(r.AIGCTraceMeta, &trace)
 	var attempts []modelgw.RouteAttempt
 	_ = json.Unmarshal(r.RouteAttempts, &attempts)
-	callMode := "async"
-	if strings.HasPrefix(r.ID, "chat_") || strings.HasPrefix(r.ID, "call_") {
-		callMode = "sync"
+	callMode := r.CallMode
+	if callMode == "" {
+		if strings.HasPrefix(r.ID, "chat_") || strings.HasPrefix(r.ID, "call_") {
+			callMode = "sync"
+		} else {
+			callMode = "async"
+		}
 	}
 	chID := ""
 	if r.ChannelID != nil {
 		chID = *r.ChannelID
+	}
+	req := modelgw.UnifiedGenRequest{
+		ModelKey:  r.ModelKey,
+		MediaType: r.MediaType,
+		Prompt:    r.PromptPreview,
+	}
+	var res *modelgw.ProviderResult
+	if r.MediaURL != "" || r.UpstreamTaskID != "" || r.PromptTokens > 0 || r.CompletionTokens > 0 {
+		res = &modelgw.ProviderResult{
+			UpstreamTaskID:   r.UpstreamTaskID,
+			MediaURL:         r.MediaURL,
+			PromptTokens:     r.PromptTokens,
+			CompletionTokens: r.CompletionTokens,
+			LatencyMs:        r.LatencyMs,
+			ChannelID:        chID,
+			ChannelName:      r.ChannelName,
+			Protocol:         r.Protocol,
+			UpstreamModelID:  r.UpstreamModelID,
+			RouteAttempts:    attempts,
+		}
+	}
+	profit := decimal.Zero
+	if r.Status == "succeeded" {
+		profit = r.ChargedYuan.Sub(r.UpstreamCostYuan).Round(6)
 	}
 	return &Task{
 		ID:               r.ID,
@@ -144,7 +170,8 @@ func fromGenerationTaskRow(r generationTaskRow) *Task {
 		Status:           r.Status,
 		RequestPayload:   req,
 		ResultPayload:    res,
-		AIGCTraceMeta:    trace,
+		AIGCTraceMeta:    buildTraceMeta(r.UserPhone, r.ID, r.CreatedAt),
+		AuxLookupID:      r.AuxLookupID,
 		UpstreamTaskID:   r.UpstreamTaskID,
 		ErrorCode:        r.ErrorCode,
 		ErrorMessage:     r.ErrorMessage,
@@ -155,7 +182,7 @@ func fromGenerationTaskRow(r generationTaskRow) *Task {
 		EstimatedYuan:    r.EstimatedYuan,
 		ChargedYuan:      r.ChargedYuan,
 		UpstreamCostYuan: r.UpstreamCostYuan,
-		GrossProfitYuan:  r.GrossProfitYuan,
+		GrossProfitYuan:  profit,
 		DiscountRate:     r.DiscountRate,
 		PricingMode:      r.PricingMode,
 		RouteAttempts:    attempts,
@@ -164,6 +191,7 @@ func fromGenerationTaskRow(r generationTaskRow) *Task {
 	}
 }
 
+// AttachDB binds direct GORM PostgreSQL persistence with zero full-table startup preload.
 func (s *Service) AttachDB(db *gorm.DB) error {
 	if db == nil {
 		return nil
@@ -171,40 +199,16 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.db = db
-
-	var rows []generationTaskRow
-	if err := db.Order("created_at DESC").Limit(5000).Find(&rows).Error; err != nil {
-		return err
-	}
-	for _, r := range rows {
-		t := fromGenerationTaskRow(r)
-		s.tasks[t.ID] = t
-		if t.IdempotencyKey != "" {
-			s.byIdem[t.UserID+":"+t.IdempotencyKey] = t.ID
-		}
-		if t.UpstreamTaskID != "" {
-			s.indexUpstreamLocked(t.UserID, t.UpstreamTaskID, t.ID)
-		}
-		if t.ResultPayload != nil && t.ResultPayload.Raw != nil {
-			if aux, ok := t.ResultPayload.Raw["aux_lookup_id"].(string); ok && aux != "" {
-				s.indexUpstreamLocked(t.UserID, aux, t.ID)
-			}
-		}
-	}
+	s.tasks = make(map[string]*Task)
+	s.byIdem = make(map[string]string)
+	s.byUpstream = make(map[string]string)
 	return nil
 }
 
-func (s *Service) persistTaskLocked(t *Task) {
+func (s *Service) persistTaskDB(t *Task) {
 	if s.db == nil || t == nil {
 		return
 	}
 	row := toGenerationTaskRow(t)
 	_ = s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
-}
-
-func (s *Service) deletePersistedTaskLocked(taskID string) {
-	if s.db == nil {
-		return
-	}
-	_ = s.db.Where("id = ?", taskID).Delete(&generationTaskRow{}).Error
 }

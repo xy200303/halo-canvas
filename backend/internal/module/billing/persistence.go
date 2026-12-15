@@ -61,7 +61,6 @@ func (creditPackRow) TableName() string { return "credit_packs" }
 type subscriptionRow struct {
 	ID                       string          `gorm:"column:id;primaryKey"`
 	UserPhone                string          `gorm:"column:user_phone"`
-	PlanID                   string          `gorm:"column:plan_id"`
 	PlanCode                 string          `gorm:"column:plan_code"`
 	TierLevel                int             `gorm:"column:tier_level"`
 	OrderID                  *string         `gorm:"column:order_id"`
@@ -79,8 +78,6 @@ type subscriptionRow struct {
 	CurrentCycleConsumedYuan decimal.Decimal `gorm:"column:current_cycle_consumed_yuan;type:numeric(20,6)"`
 	RebindUsedCount          int             `gorm:"column:rebind_used_count"`
 	RebindResetAt            *time.Time      `gorm:"column:rebind_reset_at"`
-	OverrideEntitlements     []byte          `gorm:"column:override_entitlements;type:jsonb"`
-	AutoRenew                bool            `gorm:"column:auto_renew"`
 	CreatedAt                time.Time       `gorm:"column:created_at"`
 	UpdatedAt                time.Time       `gorm:"column:updated_at"`
 }
@@ -180,9 +177,7 @@ type redeemCodeRow struct {
 	ID         string          `gorm:"column:id;primaryKey"`
 	BatchNo    string          `gorm:"column:batch_no"`
 	CodeHash   string          `gorm:"column:code_hash"`
-	CodeType   string          `gorm:"column:code_type"`
 	RewardType string          `gorm:"column:reward_type"`
-	PlanID     *string         `gorm:"column:plan_id"`
 	PlanCode   string          `gorm:"column:plan_code"`
 	GrantYuan  decimal.Decimal `gorm:"column:grant_yuan;type:numeric(20,6)"`
 	MaxUses    int             `gorm:"column:max_uses"`
@@ -207,7 +202,6 @@ func (redeemLogRow) TableName() string { return "redeem_logs" }
 type invoiceRequestRow struct {
 	ID         string          `gorm:"column:id;primaryKey"`
 	UserPhone  string          `gorm:"column:user_phone"`
-	OrderID    *string         `gorm:"column:order_id"`
 	OrderNo    string          `gorm:"column:order_no"`
 	TitleType  string          `gorm:"column:title_type"`
 	TitleName  string          `gorm:"column:title_name"`
@@ -265,11 +259,9 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 	if err := db.Order("sort_order ASC").Find(&pRows).Error; err != nil {
 		return err
 	}
-	planByID := make(map[string]*Plan)
 	if len(pRows) == 0 {
 		for _, p := range s.plans {
 			s.persistPlanWithTxLocked(db, p)
-			planByID[p.ID] = p
 		}
 	} else {
 		s.plans = make(map[string]*Plan, len(pRows))
@@ -304,7 +296,6 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 				IsActive:         r.IsActive,
 			}
 			s.plans[pl.Code] = pl
-			planByID[pl.ID] = pl
 		}
 	}
 
@@ -365,24 +356,11 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 	s.allSubs = make([]*Subscription, 0, len(subRows))
 	s.activeSubs = make(map[string]*Subscription)
 	for _, r := range subRows {
-		pCode := r.PlanCode
-		tier := r.TierLevel
-		if pCode == "" {
-			if pl, ok := planByID[r.PlanID]; ok {
-				pCode = pl.Code
-				tier = pl.TierLevel
-			}
-		}
-		var ov map[string]any
-		if len(r.OverrideEntitlements) > 0 {
-			_ = json.Unmarshal(r.OverrideEntitlements, &ov)
-		}
 		sub := &Subscription{
 			ID:                       r.ID,
 			UserID:                   r.UserPhone,
-			PlanID:                   r.PlanID,
-			PlanCode:                 pCode,
-			TierLevel:                tier,
+			PlanCode:                 r.PlanCode,
+			TierLevel:                r.TierLevel,
 			OrderID:                  valStr(r.OrderID),
 			PaidAmountYuan:           r.PaidAmountYuan,
 			Source:                   r.Source,
@@ -396,7 +374,6 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 			TotalGrantedYuan:         r.TotalGrantedYuan,
 			RebindUsedCount:          r.RebindUsedCount,
 			RebindResetAt:            r.RebindResetAt,
-			OverrideEntitlements:     ov,
 			currentCycleGrantYuan:    r.CurrentCycleGrantYuan,
 			currentCycleConsumedYuan: r.CurrentCycleConsumedYuan,
 		}
@@ -411,7 +388,6 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 	if err := db.Order("created_at ASC").Find(&ordRows).Error; err != nil {
 		return err
 	}
-	orderNoByID := make(map[string]string, len(ordRows))
 	for _, r := range ordRows {
 		ord := &Order{
 			ID:           r.ID,
@@ -436,7 +412,6 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 			CreatedAt:    r.CreatedAt,
 		}
 		s.orders[ord.OrderNo] = ord
-		orderNoByID[ord.ID] = ord.OrderNo
 	}
 
 	// 6. Holds
@@ -457,36 +432,14 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		}
 	}
 
-	// 7. Ledger
-	var lRows []creditLedgerRow
-	if err := db.Order("id ASC").Find(&lRows).Error; err != nil {
-		return err
-	}
-	s.ledger = make([]LedgerEntry, 0, len(lRows))
-	for _, r := range lRows {
-		before := r.BalanceBeforeYuan
-		if before.IsZero() && !r.BalanceAfterYuan.Sub(r.DeltaYuan).IsZero() {
-			before = r.BalanceAfterYuan.Sub(r.DeltaYuan).Round(6)
-		}
-		s.ledger = append(s.ledger, LedgerEntry{
-			ID:                r.ID,
-			UserID:            r.UserPhone,
-			IdempotencyKey:    r.IdempotencyKey,
-			TxType:            r.TxType,
-			BalanceBeforeYuan: before,
-			DeltaYuan:         r.DeltaYuan,
-			BalanceAfterYuan:  r.BalanceAfterYuan,
-			RefType:           r.RefType,
-			RefID:             r.RefID,
-			Remark:            r.Remark,
-			CreatedAt:         r.CreatedAt,
-		})
-		if r.TxType == "SIGNUP_WELCOME" || strings.HasPrefix(r.IdempotencyKey, "welcome:") {
-			s.welcomeIssued[r.UserPhone] = true
-		}
-		if r.ID >= s.nextLedger {
-			s.nextLedger = r.ID + 1
-		}
+	// 7. Ledger: zero startup full-table preload; query only distinct welcome-issued phones
+	var welcomePhones []string
+	_ = db.Model(&creditLedgerRow{}).
+		Where("tx_type = ? OR idempotency_key LIKE ?", "SIGNUP_WELCOME", "welcome:%").
+		Distinct("user_phone").
+		Pluck("user_phone", &welcomePhones).Error
+	for _, ph := range welcomePhones {
+		s.welcomeIssued[ph] = true
 	}
 
 	// 8. Devices & trial claims
@@ -525,12 +478,6 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 			usedMap[rl.RedeemCodeID][rl.UserPhone] = true
 		}
 		for _, r := range rcRows {
-			pCode := r.PlanCode
-			if pCode == "" && r.PlanID != nil {
-				if pl, ok := planByID[*r.PlanID]; ok {
-					pCode = pl.Code
-				}
-			}
 			ub := usedMap[r.ID]
 			if ub == nil {
 				ub = make(map[string]bool)
@@ -540,7 +487,7 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 				BatchNo:    r.BatchNo,
 				CodeHash:   r.CodeHash,
 				RewardType: r.RewardType,
-				PlanCode:   pCode,
+				PlanCode:   r.PlanCode,
 				GrantYuan:  r.GrantYuan,
 				MaxUses:    r.MaxUses,
 				UsedBy:     ub,
@@ -554,14 +501,10 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 	var invRows []invoiceRequestRow
 	if err := db.Order("created_at ASC").Find(&invRows).Error; err == nil {
 		for _, r := range invRows {
-			oNo := r.OrderNo
-			if oNo == "" && r.OrderID != nil {
-				oNo = orderNoByID[*r.OrderID]
-			}
 			s.invoices[r.ID] = &InvoiceRequest{
 				ID:         r.ID,
 				UserPhone:  r.UserPhone,
-				OrderNo:    oNo,
+				OrderNo:    r.OrderNo,
 				TitleType:  r.TitleType,
 				TitleName:  r.TitleName,
 				TaxNo:      r.TaxNo,
@@ -611,10 +554,13 @@ func (s *Service) withUserWalletTx(userPhone string, fn func(tx *gorm.DB) error)
 	if s.db == nil {
 		return fn(nil)
 	}
-	ledgerMark := len(s.ledger)
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
 		s.activeTx = tx
-		defer func() { s.activeTx = nil }()
+		s.txPendingLedger = nil
+		defer func() {
+			s.activeTx = nil
+			s.txPendingLedger = nil
+		}()
 
 		if userPhone != "" {
 			if _, lockErr := s.lockUserWalletInTx(tx, userPhone, s.nowFn()); lockErr != nil {
@@ -631,17 +577,52 @@ func (s *Service) withUserWalletTx(userPhone string, fn func(tx *gorm.DB) error)
 				}
 			}
 		}
-		for i := ledgerMark; i < len(s.ledger); i++ {
-			if pErr := s.persistLedgerEntryWithTxLocked(tx, &s.ledger[i]); pErr != nil {
+		for i := range s.txPendingLedger {
+			if pErr := s.persistLedgerEntryWithTxLocked(tx, &s.txPendingLedger[i]); pErr != nil {
 				return pErr
 			}
 		}
 		return nil
 	})
-	if err != nil && len(s.ledger) > ledgerMark {
-		s.ledger = s.ledger[:ledgerMark]
+}
+
+func (s *Service) queryLedgerDBLocked(userPhone string, limit int) []LedgerEntry {
+	conn := s.txOrDB(nil)
+	if conn == nil {
+		return nil
 	}
-	return err
+	q := conn.Model(&creditLedgerRow{}).Order("id DESC")
+	if userPhone != "" {
+		q = q.Where("user_phone = ?", userPhone)
+	}
+	if limit > 0 {
+		q = q.Limit(limit)
+	}
+	var rows []creditLedgerRow
+	if err := q.Find(&rows).Error; err != nil {
+		return []LedgerEntry{}
+	}
+	out := make([]LedgerEntry, 0, len(rows))
+	for _, r := range rows {
+		before := r.BalanceBeforeYuan
+		if before.IsZero() && !r.BalanceAfterYuan.Sub(r.DeltaYuan).IsZero() {
+			before = r.BalanceAfterYuan.Sub(r.DeltaYuan).Round(6)
+		}
+		out = append(out, LedgerEntry{
+			ID:                r.ID,
+			UserID:            r.UserPhone,
+			IdempotencyKey:    r.IdempotencyKey,
+			TxType:            r.TxType,
+			BalanceBeforeYuan: before,
+			DeltaYuan:         r.DeltaYuan,
+			BalanceAfterYuan:  r.BalanceAfterYuan,
+			RefType:           r.RefType,
+			RefID:             r.RefID,
+			Remark:            r.Remark,
+			CreatedAt:         r.CreatedAt,
+		})
+	}
+	return out
 }
 
 func (s *Service) txOrDB(tx *gorm.DB) *gorm.DB {
@@ -761,15 +742,9 @@ func (s *Service) persistSubscriptionWithTxLocked(tx *gorm.DB, sub *Subscription
 	if created.IsZero() {
 		created = now
 	}
-	planID := sub.PlanID
-	if pl, ok := s.plans[sub.PlanCode]; ok && pl.ID != "" {
-		planID = pl.ID
-		sub.PlanID = planID
-	}
 	row := subscriptionRow{
 		ID:                       sub.ID,
 		UserPhone:                sub.UserID,
-		PlanID:                   planID,
 		PlanCode:                 sub.PlanCode,
 		TierLevel:                sub.TierLevel,
 		OrderID:                  optStr(sub.OrderID),
@@ -787,8 +762,6 @@ func (s *Service) persistSubscriptionWithTxLocked(tx *gorm.DB, sub *Subscription
 		CurrentCycleConsumedYuan: sub.currentCycleConsumedYuan,
 		RebindUsedCount:          sub.RebindUsedCount,
 		RebindResetAt:            sub.RebindResetAt,
-		OverrideEntitlements:     jsonBytesOr(sub.OverrideEntitlements, "{}"),
-		AutoRenew:                false,
 		CreatedAt:                created,
 		UpdatedAt:                now,
 	}
@@ -932,20 +905,11 @@ func (s *Service) persistRedeemCodeWithTxLocked(tx *gorm.DB, rec *redeemRecord) 
 	if conn == nil || rec == nil {
 		return
 	}
-	var planIDPtr *string
-	if rec.PlanCode != "" {
-		if pl, ok := s.plans[rec.PlanCode]; ok && pl.ID != "" {
-			pid := pl.ID
-			planIDPtr = &pid
-		}
-	}
 	row := redeemCodeRow{
 		ID:         rec.ID,
 		BatchNo:    rec.BatchNo,
 		CodeHash:   rec.CodeHash,
-		CodeType:   "single",
 		RewardType: rec.RewardType,
-		PlanID:     planIDPtr,
 		PlanCode:   rec.PlanCode,
 		GrantYuan:  rec.GrantYuan,
 		MaxUses:    rec.MaxUses,
@@ -978,15 +942,9 @@ func (s *Service) persistInvoiceLocked(inv *InvoiceRequest) {
 	if conn == nil || inv == nil {
 		return
 	}
-	var ordIDPtr *string
-	if ord, ok := s.orders[inv.OrderNo]; ok && ord.ID != "" {
-		oid := ord.ID
-		ordIDPtr = &oid
-	}
 	row := invoiceRequestRow{
 		ID:         inv.ID,
 		UserPhone:  inv.UserPhone,
-		OrderID:    ordIDPtr,
 		OrderNo:    inv.OrderNo,
 		TitleType:  inv.TitleType,
 		TitleName:  inv.TitleName,

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -67,49 +66,20 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 	defer s.mu.Unlock()
 	s.db = db
 
-	// 1. Load system settings from sys_configs
-	var cfgRows []sysConfigRow
-	if err := db.Find(&cfgRows).Error; err != nil {
-		return err
-	}
-	var hasFullSettingsJSON bool
-	for _, r := range cfgRows {
-		switch r.Key {
-		case sysSettingsConfigKey:
-			var parsed SystemSettings
-			if json.Unmarshal([]byte(r.ValueText), &parsed) == nil && parsed.UploadMode != "" {
-				s.settings = parsed
-				hasFullSettingsJSON = true
-			}
-		case "new_user_welcome_yuan":
-			if !hasFullSettingsJSON {
-				if d, err := decimal.NewFromString(r.ValueText); err == nil && !d.IsNegative() {
-					s.settings.NewUserWelcomeYuan = d
-				}
-			}
-		case "default_trial_yuan":
-			if !hasFullSettingsJSON {
-				if d, err := decimal.NewFromString(r.ValueText); err == nil && !d.IsNegative() {
-					s.settings.DefaultTrialYuan = d
-				}
-			}
-		case "billing_display_mode":
-			if !hasFullSettingsJSON && (r.ValueText == "credits" || r.ValueText == "cny") {
-				s.settings.BillingDisplayMode = r.ValueText
-			}
-		case "credits_per_yuan":
-			if !hasFullSettingsJSON {
-				if d, err := decimal.NewFromString(r.ValueText); err == nil && d.IsPositive() {
-					s.settings.CreditsPerYuan = d
-				}
-			}
+	// 1. Load authoritative single-key system settings (`sys.system_settings_json`) without preserving static `.env` uploadMode
+	envUploadMode := s.settings.UploadMode
+	var cfgRow sysConfigRow
+	if err := db.Where("key = ?", sysSettingsConfigKey).First(&cfgRow).Error; err == nil {
+		var parsed SystemSettings
+		if json.Unmarshal([]byte(cfgRow.ValueText), &parsed) == nil {
+			parsed.UploadMode = envUploadMode
+			s.settings = parsed
 		}
-	}
-	if !hasFullSettingsJSON {
+	} else {
 		s.persistSettingsLocked()
 	}
 
-	// 2. Load data dictionaries
+	// 2. Load data dictionaries (small hot config table)
 	var dtRows []dictTypeRow
 	if err := db.Order("sort_order ASC").Find(&dtRows).Error; err == nil && len(dtRows) > 0 {
 		s.dictTypes = make(map[string]*DictType, len(dtRows))
@@ -144,30 +114,7 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		}
 	}
 
-	// 3. Load recent audit logs
-	var auditRows []auditLogRow
-	if err := db.Order("id ASC").Limit(1000).Find(&auditRows).Error; err == nil && len(auditRows) > 0 {
-		s.audits = make([]AuditLog, 0, len(auditRows))
-		for _, r := range auditRows {
-			var det map[string]any
-			if len(r.Detail) > 0 {
-				_ = json.Unmarshal(r.Detail, &det)
-			}
-			s.audits = append(s.audits, AuditLog{
-				ID:         r.ID,
-				AdminID:    r.AdminPhone,
-				Action:     r.Action,
-				TargetType: r.TargetType,
-				TargetID:   r.TargetID,
-				Detail:     det,
-				IP:         r.IP,
-				CreatedAt:  r.CreatedAt,
-			})
-			if r.ID >= s.nextID {
-				s.nextID = r.ID + 1
-			}
-		}
-	}
+	// Note: `admin_audit_logs` is queried directly from PostgreSQL on demand (zero startup memory preload).
 	return nil
 }
 
@@ -175,27 +122,22 @@ func (s *Service) persistSettingsLocked() {
 	if s.db == nil {
 		return
 	}
-	now := time.Now()
 	raw, err := json.Marshal(s.settings)
 	if err != nil {
 		return
 	}
-	rows := []sysConfigRow{
-		{Key: sysSettingsConfigKey, ValueText: string(raw), Description: "Serialized admin system settings", UpdatedAt: now},
-		{Key: "new_user_welcome_yuan", ValueText: s.settings.NewUserWelcomeYuan.StringFixed(2), Description: "Welcome balance (CNY)", UpdatedAt: now},
-		{Key: "default_trial_yuan", ValueText: s.settings.DefaultTrialYuan.StringFixed(2), Description: "Trial balance (CNY)", UpdatedAt: now},
-		{Key: "billing_display_mode", ValueText: s.settings.BillingDisplayMode, Description: "Client billing display mode", UpdatedAt: now},
-		{Key: "credits_per_yuan", ValueText: s.settings.CreditsPerYuan.String(), Description: "Credits per CNY ratio", UpdatedAt: now},
+	row := sysConfigRow{
+		Key:         sysSettingsConfigKey,
+		ValueText:   string(raw),
+		Description: "Dynamic business system settings",
+		UpdatedAt:   time.Now(),
 	}
-	for _, r := range rows {
-		row := r
-		_ = s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
-	}
+	_ = s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
 }
 
-func (s *Service) persistAuditLocked(entry *AuditLog) {
+func (s *Service) insertAuditDB(entry *AuditLog) bool {
 	if s.db == nil || entry == nil {
-		return
+		return false
 	}
 	detBytes := []byte("{}")
 	if entry.Detail != nil {
@@ -212,12 +154,36 @@ func (s *Service) persistAuditLocked(entry *AuditLog) {
 		IP:         entry.IP,
 		CreatedAt:  entry.CreatedAt,
 	}
-	if err := s.db.Create(&row).Error; err == nil && row.ID > 0 {
+	if err := s.db.Create(&row).Error; err == nil {
 		entry.ID = row.ID
-		if row.ID >= s.nextID {
-			s.nextID = row.ID + 1
-		}
+		return true
 	}
+	return false
+}
+
+func (s *Service) queryAuditLogsDB(limit int) ([]AuditLog, error) {
+	var rows []auditLogRow
+	if err := s.db.Order("id DESC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]AuditLog, 0, len(rows))
+	for _, r := range rows {
+		var det map[string]any
+		if len(r.Detail) > 0 {
+			_ = json.Unmarshal(r.Detail, &det)
+		}
+		out = append(out, AuditLog{
+			ID:         r.ID,
+			AdminID:    r.AdminPhone,
+			Action:     r.Action,
+			TargetType: r.TargetType,
+			TargetID:   r.TargetID,
+			Detail:     det,
+			IP:         r.IP,
+			CreatedAt:  r.CreatedAt,
+		})
+	}
+	return out, nil
 }
 
 func (s *Service) persistDictTypeLocked(dt *DictType) {

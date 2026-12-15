@@ -36,11 +36,8 @@ type modelCatalogRow struct {
 	ID                      string           `gorm:"column:id;primaryKey"`
 	ModelKey                string           `gorm:"column:model_key"`
 	DisplayName             string           `gorm:"column:display_name"`
-	DisplayNameI18n         []byte           `gorm:"column:display_name_i18n;type:jsonb"`
 	MediaType               string           `gorm:"column:media_type"`
 	MinTierLevel            int              `gorm:"column:min_tier_level"`
-	AllowedPlanCodes        []byte           `gorm:"column:allowed_plan_codes;type:jsonb"`
-	Capabilities            []byte           `gorm:"column:capabilities;type:jsonb"`
 	PricingRule             []byte           `gorm:"column:pricing_rule;type:jsonb"`
 	FollowDefaultMultiplier bool             `gorm:"column:follow_default_multiplier"`
 	CustomMultiplier        *decimal.Decimal `gorm:"column:custom_multiplier;type:numeric(10,4)"`
@@ -159,23 +156,16 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		_ = database.ClaimSeedOnce(db, "model_catalog")
 		s.models = make(map[string]*ModelCatalogItem, len(mcRows))
 		for _, r := range mcRows {
-			var nameI18n map[string]string
-			var allowed []string
-			var caps ModelCapabilities
 			var rule PricingRule
-			_ = json.Unmarshal(r.DisplayNameI18n, &nameI18n)
-			_ = json.Unmarshal(r.AllowedPlanCodes, &allowed)
-			_ = json.Unmarshal(r.Capabilities, &caps)
 			_ = json.Unmarshal(r.PricingRule, &rule)
 			s.models[r.ModelKey] = &ModelCatalogItem{
 				ID:                      r.ID,
 				ModelKey:                r.ModelKey,
 				DisplayName:             r.DisplayName,
-				DisplayNameI18n:         nameI18n,
+				DisplayNameI18n:         map[string]string{"zh-CN": r.DisplayName},
 				MediaType:               NormalizeModality(r.MediaType),
 				MinTierLevel:            r.MinTierLevel,
-				AllowedPlanCodes:        allowed,
-				Capabilities:            caps,
+				AllowedPlanCodes:        []string{},
 				PricingRule:             rule,
 				FollowDefaultMultiplier: r.FollowDefaultMultiplier,
 				CustomMultiplier:        r.CustomMultiplier,
@@ -254,11 +244,8 @@ func (s *Service) persistModelLocked(item *ModelCatalogItem) {
 		ID:                      item.ID,
 		ModelKey:                item.ModelKey,
 		DisplayName:             item.DisplayName,
-		DisplayNameI18n:         toJSONB(item.DisplayNameI18n, "{}"),
 		MediaType:               NormalizeModality(item.MediaType),
 		MinTierLevel:            item.MinTierLevel,
-		AllowedPlanCodes:        toJSONB(item.AllowedPlanCodes, "[]"),
-		Capabilities:            toJSONB(item.Capabilities, "{}"),
 		PricingRule:             toJSONB(item.PricingRule, "{}"),
 		FollowDefaultMultiplier: item.FollowDefaultMultiplier,
 		CustomMultiplier:        item.CustomMultiplier,
@@ -272,8 +259,7 @@ func (s *Service) persistModelLocked(item *ModelCatalogItem) {
 	_ = s.db.Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "model_key"}},
 		DoUpdates: clause.AssignmentColumns([]string{
-			"display_name", "display_name_i18n", "media_type",
-			"min_tier_level", "allowed_plan_codes", "capabilities",
+			"display_name", "media_type", "min_tier_level",
 			"pricing_rule", "follow_default_multiplier", "custom_multiplier",
 			"price_sync_source", "price_updated_at", "sort_order", "is_active", "updated_at",
 		}),

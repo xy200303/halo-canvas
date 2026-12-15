@@ -39,7 +39,7 @@ type Service struct {
 	mu        sync.RWMutex
 	db        *gorm.DB
 	storage   *storage.Registry
-	snapshots map[string]map[string]*CloudProjectSnapshot
+	snapshots map[string]map[string]*CloudProjectSnapshot // used only when s.db == nil (in-memory unit tests)
 }
 
 func NewService(reg *storage.Registry) *Service {
@@ -77,6 +77,39 @@ func (s *Service) SaveProjectSnapshot(_ context.Context, userPhone string, snap 
 	drv := s.storage.Default()
 	objKey := storage.BuildASCIIObjectKey("canvas_json", userPhone, snap.ID, "snapshot.json")
 
+	if s.db != nil {
+		var existingOtherBytes int64
+		_ = s.db.Model(&cloudProjectRow{}).
+			Where("user_phone = ? AND id <> ? AND deleted_at IS NULL", userPhone, snap.ID).
+			Select("COALESCE(SUM(size_bytes), 0)").
+			Scan(&existingOtherBytes).Error
+		if existingOtherBytes+snap.SizeBytes > limitBytes {
+			return nil, errs.New(errs.CodeSnapshotQuotaExceeded, http.StatusBadRequest, map[string]string{
+				"max_mb": strconv.Itoa(quotaMB),
+			})
+		}
+		if len(rawGraph) > 0 {
+			if err := drv.Put(objKey, "application/json", bytes.NewReader(rawGraph)); err != nil {
+				return nil, err
+			}
+		}
+		snap.UserPhone = userPhone
+		snap.Storage = drv.Name()
+		snap.SnapshotKey = objKey
+		snap.UpdatedAt = time.Now()
+		var prev cloudProjectRow
+		if err := s.db.Where("id = ? AND user_phone = ?", snap.ID, userPhone).First(&prev).Error; err == nil {
+			snap.Version = prev.Version + 1
+		} else if snap.Version <= 0 {
+			snap.Version = 1
+		}
+		if err := s.persistSnapshotDB(&snap); err != nil {
+			return nil, err
+		}
+		cp := snap
+		return &cp, nil
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var existingOtherBytes int64
@@ -108,11 +141,24 @@ func (s *Service) SaveProjectSnapshot(_ context.Context, userPhone string, snap 
 	}
 	cp := snap
 	s.snapshots[userPhone][snap.ID] = &cp
-	s.persistSnapshotLocked(&cp)
 	return &cp, nil
 }
 
 func (s *Service) ListProjectSnapshots(_ context.Context, userPhone string) ([]CloudProjectSnapshot, error) {
+	if s.db != nil {
+		var rows []cloudProjectRow
+		if err := s.db.Where("user_phone = ? AND deleted_at IS NULL", userPhone).
+			Order("updated_at DESC").
+			Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		out := make([]CloudProjectSnapshot, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, fromCloudProjectRow(r))
+		}
+		return out, nil
+	}
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]CloudProjectSnapshot, 0)
@@ -125,13 +171,33 @@ func (s *Service) ListProjectSnapshots(_ context.Context, userPhone string) ([]C
 }
 
 func (s *Service) GetProjectSnapshot(_ context.Context, userPhone, projectID string) (*CloudProjectSnapshot, error) {
+	pid := strings.TrimSpace(projectID)
+	if s.db != nil {
+		var row cloudProjectRow
+		if err := s.db.Where("id = ? AND user_phone = ? AND deleted_at IS NULL", pid, userPhone).First(&row).Error; err != nil {
+			return nil, errs.NotFound()
+		}
+		cp := fromCloudProjectRow(row)
+		if cp.SnapshotKey != "" {
+			if drv, err := s.storage.For(cp.Storage); err == nil {
+				if raw, rErr := drv.Read(cp.SnapshotKey); rErr == nil && len(raw) > 0 {
+					var parsed map[string]any
+					if json.Unmarshal(raw, &parsed) == nil {
+						cp.GraphJSON = parsed
+					}
+				}
+			}
+		}
+		return &cp, nil
+	}
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	userMap := s.snapshots[userPhone]
 	if userMap == nil {
 		return nil, errs.NotFound()
 	}
-	snap, ok := userMap[strings.TrimSpace(projectID)]
+	snap, ok := userMap[pid]
 	if !ok {
 		return nil, errs.NotFound()
 	}
@@ -150,13 +216,30 @@ func (s *Service) GetProjectSnapshot(_ context.Context, userPhone, projectID str
 }
 
 func (s *Service) DeleteProjectSnapshot(_ context.Context, userPhone, projectID string) error {
+	pid := strings.TrimSpace(projectID)
+	if s.db != nil {
+		var row cloudProjectRow
+		if err := s.db.Where("id = ? AND user_phone = ? AND deleted_at IS NULL", pid, userPhone).First(&row).Error; err != nil {
+			return errs.NotFound()
+		}
+		if row.SnapshotKey != "" {
+			if drv, err := s.storage.For(row.Storage); err == nil {
+				_ = drv.Delete(row.SnapshotKey)
+			}
+		}
+		now := time.Now()
+		return s.db.Model(&cloudProjectRow{}).
+			Where("id = ? AND user_phone = ?", pid, userPhone).
+			Update("deleted_at", &now).Error
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	userMap := s.snapshots[userPhone]
 	if userMap == nil {
 		return errs.NotFound()
 	}
-	snap, ok := userMap[strings.TrimSpace(projectID)]
+	snap, ok := userMap[pid]
 	if !ok {
 		return errs.NotFound()
 	}
@@ -165,7 +248,6 @@ func (s *Service) DeleteProjectSnapshot(_ context.Context, userPhone, projectID 
 			_ = drv.Delete(snap.SnapshotKey)
 		}
 	}
-	s.softDeleteSnapshotLocked(userPhone, strings.TrimSpace(projectID))
-	delete(userMap, strings.TrimSpace(projectID))
+	delete(userMap, pid)
 	return nil
 }

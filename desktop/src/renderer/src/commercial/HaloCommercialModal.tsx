@@ -701,14 +701,14 @@ export function HaloCommercialModal() {
                         <div className="rounded-xl border border-border/70 p-5">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-sm font-semibold">
-                              {locale === 'en-US' ? 'Pool Slots & Cloud Sync' : '并发配额与云端同步'}
+                              {locale === 'en-US' ? 'Concurrency & Cloud Sync' : '并发配额与云端同步'}
                             </span>
                             <span className="text-xs font-medium tabular-nums text-muted-foreground">
                               {`${entitlements.cloud_sync_mb} MB`}
                             </span>
                           </div>
                           <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                            {`账号池上限：Muse ${entitlements.max_byok_muse_slots} 席 · 豆包 ${entitlements.max_byok_doubao_slots} 席 · 最大并发 ${entitlements.max_concurrency} 路；支持画布轻量拓扑 JSON 与缩略图云备份。`}
+                            {`最大并发 ${entitlements.max_concurrency} 路 · 设备授权 ${entitlements.max_devices} 台；支持画布轻量拓扑 JSON 与缩略图云备份。`}
                           </p>
                         </div>
                       </div>

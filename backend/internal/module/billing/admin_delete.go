@@ -25,12 +25,12 @@ func (s *Service) DeletePlan(_ context.Context, code string) error {
 		return errs.NotFound()
 	}
 	for _, sub := range s.allSubs {
-		if sub != nil && (sub.PlanCode == pl.Code || (pl.ID != "" && sub.PlanID == pl.ID)) {
+		if sub != nil && sub.PlanCode == pl.Code {
 			return errs.Conflict(errs.CodeResourceInUse, nil)
 		}
 	}
 	for _, sub := range s.activeSubs {
-		if sub != nil && (sub.PlanCode == pl.Code || (pl.ID != "" && sub.PlanID == pl.ID)) {
+		if sub != nil && sub.PlanCode == pl.Code {
 			return errs.Conflict(errs.CodeResourceInUse, nil)
 		}
 	}
@@ -39,12 +39,14 @@ func (s *Service) DeletePlan(_ context.Context, code string) error {
 			return errs.Conflict(errs.CodeResourceInUse, nil)
 		}
 	}
+	for _, rec := range s.redeems {
+		if rec != nil && rec.IsActive && rec.PlanCode == pl.Code {
+			return errs.Conflict(errs.CodeResourceInUse, nil)
+		}
+	}
 
 	delete(s.plans, code)
 	if conn := s.txOrDB(nil); conn != nil {
-		if pl.ID != "" {
-			_ = conn.Table("redeem_codes").Where("plan_id = ?", pl.ID).Update("plan_id", nil).Error
-		}
 		_ = conn.Where("code = ?", code).Delete(&planRow{}).Error
 	}
 	return nil
@@ -129,7 +131,6 @@ func (s *Service) DeleteSubscriptionAdmin(_ context.Context, id string) error {
 	if conn := s.txOrDB(nil); conn != nil {
 		_ = conn.Table("subscriptions").Where("upgraded_to_id = ?", id).Update("upgraded_to_id", nil).Error
 		_ = conn.Table("credit_holds").Where("source_subscription_id = ?", id).Update("source_subscription_id", nil).Error
-		_ = conn.Table("device_rebind_logs").Where("subscription_id = ?", id).Update("subscription_id", nil).Error
 		_ = conn.Where("id = ?", id).Delete(&subscriptionRow{}).Error
 	}
 	return nil
@@ -161,9 +162,6 @@ func (s *Service) DeleteOrderAdmin(_ context.Context, orderNo string) error {
 
 	delete(s.orders, orderNo)
 	if conn := s.txOrDB(nil); conn != nil {
-		if ord.ID != "" {
-			_ = conn.Table("invoice_requests").Where("order_id = ?", ord.ID).Update("order_id", nil).Error
-		}
 		_ = conn.Where("order_no = ?", orderNo).Delete(&orderRow{}).Error
 	}
 	return nil
@@ -260,9 +258,6 @@ func (s *Service) PurgeUnpaidUserBilling(_ context.Context, userID string) {
 		}
 		delete(s.orders, orderNo)
 		if conn != nil {
-			if ord.ID != "" {
-				_ = conn.Table("invoice_requests").Where("order_id = ?", ord.ID).Update("order_id", nil).Error
-			}
 			_ = conn.Where("order_no = ?", orderNo).Delete(&orderRow{}).Error
 		}
 	}
@@ -297,7 +292,6 @@ func (s *Service) PurgeUnpaidUserBilling(_ context.Context, userID string) {
 		if conn != nil && rid != "" {
 			_ = conn.Table("subscriptions").Where("upgraded_to_id = ?", rid).Update("upgraded_to_id", nil).Error
 			_ = conn.Table("credit_holds").Where("source_subscription_id = ?", rid).Update("source_subscription_id", nil).Error
-			_ = conn.Table("device_rebind_logs").Where("subscription_id = ?", rid).Update("subscription_id", nil).Error
 			_ = conn.Where("id = ?", rid).Delete(&subscriptionRow{}).Error
 		}
 	}

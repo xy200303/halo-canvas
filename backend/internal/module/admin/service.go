@@ -140,15 +140,37 @@ func (s *Service) GetDashboardSummary(ctx context.Context) (*DashboardSummary, e
 	consumedYuan := decimal.Zero
 	upstreamCostYuan := decimal.Zero
 	succeededCount := 0
+	type provAgg struct {
+		total   int
+		failed  int
+		latSum  int64
+	}
+	byProv := make(map[string]*provAgg)
 	for _, t := range tasks {
 		if t.Status == "succeeded" {
 			succeededCount++
 			consumedYuan = consumedYuan.Add(t.ChargedYuan)
 			upstreamCostYuan = upstreamCostYuan.Add(t.UpstreamCostYuan)
 		}
+		provKey := strings.TrimSpace(t.Protocol)
+		if provKey == "" {
+			provKey = strings.TrimSpace(t.ModelKey)
+		}
+		if provKey != "" {
+			ag := byProv[provKey]
+			if ag == nil {
+				ag = &provAgg{}
+				byProv[provKey] = ag
+			}
+			ag.total++
+			if t.Status == "failed" {
+				ag.failed++
+			}
+			ag.latSum += int64(t.LatencyMs)
+		}
 	}
 
-	marginStr := "72.50"
+	marginStr := "0.00"
 	if consumedYuan.GreaterThan(decimal.Zero) {
 		margin := consumedYuan.Sub(upstreamCostYuan).Div(consumedYuan).Mul(decimal.NewFromInt(100))
 		marginStr = margin.StringFixed(2)
@@ -162,6 +184,26 @@ func (s *Service) GetDashboardSummary(ctx context.Context) (*DashboardSummary, e
 		successRateStr = sr.StringFixed(2)
 	}
 
+	healthList := make([]ProviderHealth, 0, len(byProv))
+	for code, ag := range byProv {
+		avgLat := 0
+		errPct := decimal.Zero
+		if ag.total > 0 {
+			avgLat = int(ag.latSum / int64(ag.total))
+			errPct = decimal.NewFromInt(int64(ag.failed)).Div(decimal.NewFromInt(int64(ag.total))).Mul(decimal.NewFromInt(100))
+		}
+		st := "healthy"
+		if errPct.GreaterThan(decimal.NewFromInt(20)) {
+			st = "degraded"
+		}
+		healthList = append(healthList, ProviderHealth{
+			ProviderCode: code,
+			AvgLatencyMs: avgLat,
+			ErrorRatePct: errPct.StringFixed(2),
+			Status:       st,
+		})
+	}
+
 	return &DashboardSummary{
 		TotalRevenueYuan:        revenueYuan.Round(2),
 		ActivePaidSubscribers:   activePaid,
@@ -170,20 +212,12 @@ func (s *Service) GetDashboardSummary(ctx context.Context) (*DashboardSummary, e
 		EstimatedGrossMarginPct: marginStr,
 		TotalGenerationTasks:    len(tasks),
 		TaskSuccessRatePct:      successRateStr,
-		ProviderHealth: []ProviderHealth{
-			{ProviderCode: "volc_seedance", AvgLatencyMs: 14200, ErrorRatePct: "0.40", Status: "healthy"},
-			{ProviderCode: "kling_video", AvgLatencyMs: 18500, ErrorRatePct: "0.85", Status: "healthy"},
-			{ProviderCode: "flux_image", AvgLatencyMs: 3100, ErrorRatePct: "0.15", Status: "healthy"},
-			{ProviderCode: "minimax_tts", AvgLatencyMs: 920, ErrorRatePct: "0.10", Status: "healthy"},
-		},
+		ProviderHealth:          healthList,
 	}, nil
 }
 
 func (s *Service) RecordAudit(adminID, action, targetType, targetID, ip string, detail map[string]any) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	entry := AuditLog{
-		ID:         s.nextID,
 		AdminID:    adminID,
 		Action:     action,
 		TargetType: targetType,
@@ -192,12 +226,20 @@ func (s *Service) RecordAudit(adminID, action, targetType, targetID, ip string, 
 		IP:         ip,
 		CreatedAt:  time.Now(),
 	}
+	if s.insertAuditDB(&entry) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry.ID = s.nextID
 	s.nextID++
-	s.persistAuditLocked(&entry)
 	s.audits = append(s.audits, entry)
 }
 
 func (s *Service) ListAuditLogs(_ context.Context) ([]AuditLog, error) {
+	if s.db != nil {
+		return s.queryAuditLogsDB(1000)
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]AuditLog, len(s.audits))

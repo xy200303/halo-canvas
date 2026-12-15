@@ -24,18 +24,15 @@ var (
 )
 
 type EntitlementSet struct {
-	ByokEnabled           bool   `json:"byok_enabled"`
-	McpEnabled            bool   `json:"mcp_enabled"`
-	CliEnabled            bool   `json:"cli_enabled"`
-	WatermarkFree         bool   `json:"watermark_free"`
-	MaxByokMuseSlots      int    `json:"max_byok_muse_slots"`
-	MaxByokDoubaoSlots    int    `json:"max_byok_doubao_slots"`
-	MaxPublishPerPlatform int    `json:"max_publish_per_platform"`
-	MaxDevices            int    `json:"max_devices"`
-	MaxDeviceRebinds      int    `json:"max_device_rebinds"`
-	MaxConcurrency        int    `json:"max_concurrency"`
-	CloudSyncMB           int    `json:"cloud_sync_mb"`
-	ModelDiscountRate     string `json:"model_discount_rate"`
+	ByokEnabled       bool   `json:"byok_enabled"`
+	McpEnabled        bool   `json:"mcp_enabled"`
+	CliEnabled        bool   `json:"cli_enabled"`
+	WatermarkFree     bool   `json:"watermark_free"`
+	MaxDevices        int    `json:"max_devices"`
+	MaxDeviceRebinds  int    `json:"max_device_rebinds"`
+	MaxConcurrency    int    `json:"max_concurrency"`
+	CloudSyncMB       int    `json:"cloud_sync_mb"`
+	ModelDiscountRate string `json:"model_discount_rate"`
 }
 
 type EntitlementClaims struct {

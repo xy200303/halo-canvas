@@ -51,10 +51,20 @@ func TestUnifiedFileTreeASCIIKeyAndOwnerIsolation(t *testing.T) {
 		t.Fatalf("read file content mismatch: meta=%+v data=%q err=%v", meta, string(data), err)
 	}
 
-	// Rule 3: Virtual file tree aggregates scenes & nested folders
+	// Rule 3: Community cover scene is permanent (nil ExpiresAt) while temp30d sets 30-day TTL; tree has 6 roots
+	cover, err := svc.SaveFile(ctx, SaveFileInput{
+		UserPhone:   "13800138000",
+		Scene:       SceneCommunity,
+		FileName:    "cover.webp",
+		ContentType: "image/webp",
+		Data:        []byte("webp-cover"),
+	})
+	if err != nil || cover.ExpiresAt != nil {
+		t.Fatalf("expected permanent community cover without ExpiresAt, got expires=%v err=%v", cover.ExpiresAt, err)
+	}
 	tree, err := svc.BuildFileTree(ctx, "13800138000")
-	if err != nil || len(tree) != 5 {
-		t.Fatalf("expected 5 standard scene roots in unified file tree, got %d err=%v", len(tree), err)
+	if err != nil || len(tree) != 6 {
+		t.Fatalf("expected 6 standard scene roots in unified file tree, got %d err=%v", len(tree), err)
 	}
 
 	// Rule 4: Non-owner cannot delete another user's file

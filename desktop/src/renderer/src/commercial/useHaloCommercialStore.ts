@@ -50,9 +50,6 @@ export interface HaloEntitlementSnapshot {
   mcp_enabled: boolean;
   cli_enabled: boolean;
   watermark_free: boolean;
-  max_byok_muse_slots: number;
-  max_byok_doubao_slots: number;
-  max_publish_per_platform: number;
   max_devices: number;
   max_device_rebinds: number;
   max_concurrency: number;
@@ -96,9 +93,6 @@ const DEFAULT_ENTITLEMENTS: HaloEntitlementSnapshot = {
   mcp_enabled: true,
   cli_enabled: true,
   watermark_free: false,
-  max_byok_muse_slots: 0,
-  max_byok_doubao_slots: 0,
-  max_publish_per_platform: 1,
   max_devices: 1,
   max_device_rebinds: 0,
   max_concurrency: 1,

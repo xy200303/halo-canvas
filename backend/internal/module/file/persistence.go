@@ -67,7 +67,7 @@ func fromUploadFileRow(row uploadFileRow) *FileRecord {
 	}
 }
 
-// AttachDB binds PostgreSQL persistence via GORM, loading existing upload_files metadata and seeding empty baselines.
+// AttachDB binds direct PostgreSQL persistence via GORM with zero full-table startup preload.
 func (s *Service) AttachDB(db *gorm.DB) error {
 	if db == nil {
 		return nil
@@ -75,37 +75,14 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.db = db
-
-	var rows []uploadFileRow
-	if err := db.Order("created_at DESC").Find(&rows).Error; err != nil {
-		return err
-	}
-	if len(rows) == 0 {
-		for _, rec := range s.files {
-			r := toUploadFileRow(rec)
-			_ = db.Clauses(clause.OnConflict{DoNothing: true}).Create(&r).Error
-		}
-		return nil
-	}
-	s.files = make(map[string]*FileRecord, len(rows))
-	for _, r := range rows {
-		rec := fromUploadFileRow(r)
-		s.files[rec.ID] = rec
-	}
+	s.files = make(map[string]*FileRecord)
 	return nil
 }
 
-func (s *Service) persistFileRecord(rec *FileRecord) {
+func (s *Service) persistFileRecordDB(rec *FileRecord) error {
 	if s.db == nil || rec == nil {
-		return
+		return nil
 	}
 	row := toUploadFileRow(rec)
-	_ = s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
-}
-
-func (s *Service) deletePersistedFile(fileID string) {
-	if s.db == nil || fileID == "" {
-		return
-	}
-	_ = s.db.Where("id = ?", fileID).Delete(&uploadFileRow{}).Error
+	return s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
 }

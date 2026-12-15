@@ -189,6 +189,7 @@ async function uploadReferenceMediaViaBackend(
   rawBytes: Uint8Array,
   rawContentType: string,
   signal?: AbortSignal,
+  scene: 'temp30d' | 'community' = 'temp30d',
 ): Promise<string> {
   const st = sqliteStore.readState();
   if (!st.accessToken) {
@@ -200,7 +201,7 @@ async function uploadReferenceMediaViaBackend(
     method: 'POST',
     headers: {
       'Content-Type': contentType,
-      'X-File-Scene': 'temp30d',
+      'X-File-Scene': scene,
       'X-Locale': st.locale === 'en-US' ? 'en-US' : 'zh-CN',
       Authorization: `Bearer ${st.accessToken}`,
     },
@@ -635,7 +636,7 @@ export function mountHaloCommercial(
         const buf = new Uint8Array(await assetResp.arrayBuffer());
         if (buf.byteLength === 0 || buf.byteLength > 8 * 1024 * 1024) continue;
         const ct = assetResp.headers.get('content-type') || 'image/webp';
-        const coverUrl = await uploadReferenceMediaViaBackend(sqliteStore, buf, ct);
+        const coverUrl = await uploadReferenceMediaViaBackend(sqliteStore, buf, ct, undefined, 'community');
         res.json({ ok: true, data: { cover_url: coverUrl } });
         return;
       }

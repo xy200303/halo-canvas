@@ -19,6 +19,7 @@ import (
 const (
 	SceneCanvasJSON = "canvas_json"
 	SceneTemp30D    = "temp30d"
+	SceneCommunity  = "community"
 	SceneAvatar     = "avatar"
 	SceneInvoice    = "invoice"
 	SceneRelease    = "release"
@@ -27,6 +28,7 @@ const (
 var validScenes = map[string]string{
 	SceneCanvasJSON: "画布拓扑快照 (/canvas_json)",
 	SceneTemp30D:    "30天生成原片缓存 (/temp30d)",
+	SceneCommunity:  "社区共享画布封面 (/community)",
 	SceneAvatar:     "用户头像资产 (/avatar)",
 	SceneInvoice:    "电子发票归档 (/invoice)",
 	SceneRelease:    "客户端版本包 (/release)",
@@ -86,7 +88,7 @@ type Service struct {
 	db      *gorm.DB
 	storage *storage.Registry
 	signer  *filelink.Signer
-	files   map[string]*FileRecord
+	files   map[string]*FileRecord // used only when s.db == nil (in-memory unit tests)
 }
 
 func NewService(reg *storage.Registry, linkSecret string) *Service {
@@ -174,19 +176,47 @@ func (s *Service) SaveFile(_ context.Context, in SaveFileInput) (*FileRecord, er
 		CreatedAt:   time.Now(),
 	}
 
+	if s.db != nil {
+		if err := s.persistFileRecordDB(rec); err != nil {
+			_ = drv.Delete(objKey)
+			return nil, err
+		}
+		out := s.withSignedURL(rec)
+		return &out, nil
+	}
+
 	s.mu.Lock()
 	s.files[fileID] = rec
-	s.persistFileRecord(rec)
 	s.mu.Unlock()
 
 	out := s.withSignedURL(rec)
 	return &out, nil
 }
 
-func (s *Service) GetFileMeta(_ context.Context, fileID string) (*FileRecord, error) {
+func (s *Service) getFileRecord(fileID string) (*FileRecord, bool) {
+	fid := strings.TrimSpace(fileID)
+	if fid == "" {
+		return nil, false
+	}
+	if s.db != nil {
+		var row uploadFileRow
+		if err := s.db.Where("id = ?", fid).First(&row).Error; err != nil {
+			return nil, false
+		}
+		return fromUploadFileRow(row), true
+	}
 	s.mu.RLock()
-	rec, ok := s.files[strings.TrimSpace(fileID)]
+	rec, ok := s.files[fid]
 	s.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	cp := *rec
+	return &cp, true
+}
+
+func (s *Service) GetFileMeta(_ context.Context, fileID string) (*FileRecord, error) {
+	rec, ok := s.getFileRecord(fileID)
 	if !ok {
 		return nil, errs.NotFound()
 	}
@@ -196,9 +226,7 @@ func (s *Service) GetFileMeta(_ context.Context, fileID string) (*FileRecord, er
 
 // ReadFileContent dispatches strictly to the `rec.Storage` driver recorded at upload time (zero cross-driver guessing).
 func (s *Service) ReadFileContent(_ context.Context, fileID string) (*FileRecord, []byte, string, error) {
-	s.mu.RLock()
-	rec, ok := s.files[strings.TrimSpace(fileID)]
-	s.mu.RUnlock()
+	rec, ok := s.getFileRecord(fileID)
 	if !ok {
 		return nil, nil, "", errs.NotFound()
 	}
@@ -225,6 +253,28 @@ func (s *Service) ListFiles(_ context.Context, ownerPhone, scene, folderPrefix s
 	folderPrefix = strings.TrimSpace(folderPrefix)
 	if folderPrefix != "" {
 		folderPrefix = normalizeFolderPath(folderPrefix)
+	}
+
+	if s.db != nil {
+		q := s.db.Model(&uploadFileRow{}).Order("created_at DESC")
+		if ownerPhone != "" {
+			q = q.Where("user_phone = ?", ownerPhone)
+		}
+		if scene != "" {
+			q = q.Where("scene = ?", scene)
+		}
+		if folderPrefix != "" && folderPrefix != "/" {
+			q = q.Where("folder_path LIKE ?", folderPrefix+"%")
+		}
+		var rows []uploadFileRow
+		if err := q.Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		out := make([]FileRecord, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, s.withSignedURL(fromUploadFileRow(r)))
+		}
+		return out, nil
 	}
 
 	s.mu.RLock()
@@ -256,7 +306,7 @@ func (s *Service) BuildFileTree(ctx context.Context, ownerPhone string) ([]FileT
 		return nil, err
 	}
 
-	sceneOrder := []string{SceneCanvasJSON, SceneTemp30D, SceneInvoice, SceneRelease, SceneAvatar}
+	sceneOrder := []string{SceneCanvasJSON, SceneTemp30D, SceneCommunity, SceneInvoice, SceneRelease, SceneAvatar}
 	roots := make([]FileTreeNode, 0, len(sceneOrder))
 
 	for _, sc := range sceneOrder {
@@ -311,6 +361,24 @@ func (s *Service) BuildFileTree(ctx context.Context, ownerPhone string) ([]FileT
 
 func (s *Service) DeleteFile(_ context.Context, ownerPhone string, isAdmin bool, fileID string) error {
 	fileID = strings.TrimSpace(fileID)
+	if s.db != nil {
+		var row uploadFileRow
+		if err := s.db.Where("id = ?", fileID).First(&row).Error; err != nil {
+			return errs.NotFound()
+		}
+		rec := fromUploadFileRow(row)
+		if !isAdmin && rec.UserPhone != strings.TrimSpace(ownerPhone) {
+			return errs.Forbidden(errs.CodeForbidden)
+		}
+		if err := s.db.Where("id = ?", fileID).Delete(&uploadFileRow{}).Error; err != nil {
+			return err
+		}
+		if drv, err := s.storage.For(rec.Storage); err == nil {
+			_ = drv.Delete(rec.ObjectKey)
+		}
+		return nil
+	}
+
 	s.mu.Lock()
 	rec, ok := s.files[fileID]
 	if !ok {
@@ -322,7 +390,6 @@ func (s *Service) DeleteFile(_ context.Context, ownerPhone string, isAdmin bool,
 		return errs.Forbidden(errs.CodeForbidden)
 	}
 	delete(s.files, fileID)
-	s.deletePersistedFile(fileID)
 	s.mu.Unlock()
 
 	if drv, err := s.storage.For(rec.Storage); err == nil {

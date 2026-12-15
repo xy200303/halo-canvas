@@ -34,25 +34,26 @@ type redeemRecord struct {
 }
 
 type Service struct {
-	mu            sync.Mutex
-	db            *gorm.DB
-	activeTx      *gorm.DB
-	signer        *crypto.EntitlementSigner
-	nowFn         func() time.Time
-	plans         map[string]*Plan
-	packs         map[string]*CreditPack
-	activeSubs    map[string]*Subscription
-	allSubs       []*Subscription
-	wallets       map[string]*CreditWallet
-	welcomeIssued map[string]bool
-	holds         map[string]*CreditHold // keyed by taskID
-	orders        map[string]*Order      // keyed by orderNo
-	devices       map[string][]*DeviceRecord
-	trialClaims   map[string]string // deviceFingerprint -> userID
-	redeems       map[string]*redeemRecord
-	invoices      map[string]*InvoiceRequest
-	ledger        []LedgerEntry
-	nextLedger    int64
+	mu              sync.Mutex
+	db              *gorm.DB
+	activeTx        *gorm.DB
+	txPendingLedger []LedgerEntry
+	signer          *crypto.EntitlementSigner
+	nowFn           func() time.Time
+	plans           map[string]*Plan
+	packs           map[string]*CreditPack
+	activeSubs      map[string]*Subscription
+	allSubs         []*Subscription
+	wallets         map[string]*CreditWallet
+	welcomeIssued   map[string]bool
+	holds           map[string]*CreditHold // keyed by taskID
+	orders          map[string]*Order      // keyed by orderNo
+	devices         map[string][]*DeviceRecord
+	trialClaims     map[string]string // deviceFingerprint -> userID
+	redeems         map[string]*redeemRecord
+	invoices        map[string]*InvoiceRequest
+	ledger          []LedgerEntry // used only when s.db == nil (in-memory unit tests)
+	nextLedger      int64
 }
 
 func NewService(signer *crypto.EntitlementSigner) *Service {
@@ -101,7 +102,6 @@ func (s *Service) seedDefaults() {
 			InitialGrantYuan: dec("0.00"), CycleGrantYuan: dec("0.00"), GrantCyclesLimit: 0,
 			Entitlements: crypto.EntitlementSet{
 				ByokEnabled: false, McpEnabled: false, CliEnabled: false, WatermarkFree: false,
-				MaxByokMuseSlots: 0, MaxByokDoubaoSlots: 0, MaxPublishPerPlatform: 1,
 				MaxDevices: 1, MaxDeviceRebinds: 0, MaxConcurrency: 1, CloudSyncMB: 128, ModelDiscountRate: "1.00",
 			},
 			SortOrder: 0, IsActive: true,
@@ -114,7 +114,6 @@ func (s *Service) seedDefaults() {
 			InitialGrantYuan: dec("2.00"), CycleGrantYuan: dec("0.00"), GrantCyclesLimit: 0,
 			Entitlements: crypto.EntitlementSet{
 				ByokEnabled: true, McpEnabled: true, CliEnabled: true, WatermarkFree: false,
-				MaxByokMuseSlots: 2, MaxByokDoubaoSlots: 1, MaxPublishPerPlatform: 1,
 				MaxDevices: 1, MaxDeviceRebinds: 0, MaxConcurrency: 2, CloudSyncMB: 256, ModelDiscountRate: "1.00",
 			},
 			SortOrder: 1, IsActive: true,
@@ -127,7 +126,6 @@ func (s *Service) seedDefaults() {
 			InitialGrantYuan: dec("0.00"), CycleGrantYuan: dec("10.00"), GrantCyclesLimit: 1,
 			Entitlements: crypto.EntitlementSet{
 				ByokEnabled: true, McpEnabled: true, CliEnabled: true, WatermarkFree: true,
-				MaxByokMuseSlots: 5, MaxByokDoubaoSlots: 5, MaxPublishPerPlatform: 3,
 				MaxDevices: 1, MaxDeviceRebinds: 1, MaxConcurrency: 4, CloudSyncMB: 1024, ModelDiscountRate: "0.95",
 			},
 			SortOrder: 2, IsActive: true,
@@ -140,7 +138,6 @@ func (s *Service) seedDefaults() {
 			InitialGrantYuan: dec("0.00"), CycleGrantYuan: dec("15.00"), GrantCyclesLimit: 3,
 			Entitlements: crypto.EntitlementSet{
 				ByokEnabled: true, McpEnabled: true, CliEnabled: true, WatermarkFree: true,
-				MaxByokMuseSlots: 10, MaxByokDoubaoSlots: 10, MaxPublishPerPlatform: 5,
 				MaxDevices: 2, MaxDeviceRebinds: 2, MaxConcurrency: 6, CloudSyncMB: 2048, ModelDiscountRate: "0.90",
 			},
 			SortOrder: 3, IsActive: true,
@@ -153,7 +150,6 @@ func (s *Service) seedDefaults() {
 			InitialGrantYuan: dec("0.00"), CycleGrantYuan: dec("25.00"), GrantCyclesLimit: 12,
 			Entitlements: crypto.EntitlementSet{
 				ByokEnabled: true, McpEnabled: true, CliEnabled: true, WatermarkFree: true,
-				MaxByokMuseSlots: 20, MaxByokDoubaoSlots: 20, MaxPublishPerPlatform: 10,
 				MaxDevices: 2, MaxDeviceRebinds: 3, MaxConcurrency: 8, CloudSyncMB: 4096, ModelDiscountRate: "0.85",
 			},
 			SortOrder: 4, IsRecommended: true, IsActive: true,
@@ -167,7 +163,6 @@ func (s *Service) seedDefaults() {
 			InitialGrantYuan: dec("50.00"), CycleGrantYuan: dec("0.00"), GrantCyclesLimit: 0,
 			Entitlements: crypto.EntitlementSet{
 				ByokEnabled: true, McpEnabled: true, CliEnabled: true, WatermarkFree: true,
-				MaxByokMuseSlots: 50, MaxByokDoubaoSlots: 50, MaxPublishPerPlatform: 20,
 				MaxDevices: 3, MaxDeviceRebinds: 3, MaxConcurrency: 8, CloudSyncMB: 4096, ModelDiscountRate: "0.85",
 			},
 			SortOrder: 5, IsActive: true,
@@ -208,7 +203,6 @@ func (s *Service) appendLedgerLocked(userID, idemKey, txType string, deltaYuan, 
 	d := deltaYuan.Round(6)
 	after := balAfterYuan.Round(6)
 	entry := LedgerEntry{
-		ID:                s.nextLedger,
 		UserID:            userID,
 		IdempotencyKey:    idemKey,
 		TxType:            txType,
@@ -220,6 +214,15 @@ func (s *Service) appendLedgerLocked(userID, idemKey, txType string, deltaYuan, 
 		Remark:            remark,
 		CreatedAt:         s.nowFn(),
 	}
+	if s.db != nil {
+		if s.activeTx != nil {
+			s.txPendingLedger = append(s.txPendingLedger, entry)
+		} else {
+			_ = s.persistLedgerEntryWithTxLocked(nil, &entry)
+		}
+		return
+	}
+	entry.ID = s.nextLedger
 	s.nextLedger++
 	s.ledger = append(s.ledger, entry)
 }
@@ -231,6 +234,9 @@ func (s *Service) settleUserLocked(userID string, now time.Time) (*Subscription,
 		if p, ok := s.plans[sub.PlanCode]; ok {
 			grantedYuan, cyclesIssued := AdvanceRollingGrants(sub, *p, w, now)
 			if grantedYuan.GreaterThan(decimal.Zero) && cyclesIssued > 0 {
+				if s.activeTx == nil && s.db != nil {
+					_ = s.persistWalletWithTxLocked(nil, w)
+				}
 				s.appendLedgerLocked(
 					userID,
 					"cycle:"+sub.ID+":"+strconv.Itoa(sub.GrantedCycles),
@@ -241,10 +247,6 @@ func (s *Service) settleUserLocked(userID string, now time.Time) (*Subscription,
 					sub.ID,
 					"30-day rolling balance grant",
 				)
-				if s.activeTx == nil && s.db != nil {
-					_ = s.persistWalletWithTxLocked(nil, w)
-					_ = s.persistLedgerEntryWithTxLocked(nil, &s.ledger[len(s.ledger)-1])
-				}
 			}
 			if sub.Status != "active" {
 				s.persistSubscriptionWithTxLocked(nil, sub)
@@ -952,7 +954,6 @@ func (s *Service) activateSubscriptionLocked(userID string, plan Plan, orderID s
 	sub := &Subscription{
 		ID:               newSubID,
 		UserID:           userID,
-		PlanID:           plan.ID,
 		PlanCode:         plan.Code,
 		TierLevel:        plan.TierLevel,
 		OrderID:          orderID,
@@ -1327,6 +1328,9 @@ func (s *Service) GetUserSnapshot(_ context.Context, userID string) (*Subscripti
 		cp := *sub
 		subCopy = &cp
 	}
+	if s.db != nil {
+		return subCopy, w, s.queryLedgerDBLocked(userID, 50), nil
+	}
 	entries := make([]LedgerEntry, 0)
 	for i := len(s.ledger) - 1; i >= 0 && len(entries) < 50; i-- {
 		if s.ledger[i].UserID == userID {
@@ -1421,6 +1425,9 @@ func (s *Service) ListAllOrders(_ context.Context) ([]Order, error) {
 func (s *Service) ListAllLedger(_ context.Context) ([]LedgerEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db != nil {
+		return s.queryLedgerDBLocked("", 0), nil
+	}
 	out := make([]LedgerEntry, len(s.ledger))
 	copy(out, s.ledger)
 	slices.Reverse(out)

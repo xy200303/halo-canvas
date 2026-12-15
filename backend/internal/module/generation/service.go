@@ -43,6 +43,7 @@ type Task struct {
 	RequestPayload   modelgw.UnifiedGenRequest `json:"request_payload"`
 	ResultPayload    *modelgw.ProviderResult   `json:"result_payload,omitempty"`
 	AIGCTraceMeta    AIGCTraceMetadata         `json:"aigc_trace_meta"`
+	AuxLookupID      string                    `json:"aux_lookup_id,omitempty"`
 	UpstreamTaskID   string                    `json:"upstream_task_id,omitempty"`
 	ErrorCode        string                    `json:"error_code,omitempty"`
 	ErrorMessage     string                    `json:"error_message,omitempty"`
@@ -129,9 +130,9 @@ type Service struct {
 	mu         sync.RWMutex
 	db         *gorm.DB
 	billingSvc billing.Contract
-	tasks      map[string]*Task
-	byIdem     map[string]string
-	byUpstream map[string]string // key: userID+"|"+upstreamID -> taskID
+	tasks      map[string]*Task  // used only when s.db == nil (in-memory unit tests)
+	byIdem     map[string]string // used only when s.db == nil
+	byUpstream map[string]string // used only when s.db == nil
 }
 
 func NewService(billingSvc billing.Contract, _ modelgw.Contract, _ content.Contract) *Service {
@@ -153,7 +154,6 @@ func (s *Service) indexUpstreamLocked(userID, upstreamID, taskID string) {
 		return
 	}
 	s.byUpstream[upstreamLookupKey(userID, u)] = taskID
-	// Also index last path segment (e.g. Kling "image2video/kling_123" or Veo "models/.../operations/op_123")
 	if idx := strings.LastIndexByte(u, '/'); idx >= 0 && idx+1 < len(u) {
 		s.byUpstream[upstreamLookupKey(userID, u[idx+1:])] = taskID
 	}
@@ -233,9 +233,14 @@ func (s *Service) RecordSyncCall(_ context.Context, rec SyncCallRecord) *Task {
 		FinishedAt:       &now,
 	}
 
+	if s.db != nil {
+		s.persistTaskDB(task)
+		cp := *task
+		return &cp
+	}
+
 	s.mu.Lock()
 	s.tasks[taskID] = task
-	s.persistTaskLocked(task)
 	cp := *task
 	s.mu.Unlock()
 	return &cp
@@ -279,7 +284,6 @@ func (s *Service) RecordAsyncSubmit(_ context.Context, rec AsyncSubmitRecord) *T
 			CostFactor:      rec.CostFactor,
 			LatencyMs:       rec.LatencyMs,
 			RouteAttempts:   rec.RouteAttempts,
-			Raw:             map[string]any{},
 		},
 		AIGCTraceMeta:    buildTraceMeta(rec.UserID, taskID, now),
 		UpstreamTaskID:   rec.UpstreamTaskID,
@@ -294,10 +298,15 @@ func (s *Service) RecordAsyncSubmit(_ context.Context, rec AsyncSubmitRecord) *T
 		CreatedAt:        now,
 	}
 
+	if s.db != nil {
+		s.persistTaskDB(task)
+		cp := *task
+		return &cp
+	}
+
 	s.mu.Lock()
 	s.tasks[taskID] = task
 	s.indexUpstreamLocked(rec.UserID, rec.UpstreamTaskID, taskID)
-	s.persistTaskLocked(task)
 	cp := *task
 	s.mu.Unlock()
 	return &cp
@@ -308,6 +317,22 @@ func (s *Service) FindTaskByUpstreamID(_ context.Context, userID, upstreamID str
 	if u == "" {
 		return nil, false
 	}
+	if s.db != nil {
+		candidates := []string{u}
+		if idx := strings.LastIndexByte(u, '/'); idx >= 0 && idx+1 < len(u) {
+			candidates = append(candidates, u[idx+1:])
+		}
+		var row generationTaskRow
+		err := s.db.Where(
+			"user_phone = ? AND (upstream_task_id IN ? OR aux_lookup_id IN ?)",
+			strings.TrimSpace(userID), candidates, candidates,
+		).Order("created_at DESC").First(&row).Error
+		if err != nil {
+			return nil, false
+		}
+		return fromGenerationTaskRow(row), true
+	}
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if taskID, ok := s.byUpstream[upstreamLookupKey(userID, u)]; ok {
@@ -329,29 +354,62 @@ func (s *Service) FindTaskByUpstreamID(_ context.Context, userID, upstreamID str
 
 func (s *Service) BindAuxLookupKey(_ context.Context, taskID, auxID string) {
 	aux := strings.TrimSpace(auxID)
-	if aux == "" {
+	tid := strings.TrimSpace(taskID)
+	if aux == "" || tid == "" {
+		return
+	}
+	if s.db != nil {
+		_ = s.db.Model(&generationTaskRow{}).Where("id = ?", tid).Update("aux_lookup_id", aux).Error
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, ok := s.tasks[strings.TrimSpace(taskID)]
+	t, ok := s.tasks[tid]
 	if !ok {
 		return
 	}
-	if t.ResultPayload == nil {
-		t.ResultPayload = &modelgw.ProviderResult{}
-	}
-	if t.ResultPayload.Raw == nil {
-		t.ResultPayload.Raw = map[string]any{}
-	}
-	t.ResultPayload.Raw["aux_lookup_id"] = aux
+	t.AuxLookupID = aux
 	s.indexUpstreamLocked(t.UserID, aux, t.ID)
-	s.persistTaskLocked(t)
 }
 
 func (s *Service) CompleteAsyncTask(ctx context.Context, taskID, mediaURL string) (*Task, error) {
+	tid := strings.TrimSpace(taskID)
+	if s.db != nil {
+		var row generationTaskRow
+		if err := s.db.Where("id = ?", tid).First(&row).Error; err != nil {
+			return nil, errs.NotFound()
+		}
+		if row.Status == "succeeded" {
+			if mediaURL != "" && row.MediaURL == "" {
+				row.MediaURL = mediaURL
+				_ = s.db.Model(&generationTaskRow{}).Where("id = ?", tid).Update("media_url", mediaURL).Error
+			}
+			return fromGenerationTaskRow(row), nil
+		}
+		if row.Status == "failed" {
+			return fromGenerationTaskRow(row), nil
+		}
+		now := time.Now().UTC()
+		row.Status = "succeeded"
+		row.ChargedYuan = row.EstimatedYuan
+		row.LatencyMs = max(1, int(now.Sub(row.CreatedAt).Milliseconds()))
+		row.FinishedAt = &now
+		if mediaURL != "" {
+			row.MediaURL = mediaURL
+		}
+		_ = s.db.Model(&generationTaskRow{}).Where("id = ?", tid).Updates(map[string]any{
+			"status":       row.Status,
+			"charged_yuan": row.ChargedYuan,
+			"latency_ms":   row.LatencyMs,
+			"finished_at":  row.FinishedAt,
+			"media_url":    row.MediaURL,
+		}).Error
+		_ = s.billingSvc.CaptureTaskHold(ctx, tid, row.ChargedYuan)
+		return fromGenerationTaskRow(row), nil
+	}
+
 	s.mu.Lock()
-	t, ok := s.tasks[strings.TrimSpace(taskID)]
+	t, ok := s.tasks[tid]
 	if !ok {
 		s.mu.Unlock()
 		return nil, errs.NotFound()
@@ -359,7 +417,6 @@ func (s *Service) CompleteAsyncTask(ctx context.Context, taskID, mediaURL string
 	if t.Status == "succeeded" {
 		if mediaURL != "" && t.ResultPayload != nil && t.ResultPayload.MediaURL == "" {
 			t.ResultPayload.MediaURL = mediaURL
-			s.persistTaskLocked(t)
 		}
 		cp := *t
 		s.mu.Unlock()
@@ -385,17 +442,40 @@ func (s *Service) CompleteAsyncTask(ctx context.Context, taskID, mediaURL string
 	}
 	t.ResultPayload.LatencyMs = t.LatencyMs
 	charged := t.ChargedYuan
-	s.persistTaskLocked(t)
 	cp := *t
 	s.mu.Unlock()
 
-	_ = s.billingSvc.CaptureTaskHold(ctx, taskID, charged)
+	_ = s.billingSvc.CaptureTaskHold(ctx, tid, charged)
 	return &cp, nil
 }
 
 func (s *Service) FailAsyncTask(ctx context.Context, taskID, errorCode, errorMessage string) {
+	tid := strings.TrimSpace(taskID)
+	if s.db != nil {
+		var row generationTaskRow
+		if err := s.db.Where("id = ?", tid).First(&row).Error; err != nil {
+			return
+		}
+		if row.Status == "succeeded" || row.Status == "failed" {
+			return
+		}
+		now := time.Now().UTC()
+		latency := max(1, int(now.Sub(row.CreatedAt).Milliseconds()))
+		_ = s.db.Model(&generationTaskRow{}).Where("id = ?", tid).Updates(map[string]any{
+			"status":             "failed",
+			"error_code":         errorCode,
+			"error_message":      errorMessage,
+			"charged_yuan":       decimal.Zero,
+			"upstream_cost_yuan": decimal.Zero,
+			"latency_ms":         latency,
+			"finished_at":        &now,
+		}).Error
+		_ = s.billingSvc.ReleaseTaskHold(ctx, tid, "async upstream task failed")
+		return
+	}
+
 	s.mu.Lock()
-	t, ok := s.tasks[strings.TrimSpace(taskID)]
+	t, ok := s.tasks[tid]
 	if !ok || t.Status == "succeeded" || t.Status == "failed" {
 		s.mu.Unlock()
 		return
@@ -409,13 +489,27 @@ func (s *Service) FailAsyncTask(ctx context.Context, taskID, errorCode, errorMes
 	t.GrossProfitYuan = decimal.Zero
 	t.LatencyMs = max(1, int(now.Sub(t.CreatedAt).Milliseconds()))
 	t.FinishedAt = &now
-	s.persistTaskLocked(t)
 	s.mu.Unlock()
 
-	_ = s.billingSvc.ReleaseTaskHold(ctx, taskID, "async upstream task failed")
+	_ = s.billingSvc.ReleaseTaskHold(ctx, tid, "async upstream task failed")
 }
 
 func (s *Service) ListUserTasks(_ context.Context, userID string) ([]Task, error) {
+	if s.db != nil {
+		var rows []generationTaskRow
+		if err := s.db.Where("user_phone = ?", strings.TrimSpace(userID)).
+			Order("created_at DESC").
+			Limit(500).
+			Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		out := make([]Task, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, *fromGenerationTaskRow(r))
+		}
+		return out, nil
+	}
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]Task, 0)
@@ -429,6 +523,22 @@ func (s *Service) ListUserTasks(_ context.Context, userID string) ([]Task, error
 }
 
 func (s *Service) ListAllTasksAdmin(_ context.Context, statusFilter string) ([]Task, error) {
+	if s.db != nil {
+		q := s.db.Model(&generationTaskRow{}).Order("created_at DESC").Limit(2000)
+		if strings.TrimSpace(statusFilter) != "" {
+			q = q.Where("status = ?", strings.TrimSpace(statusFilter))
+		}
+		var rows []generationTaskRow
+		if err := q.Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		out := make([]Task, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, *fromGenerationTaskRow(r))
+		}
+		return out, nil
+	}
+
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]Task, 0, len(s.tasks))
@@ -443,8 +553,16 @@ func (s *Service) ListAllTasksAdmin(_ context.Context, statusFilter string) ([]T
 }
 
 func (s *Service) RetryTaskAdmin(_ context.Context, taskID string) (*Task, error) {
+	tid := strings.TrimSpace(taskID)
+	if s.db != nil {
+		var row generationTaskRow
+		if err := s.db.Where("id = ?", tid).First(&row).Error; err != nil {
+			return nil, errs.NotFound()
+		}
+		return fromGenerationTaskRow(row), nil
+	}
 	s.mu.RLock()
-	t, ok := s.tasks[strings.TrimSpace(taskID)]
+	t, ok := s.tasks[tid]
 	s.mu.RUnlock()
 	if !ok {
 		return nil, errs.NotFound()
@@ -454,8 +572,22 @@ func (s *Service) RetryTaskAdmin(_ context.Context, taskID string) (*Task, error
 }
 
 func (s *Service) ForceRefundTaskAdmin(ctx context.Context, taskID string) error {
+	tid := strings.TrimSpace(taskID)
+	if s.db != nil {
+		var row generationTaskRow
+		if err := s.db.Where("id = ?", tid).First(&row).Error; err != nil {
+			return errs.NotFound()
+		}
+		_ = s.db.Model(&generationTaskRow{}).Where("id = ?", tid).Updates(map[string]any{
+			"status":       "failed",
+			"error_code":   "ADMIN_FORCE_REFUND",
+			"charged_yuan": decimal.Zero,
+		}).Error
+		return s.billingSvc.ReleaseTaskHold(ctx, tid, "admin forced refund")
+	}
+
 	s.mu.Lock()
-	t, ok := s.tasks[taskID]
+	t, ok := s.tasks[tid]
 	if !ok {
 		s.mu.Unlock()
 		return errs.NotFound()
@@ -464,16 +596,27 @@ func (s *Service) ForceRefundTaskAdmin(ctx context.Context, taskID string) error
 	t.ErrorCode = "ADMIN_FORCE_REFUND"
 	t.ChargedYuan = decimal.Zero
 	t.GrossProfitYuan = decimal.Zero
-	s.persistTaskLocked(t)
 	s.mu.Unlock()
-	return s.billingSvc.ReleaseTaskHold(ctx, taskID, "admin forced refund")
+	return s.billingSvc.ReleaseTaskHold(ctx, tid, "admin forced refund")
 }
 
 func (s *Service) DeleteTaskAdmin(_ context.Context, taskID string) error {
-	taskID = strings.TrimSpace(taskID)
+	tid := strings.TrimSpace(taskID)
+	if s.db != nil {
+		var row generationTaskRow
+		if err := s.db.Where("id = ?", tid).First(&row).Error; err != nil {
+			return errs.NotFound()
+		}
+		if row.Status == "running" || row.Status == "queued" {
+			return errs.Conflict(errs.CodeTaskStillRunning)
+		}
+		_ = s.db.Where("id = ?", tid).Delete(&generationTaskRow{}).Error
+		return nil
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, ok := s.tasks[taskID]
+	t, ok := s.tasks[tid]
 	if !ok {
 		return errs.NotFound()
 	}
@@ -486,8 +629,7 @@ func (s *Service) DeleteTaskAdmin(_ context.Context, taskID string) error {
 	if t.UpstreamTaskID != "" {
 		delete(s.byUpstream, upstreamLookupKey(t.UserID, t.UpstreamTaskID))
 	}
-	delete(s.tasks, taskID)
-	s.deletePersistedTaskLocked(taskID)
+	delete(s.tasks, tid)
 	return nil
 }
 
@@ -496,6 +638,20 @@ func (s *Service) MarkTasksTimedOut(_ context.Context, taskIDs []string) {
 		return
 	}
 	now := time.Now().UTC()
+	if s.db != nil {
+		_ = s.db.Model(&generationTaskRow{}).
+			Where("id IN ? AND status NOT IN ?", taskIDs, []string{"succeeded", "failed"}).
+			Updates(map[string]any{
+				"status":             "failed",
+				"error_code":         "TASK_TIMEOUT",
+				"error_message":      "generation task exceeded timeout window; frozen balance automatically released",
+				"charged_yuan":       decimal.Zero,
+				"upstream_cost_yuan": decimal.Zero,
+				"finished_at":        &now,
+			}).Error
+		return
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, id := range taskIDs {
@@ -510,6 +666,5 @@ func (s *Service) MarkTasksTimedOut(_ context.Context, taskIDs []string) {
 		t.UpstreamCostYuan = decimal.Zero
 		t.GrossProfitYuan = decimal.Zero
 		t.FinishedAt = &now
-		s.persistTaskLocked(t)
 	}
 }

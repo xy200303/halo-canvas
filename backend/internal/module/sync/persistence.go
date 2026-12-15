@@ -22,6 +22,21 @@ type cloudProjectRow struct {
 
 func (cloudProjectRow) TableName() string { return "cloud_projects" }
 
+func fromCloudProjectRow(r cloudProjectRow) CloudProjectSnapshot {
+	return CloudProjectSnapshot{
+		ID:          r.ID,
+		UserPhone:   r.UserPhone,
+		Title:       r.Title,
+		Storage:     r.Storage,
+		SnapshotKey: r.SnapshotKey,
+		NodeCount:   r.NodeCount,
+		Version:     r.Version,
+		SizeBytes:   r.SizeBytes,
+		UpdatedAt:   r.UpdatedAt,
+	}
+}
+
+// AttachDB binds direct PostgreSQL persistence via GORM with zero full-table startup preload.
 func (s *Service) AttachDB(db *gorm.DB) error {
 	if db == nil {
 		return nil
@@ -29,33 +44,13 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.db = db
-
-	var rows []cloudProjectRow
-	if err := db.Where("deleted_at IS NULL").Order("updated_at DESC").Find(&rows).Error; err != nil {
-		return err
-	}
-	for _, r := range rows {
-		if s.snapshots[r.UserPhone] == nil {
-			s.snapshots[r.UserPhone] = make(map[string]*CloudProjectSnapshot)
-		}
-		s.snapshots[r.UserPhone][r.ID] = &CloudProjectSnapshot{
-			ID:          r.ID,
-			UserPhone:   r.UserPhone,
-			Title:       r.Title,
-			Storage:     r.Storage,
-			SnapshotKey: r.SnapshotKey,
-			NodeCount:   r.NodeCount,
-			Version:     r.Version,
-			SizeBytes:   r.SizeBytes,
-			UpdatedAt:   r.UpdatedAt,
-		}
-	}
+	s.snapshots = make(map[string]map[string]*CloudProjectSnapshot)
 	return nil
 }
 
-func (s *Service) persistSnapshotLocked(snap *CloudProjectSnapshot) {
+func (s *Service) persistSnapshotDB(snap *CloudProjectSnapshot) error {
 	if s.db == nil || snap == nil {
-		return
+		return nil
 	}
 	row := cloudProjectRow{
 		ID:          snap.ID,
@@ -69,15 +64,5 @@ func (s *Service) persistSnapshotLocked(snap *CloudProjectSnapshot) {
 		UpdatedAt:   snap.UpdatedAt,
 		DeletedAt:   nil,
 	}
-	_ = s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
-}
-
-func (s *Service) softDeleteSnapshotLocked(userPhone, projectID string) {
-	if s.db == nil {
-		return
-	}
-	now := time.Now()
-	_ = s.db.Model(&cloudProjectRow{}).
-		Where("id = ? AND user_phone = ?", projectID, userPhone).
-		Update("deleted_at", &now).Error
+	return s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
 }

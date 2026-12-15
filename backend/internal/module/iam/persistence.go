@@ -1,6 +1,7 @@
 package iam
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ type userRow struct {
 	WeChatUnionID   *string    `gorm:"column:wechat_union_id"`
 	PreferredLocale string     `gorm:"column:preferred_locale"`
 	Status          string     `gorm:"column:status"`
+	RoleCode        string     `gorm:"column:role_code"`
 	LastLoginAt     *time.Time `gorm:"column:last_login_at"`
 	CreatedAt       time.Time  `gorm:"column:created_at"`
 	UpdatedAt       time.Time  `gorm:"column:updated_at"`
@@ -25,44 +27,18 @@ type userRow struct {
 
 func (userRow) TableName() string { return "users" }
 
-type adminUserRow struct {
-	Phone        string    `gorm:"column:phone;primaryKey"`
-	Name         string    `gorm:"column:name"`
-	PasswordHash string    `gorm:"column:password_hash"`
-	Role         string    `gorm:"column:role"`
-	IsActive     bool      `gorm:"column:is_active"`
-	CreatedAt    time.Time `gorm:"column:created_at"`
-}
-
-func (adminUserRow) TableName() string { return "admin_users" }
-
 type sysRoleRow struct {
 	Code        string    `gorm:"column:code;primaryKey"`
 	Name        string    `gorm:"column:name"`
 	Description string    `gorm:"column:description"`
 	IsBuiltin   bool      `gorm:"column:is_builtin"`
 	Status      string    `gorm:"column:status"`
+	Permissions []byte    `gorm:"column:permissions;type:jsonb"`
 	CreatedAt   time.Time `gorm:"column:created_at"`
 	UpdatedAt   time.Time `gorm:"column:updated_at"`
 }
 
 func (sysRoleRow) TableName() string { return "sys_roles" }
-
-type sysRolePermRow struct {
-	RoleCode  string    `gorm:"column:role_code;primaryKey"`
-	PermCode  string    `gorm:"column:perm_code;primaryKey"`
-	CreatedAt time.Time `gorm:"column:created_at"`
-}
-
-func (sysRolePermRow) TableName() string { return "sys_role_perms" }
-
-type sysUserRoleRow struct {
-	UserPhone string    `gorm:"column:user_phone;primaryKey"`
-	RoleCode  string    `gorm:"column:role_code;primaryKey"`
-	CreatedAt time.Time `gorm:"column:created_at"`
-}
-
-func (sysUserRoleRow) TableName() string { return "sys_user_roles" }
 
 type iamConfigRow struct {
 	Key         string    `gorm:"column:key;primaryKey"`
@@ -88,7 +64,7 @@ func derefStr(p *string) string {
 	return *p
 }
 
-// AttachDB synchronizes Casbin RBAC roles, permissions, users, admins, and auth.register_enabled with PostgreSQL.
+// AttachDB synchronizes Casbin RBAC roles (`sys_roles.permissions`), unified `users` (`role_code`), and `auth.register_enabled`.
 func (s *Service) AttachDB(db *gorm.DB) error {
 	if db == nil {
 		return nil
@@ -105,22 +81,18 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		}
 	}
 
-	// 2. Load or seed Casbin roles & role permissions
+	// 2. Load or seed Casbin roles from `sys_roles.permissions`
 	var roleRows []sysRoleRow
 	if err := db.Find(&roleRows).Error; err != nil {
 		return err
 	}
-	var permRows []sysRolePermRow
-	_ = db.Find(&permRows).Error
-	permsByRole := make(map[string][]string)
-	for _, pr := range permRows {
-		permsByRole[pr.RoleCode] = append(permsByRole[pr.RoleCode], pr.PermCode)
-	}
-
 	for _, rr := range roleRows {
-		perms := sanitizePerms(rr.Code, permsByRole[rr.Code])
+		var rawPerms []string
+		if len(rr.Permissions) > 0 {
+			_ = json.Unmarshal(rr.Permissions, &rawPerms)
+		}
+		perms := sanitizePerms(rr.Code, rawPerms)
 		if rr.Code == "admin" && len(perms) < len(s.roles["admin"].Permissions) {
-			// Ensure newly registered built-in permissions (e.g. community, invoices) are granted to built-in admin
 			perms = s.roles["admin"].Permissions
 		}
 		if rr.Code == "user" && len(perms) == 0 {
@@ -141,23 +113,13 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 	}
 	s.reloadCasbinPoliciesLocked()
 
-	// 3. Load users & user role bindings (keeping bootstrap env accounts seeded if absent)
-	var userRoles []sysUserRoleRow
-	_ = db.Find(&userRoles).Error
-	roleByUser := make(map[string]string, len(userRoles))
-	for _, ur := range userRoles {
-		roleByUser[ur.UserPhone] = normalizeRole(ur.RoleCode)
-	}
-
+	// 3. Load unified `users` table (creators & admins share the sole `users` table)
 	var uRows []userRow
 	if err := db.Find(&uRows).Error; err != nil {
 		return err
 	}
 	for _, ur := range uRows {
-		roleCode := roleByUser[ur.Phone]
-		if roleCode == "" {
-			roleCode = "user"
-		}
+		roleCode := normalizeRole(ur.RoleCode)
 		openID := derefStr(ur.WeChatOpenID)
 		unionID := derefStr(ur.WeChatUnionID)
 		s.users[ur.Phone] = &User{
@@ -175,30 +137,7 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		}
 	}
 
-	var admRows []adminUserRow
-	if err := db.Find(&admRows).Error; err != nil {
-		return err
-	}
-	for _, ar := range admRows {
-		rc := normalizeRole(ar.Role)
-		s.admins[ar.Phone] = &AdminUser{
-			Phone:        ar.Phone,
-			Name:         ar.Name,
-			Role:         rc,
-			Permissions:  s.rolePermissionsLocked(rc),
-			IsActive:     ar.IsActive,
-			CreatedAt:    ar.CreatedAt,
-			passwordHash: ar.PasswordHash,
-		}
-		if u, ok := s.users[ar.Phone]; ok && ar.IsActive {
-			u.Role = rc
-		}
-	}
-
-	// Persist any env-bootstrapped users/admins that weren't in DB yet
-	for _, adm := range s.admins {
-		s.persistAdminLocked(adm)
-	}
+	// Persist any env-bootstrapped accounts that weren't in DB yet
 	for _, u := range s.users {
 		s.persistUserLocked(u)
 	}
@@ -227,6 +166,7 @@ func (s *Service) persistUserLocked(u *User) {
 	if created.IsZero() {
 		created = now
 	}
+	u.Role = normalizeRole(u.Role)
 	row := userRow{
 		Phone:           u.Phone,
 		PasswordHash:    u.passwordHash,
@@ -236,32 +176,9 @@ func (s *Service) persistUserLocked(u *User) {
 		WeChatUnionID:   nullableStr(u.WeChatUnionID),
 		PreferredLocale: u.PreferredLocale,
 		Status:          u.Status,
+		RoleCode:        u.Role,
 		CreatedAt:       created,
 		UpdatedAt:       now,
-	}
-	_ = s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
-
-	rc := normalizeRole(u.Role)
-	_ = s.db.Where("user_phone = ?", u.Phone).Delete(&sysUserRoleRow{}).Error
-	ur := sysUserRoleRow{UserPhone: u.Phone, RoleCode: rc, CreatedAt: now}
-	_ = s.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&ur).Error
-}
-
-func (s *Service) persistAdminLocked(adm *AdminUser) {
-	if s.db == nil || adm == nil {
-		return
-	}
-	created := adm.CreatedAt
-	if created.IsZero() {
-		created = time.Now()
-	}
-	row := adminUserRow{
-		Phone:        adm.Phone,
-		Name:         adm.Name,
-		PasswordHash: adm.passwordHash,
-		Role:         normalizeRole(adm.Role),
-		IsActive:     adm.IsActive,
-		CreatedAt:    created,
 	}
 	_ = s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
 }
@@ -274,32 +191,24 @@ func (s *Service) persistRoleLocked(r *RoleRecord) {
 	if now.IsZero() {
 		now = time.Now()
 	}
+	permsJSON, _ := json.Marshal(r.Permissions)
+	if len(permsJSON) == 0 || string(permsJSON) == "null" {
+		permsJSON = []byte("[]")
+	}
 	row := sysRoleRow{
 		Code:        r.Code,
 		Name:        r.Name,
 		Description: r.Description,
 		IsBuiltin:   r.IsBuiltin,
 		Status:      r.Status,
+		Permissions: permsJSON,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
 	_ = s.db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "code"}},
-		DoUpdates: clause.AssignmentColumns([]string{"name", "description", "is_builtin", "status", "updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"name", "description", "is_builtin", "status", "permissions", "updated_at"}),
 	}).Create(&row).Error
-
-	_ = s.db.Where("role_code = ?", r.Code).Delete(&sysRolePermRow{}).Error
-	if len(r.Permissions) > 0 {
-		permRows := make([]sysRolePermRow, 0, len(r.Permissions))
-		for _, p := range r.Permissions {
-			permRows = append(permRows, sysRolePermRow{
-				RoleCode:  r.Code,
-				PermCode:  p,
-				CreatedAt: now,
-			})
-		}
-		_ = s.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&permRows).Error
-	}
 }
 
 func (s *Service) deletePersistedRoleLocked(code string) {
@@ -313,7 +222,5 @@ func (s *Service) deletePersistedUserLocked(phone string) {
 	if s.db == nil {
 		return
 	}
-	_ = s.db.Where("user_phone = ?", phone).Delete(&sysUserRoleRow{}).Error
-	_ = s.db.Where("phone = ?", phone).Delete(&adminUserRow{}).Error
 	_ = s.db.Where("phone = ?", phone).Delete(&userRow{}).Error
 }

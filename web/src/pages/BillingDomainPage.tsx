@@ -37,9 +37,6 @@ interface PlanEntitlementsDTO {
   mcp_enabled?: boolean;
   cli_enabled?: boolean;
   watermark_free?: boolean;
-  max_byok_muse_slots?: number;
-  max_byok_doubao_slots?: number;
-  max_publish_per_platform?: number;
   max_devices?: number;
   max_device_rebinds?: number;
   max_concurrency?: number;
@@ -193,7 +190,6 @@ const DEFAULT_NEW_PLAN_VALUES = {
   maxRebinds: 2,
   maxConcurrency: 4,
   cloudSyncMb: 1024,
-  maxPublishPerPlatform: 5,
   modelDiscountRate: '0.95',
   byokEnabled: true,
   mcpEnabled: true,
@@ -330,7 +326,6 @@ export function BillingDomainPage() {
       maxRebinds: ent.max_device_rebinds ?? 0,
       maxConcurrency: ent.max_concurrency ?? 1,
       cloudSyncMb: ent.cloud_sync_mb ?? 128,
-      maxPublishPerPlatform: ent.max_publish_per_platform ?? 1,
       modelDiscountRate: ent.model_discount_rate || '1.00',
       byokEnabled: Boolean(ent.byok_enabled),
       mcpEnabled: Boolean(ent.mcp_enabled),
@@ -387,7 +382,6 @@ export function BillingDomainPage() {
       vals.promoPriceYuan !== undefined &&
       vals.promoPriceYuan !== '' &&
       Number(vals.promoLimit) > 0;
-    const prevEnt = editingPlan?.entitlements ?? {};
     const payload: PlanDTO = {
       ...(editingPlan ?? {}),
       code: String(vals.code).trim(),
@@ -405,7 +399,6 @@ export function BillingDomainPage() {
       is_purchasable: Boolean(vals.isPurchasable),
       is_active: vals.isActive !== false,
       entitlements: {
-        ...prevEnt,
         byok_enabled: Boolean(vals.byokEnabled),
         mcp_enabled: Boolean(vals.mcpEnabled),
         cli_enabled: Boolean(vals.cliEnabled),
@@ -414,7 +407,6 @@ export function BillingDomainPage() {
         max_device_rebinds: Number(vals.maxRebinds ?? 0),
         max_concurrency: Number(vals.maxConcurrency ?? 1),
         cloud_sync_mb: Number(vals.cloudSyncMb ?? 128),
-        max_publish_per_platform: Number(vals.maxPublishPerPlatform ?? 1),
         model_discount_rate: String(vals.modelDiscountRate || '1.00').trim(),
       },
     };
@@ -1571,19 +1563,14 @@ export function BillingDomainPage() {
           </Row>
 
           <Row gutter={12}>
-            <Col span={8}>
+            <Col span={12}>
               <Form.Item name="maxConcurrency" label="最大并发任务">
                 <InputNumber min={1} max={32} addonAfter="路" style={{ width: '100%' }} />
               </Form.Item>
             </Col>
-            <Col span={8}>
+            <Col span={12}>
               <Form.Item name="cloudSyncMb" label="云同步空间">
                 <InputNumber min={32} max={20480} addonAfter="MB" style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="maxPublishPerPlatform" label="单平台账号上限">
-                <InputNumber min={1} max={50} addonAfter="个" style={{ width: '100%' }} />
               </Form.Item>
             </Col>
           </Row>

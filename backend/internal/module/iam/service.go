@@ -200,8 +200,7 @@ type Service struct {
 	otpStore          *sms.OTPStore
 	wechatAPIBase     string
 	registerEnabled   bool
-	users             map[string]*User       // keyed by phone PK
-	admins            map[string]*AdminUser  // keyed by phone PK
+	users             map[string]*User       // keyed by phone PK (unified creators & administrators)
 	roles             map[string]*RoleRecord // keyed by Casbin role code (`admin`, `user`, ...)
 	enforcer          *casbin.SyncedEnforcer
 	wechatStates      map[string]time.Time
@@ -220,7 +219,6 @@ func NewService(cfg config.Config, smsSender *sms.Sender) *Service {
 		wechatAPIBase:     "https://api.weixin.qq.com",
 		registerEnabled:   true,
 		users:             make(map[string]*User),
-		admins:            make(map[string]*AdminUser),
 		roles:             make(map[string]*RoleRecord),
 		enforcer:          newCasbinEnforcer(),
 		wechatStates:      make(map[string]time.Time),
@@ -236,15 +234,6 @@ func NewService(cfg config.Config, smsSender *sms.Sender) *Service {
 		if name == "" {
 			name = "系统管理员"
 		}
-		s.admins[adminPhone] = &AdminUser{
-			Phone:        adminPhone,
-			Name:         name,
-			Role:         "admin",
-			Permissions:  s.rolePermissionsLocked("admin"),
-			IsActive:     true,
-			CreatedAt:    time.Now(),
-			passwordHash: string(adminHash),
-		}
 		s.users[adminPhone] = &User{
 			Phone:           adminPhone,
 			Nickname:        name,
@@ -257,19 +246,21 @@ func NewService(cfg config.Config, smsSender *sms.Sender) *Service {
 	}
 
 	if initPhone := strings.TrimSpace(cfg.InitUserPhone); IsValidPhone(initPhone) && strings.TrimSpace(cfg.InitUserPassword) != "" {
-		userHash, _ := bcrypt.GenerateFromPassword([]byte(cfg.InitUserPassword), bcrypt.DefaultCost)
-		nick := strings.TrimSpace(cfg.InitUserName)
-		if nick == "" {
-			nick = "默认创作者"
-		}
-		s.users[initPhone] = &User{
-			Phone:           initPhone,
-			Nickname:        nick,
-			Role:            "user",
-			PreferredLocale: i18n.LocaleZhCN,
-			Status:          "active",
-			CreatedAt:       time.Now(),
-			passwordHash:    string(userHash),
+		if _, exists := s.users[initPhone]; !exists {
+			userHash, _ := bcrypt.GenerateFromPassword([]byte(cfg.InitUserPassword), bcrypt.DefaultCost)
+			nick := strings.TrimSpace(cfg.InitUserName)
+			if nick == "" {
+				nick = "默认创作者"
+			}
+			s.users[initPhone] = &User{
+				Phone:           initPhone,
+				Nickname:        nick,
+				Role:            "user",
+				PreferredLocale: i18n.LocaleZhCN,
+				Status:          "active",
+				CreatedAt:       time.Now(),
+				passwordHash:    string(userHash),
+			}
 		}
 	}
 	return s
@@ -315,7 +306,29 @@ func (s *Service) GetPublicAuthConfig(_ context.Context) PublicAuthConfig {
 		WeChatAppConfigured: wxAppCfg,
 		WeChatAppID:         s.cfg.WeChatWeb.AppID,
 		WeChatRedirectURI:   s.cfg.WeChatWeb.RedirectURI,
-		AdminInitialized:    len(s.admins) > 0,
+		AdminInitialized:    s.hasAdminInitializedLocked(),
+	}
+}
+
+func (s *Service) hasAdminInitializedLocked() bool {
+	for _, u := range s.users {
+		if u != nil && u.Status == "active" && s.roleHasAdminAccessLocked(u.Role) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) userToAdminViewLocked(u *User) AdminUser {
+	rc := normalizeRole(u.Role)
+	return AdminUser{
+		Phone:        u.Phone,
+		Name:         u.Nickname,
+		Role:         rc,
+		Permissions:  s.rolePermissionsLocked(rc),
+		IsActive:     u.Status == "active",
+		CreatedAt:    u.CreatedAt,
+		passwordHash: u.passwordHash,
 	}
 }
 
@@ -360,7 +373,7 @@ func (s *Service) BootstrapAccounts(_ context.Context, in BootstrapInput) (*Admi
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.admins) > 0 {
+	if s.hasAdminInitializedLocked() {
 		return nil, errs.Conflict(errs.CodeBootstrapAlreadyInit)
 	}
 
@@ -372,29 +385,17 @@ func (s *Service) BootstrapAccounts(_ context.Context, in BootstrapInput) (*Admi
 	if adminName == "" {
 		adminName = "系统管理员"
 	}
-	adm := &AdminUser{
-		Phone:        adminPhone,
-		Name:         adminName,
-		Role:         "admin",
-		Permissions:  s.rolePermissionsLocked("admin"),
-		IsActive:     true,
-		CreatedAt:    time.Now(),
-		passwordHash: string(adminHash),
+	adminUser := &User{
+		Phone:           adminPhone,
+		Nickname:        adminName,
+		Role:            "admin",
+		PreferredLocale: i18n.LocaleZhCN,
+		Status:          "active",
+		CreatedAt:       time.Now(),
+		passwordHash:    string(adminHash),
 	}
-	s.admins[adminPhone] = adm
-	s.persistAdminLocked(adm)
-	if _, exists := s.users[adminPhone]; !exists {
-		s.users[adminPhone] = &User{
-			Phone:           adm.Phone,
-			Nickname:        adm.Name,
-			Role:            "admin",
-			PreferredLocale: i18n.LocaleZhCN,
-			Status:          "active",
-			CreatedAt:       adm.CreatedAt,
-			passwordHash:    adm.passwordHash,
-		}
-		s.persistUserLocked(s.users[adminPhone])
-	}
+	s.users[adminPhone] = adminUser
+	s.persistUserLocked(adminUser)
 
 	if userPhone := strings.TrimSpace(in.InitUserPhone); IsValidPhone(userPhone) && len(strings.TrimSpace(in.InitUserPassword)) >= 6 {
 		if _, exists := s.users[userPhone]; !exists {
@@ -416,7 +417,8 @@ func (s *Service) BootstrapAccounts(_ context.Context, in BootstrapInput) (*Admi
 		}
 	}
 
-	return s.issueAdminTokenLocked(adm)
+	admView := s.userToAdminViewLocked(adminUser)
+	return s.issueAdminTokenLocked(&admView)
 }
 
 func (s *Service) LoginByPassword(_ context.Context, phone, password, locale string) (*AuthResult, error) {
@@ -433,35 +435,13 @@ func (s *Service) LoginByPassword(_ context.Context, phone, password, locale str
 
 	u, exists := s.users[phone]
 	if !exists {
-		if adm, admOK := s.admins[phone]; admOK && adm.IsActive {
-			if bcrypt.CompareHashAndPassword([]byte(adm.passwordHash), []byte(password)) != nil {
-				return nil, errs.New(errs.CodeInvalidCredentials, http.StatusUnauthorized, nil)
-			}
-			u = &User{
-				Phone:           adm.Phone,
-				Nickname:        adm.Name,
-				Role:            normalizeRole(adm.Role),
-				PreferredLocale: i18n.NormalizeLocale(locale),
-				Status:          "active",
-				CreatedAt:       adm.CreatedAt,
-				passwordHash:    adm.passwordHash,
-			}
-			s.users[phone] = u
-			s.persistUserLocked(u)
-			return s.issueUserTokenLocked(u)
-		}
 		return nil, errs.New(errs.CodeInvalidCredentials, http.StatusUnauthorized, nil)
 	}
 	if u.Status != "active" {
 		return nil, errs.Forbidden(errs.CodeAccountDisabled)
 	}
 	if u.passwordHash == "" || bcrypt.CompareHashAndPassword([]byte(u.passwordHash), []byte(password)) != nil {
-		// Also check if admin password was updated on s.admins[phone]
-		if adm, admOK := s.admins[phone]; admOK && adm.IsActive && bcrypt.CompareHashAndPassword([]byte(adm.passwordHash), []byte(password)) == nil {
-			u.passwordHash = adm.passwordHash
-		} else {
-			return nil, errs.New(errs.CodeInvalidCredentials, http.StatusUnauthorized, nil)
-		}
+		return nil, errs.New(errs.CodeInvalidCredentials, http.StatusUnauthorized, nil)
 	}
 	if locale != "" {
 		u.PreferredLocale = i18n.NormalizeLocale(locale)
@@ -486,9 +466,6 @@ func (s *Service) RegisterByPhone(_ context.Context, in RegisterInput) (*AuthRes
 		return nil, errs.Forbidden(errs.CodeRegisterDisabled)
 	}
 	if _, exists := s.users[phone]; exists {
-		return nil, errs.Conflict(errs.CodePhoneAlreadyExists, map[string]string{"phone": phone})
-	}
-	if _, exists := s.admins[phone]; exists {
 		return nil, errs.Conflict(errs.CodePhoneAlreadyExists, map[string]string{"phone": phone})
 	}
 	if s.smsSender.Enabled() && strings.TrimSpace(in.WeChatBindTicket) == "" {
@@ -994,43 +971,22 @@ func (s *Service) AdminLogin(_ context.Context, phone, password string) (*AdminA
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if adm, ok := s.admins[phone]; ok {
-		if !adm.IsActive {
-			return nil, errs.Forbidden(errs.CodeAccountDisabled)
-		}
-		if bcrypt.CompareHashAndPassword([]byte(adm.passwordHash), []byte(password)) != nil {
-			return nil, errs.New(errs.CodeInvalidCredentials, http.StatusUnauthorized, nil)
-		}
-		if !s.roleHasAdminAccessLocked(adm.Role) {
-			return nil, errs.Forbidden(errs.CodeAdminAccessDenied)
-		}
-		return s.issueAdminTokenLocked(adm)
+	u, ok := s.users[phone]
+	if !ok {
+		return nil, errs.New(errs.CodeInvalidCredentials, http.StatusUnauthorized, nil)
 	}
-
-	if u, ok := s.users[phone]; ok {
-		if u.Status != "active" {
-			return nil, errs.Forbidden(errs.CodeAccountDisabled)
-		}
-		if u.passwordHash == "" || bcrypt.CompareHashAndPassword([]byte(u.passwordHash), []byte(password)) != nil {
-			return nil, errs.New(errs.CodeInvalidCredentials, http.StatusUnauthorized, nil)
-		}
-		roleCode := normalizeRole(u.Role)
-		if !s.roleHasAdminAccessLocked(roleCode) {
-			return nil, errs.Forbidden(errs.CodeAdminAccessDenied)
-		}
-		adm := &AdminUser{
-			Phone:        u.Phone,
-			Name:         u.Nickname,
-			Role:         roleCode,
-			Permissions:  s.rolePermissionsLocked(roleCode),
-			IsActive:     true,
-			CreatedAt:    u.CreatedAt,
-			passwordHash: u.passwordHash,
-		}
-		return s.issueAdminTokenLocked(adm)
+	if u.Status != "active" {
+		return nil, errs.Forbidden(errs.CodeAccountDisabled)
 	}
-
-	return nil, errs.New(errs.CodeInvalidCredentials, http.StatusUnauthorized, nil)
+	if u.passwordHash == "" || bcrypt.CompareHashAndPassword([]byte(u.passwordHash), []byte(password)) != nil {
+		return nil, errs.New(errs.CodeInvalidCredentials, http.StatusUnauthorized, nil)
+	}
+	roleCode := normalizeRole(u.Role)
+	if !s.roleHasAdminAccessLocked(roleCode) {
+		return nil, errs.Forbidden(errs.CodeAdminAccessDenied)
+	}
+	admView := s.userToAdminViewLocked(u)
+	return s.issueAdminTokenLocked(&admView)
 }
 
 func (s *Service) GetUser(_ context.Context, phone string) (*User, error) {
@@ -1127,18 +1083,11 @@ func (s *Service) ResetUserPasswordAdmin(_ context.Context, phone, newPassword s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u, exists := s.users[phone]
-	adm, admExists := s.admins[phone]
-	if !exists && !admExists {
+	if !exists {
 		return errs.NotFound()
 	}
-	if exists {
-		u.passwordHash = string(hash)
-		s.persistUserLocked(u)
-	}
-	if admExists {
-		adm.passwordHash = string(hash)
-		s.persistAdminLocked(adm)
-	}
+	u.passwordHash = string(hash)
+	s.persistUserLocked(u)
 	return nil
 }
 
@@ -1153,13 +1102,10 @@ func (s *Service) DeleteUserAdmin(_ context.Context, operatorPhone, targetPhone 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, uExists := s.users[targetPhone]
-	_, admExists := s.admins[targetPhone]
-	if !uExists && !admExists {
+	if _, uExists := s.users[targetPhone]; !uExists {
 		return errs.NotFound()
 	}
 	delete(s.users, targetPhone)
-	delete(s.admins, targetPhone)
 	s.deletePersistedUserLocked(targetPhone)
 	return nil
 }
@@ -1167,12 +1113,11 @@ func (s *Service) DeleteUserAdmin(_ context.Context, operatorPhone, targetPhone 
 func (s *Service) ListAdmins(_ context.Context) ([]AdminUser, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]AdminUser, 0, len(s.admins))
-	for _, a := range s.admins {
-		cp := *a
-		cp.Role = normalizeRole(cp.Role)
-		cp.Permissions = s.rolePermissionsLocked(cp.Role)
-		out = append(out, cp)
+	out := make([]AdminUser, 0)
+	for _, u := range s.users {
+		if u != nil && s.roleHasAdminAccessLocked(u.Role) {
+			out = append(out, s.userToAdminViewLocked(u))
+		}
 	}
 	return out, nil
 }
@@ -1199,37 +1144,25 @@ func (s *Service) CreateAdminAccount(_ context.Context, phone, password, name, r
 	if _, ok := s.roles[role]; !ok {
 		role = "admin"
 	}
-	if _, exists := s.admins[phone]; exists {
+	if _, exists := s.users[phone]; exists {
 		return nil, errs.Conflict(errs.CodePhoneAlreadyExists, map[string]string{"phone": phone})
 	}
 	if strings.TrimSpace(name) == "" {
 		name = "运营管理员"
 	}
-	adm := &AdminUser{
-		Phone:        phone,
-		Name:         strings.TrimSpace(name),
-		Role:         role,
-		Permissions:  s.rolePermissionsLocked(role),
-		IsActive:     true,
-		CreatedAt:    time.Now(),
-		passwordHash: string(hash),
+	u := &User{
+		Phone:           phone,
+		Nickname:        strings.TrimSpace(name),
+		Role:            role,
+		PreferredLocale: i18n.LocaleZhCN,
+		Status:          "active",
+		CreatedAt:       time.Now(),
+		passwordHash:    string(hash),
 	}
-	s.admins[phone] = adm
-	s.persistAdminLocked(adm)
-	if _, uExists := s.users[phone]; !uExists {
-		s.users[phone] = &User{
-			Phone:           adm.Phone,
-			Nickname:        adm.Name,
-			Role:            adm.Role,
-			PreferredLocale: i18n.LocaleZhCN,
-			Status:          "active",
-			CreatedAt:       adm.CreatedAt,
-			passwordHash:    adm.passwordHash,
-		}
-		s.persistUserLocked(s.users[phone])
-	}
-	cp := *adm
-	return &cp, nil
+	s.users[phone] = u
+	s.persistUserLocked(u)
+	admView := s.userToAdminViewLocked(u)
+	return &admView, nil
 }
 
 func (s *Service) popWeChatTicketLocked(ticket string, now time.Time) (wechatBindTicket, bool) {

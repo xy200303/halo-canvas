@@ -144,30 +144,13 @@ func (s *Service) GetAdminProfile(_ context.Context, phone string) (*AdminUser, 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	if adm, ok := s.admins[phone]; ok && adm.IsActive {
-		roleCode := normalizeRole(adm.Role)
-		if !s.roleHasAdminAccessLocked(roleCode) {
-			return nil, errs.Forbidden(errs.CodeAdminAccessDenied)
-		}
-		cp := *adm
-		cp.Role = roleCode
-		cp.Permissions = s.rolePermissionsLocked(roleCode)
-		return &cp, nil
-	}
-
 	if u, ok := s.users[phone]; ok && u.Status == "active" {
 		roleCode := normalizeRole(u.Role)
 		if !s.roleHasAdminAccessLocked(roleCode) {
 			return nil, errs.Forbidden(errs.CodeAdminAccessDenied)
 		}
-		return &AdminUser{
-			Phone:       u.Phone,
-			Name:        u.Nickname,
-			Role:        roleCode,
-			IsActive:    true,
-			CreatedAt:   u.CreatedAt,
-			Permissions: s.rolePermissionsLocked(roleCode),
-		}, nil
+		admView := s.userToAdminViewLocked(u)
+		return &admView, nil
 	}
 
 	return nil, errs.Unauthorized()
@@ -178,19 +161,8 @@ func (s *Service) ListRoles(_ context.Context) ([]RoleRecord, error) {
 	defer s.mu.RUnlock()
 
 	counts := make(map[string]int, len(s.roles))
-	seen := make(map[string]bool)
-	for phone, a := range s.admins {
-		if a.IsActive {
-			rc := normalizeRole(a.Role)
-			counts[rc]++
-			seen[phone+":"+rc] = true
-		}
-	}
-	for phone, u := range s.users {
-		rc := normalizeRole(u.Role)
-		if !seen[phone+":"+rc] {
-			counts[rc]++
-		}
+	for _, u := range s.users {
+		counts[normalizeRole(u.Role)]++
 	}
 
 	out := make([]RoleRecord, 0, len(s.roles))
@@ -318,13 +290,6 @@ func (s *Service) DeleteRole(_ context.Context, roleCode string) error {
 			s.persistUserLocked(u)
 		}
 	}
-	for _, a := range s.admins {
-		if normalizeRole(a.Role) == code {
-			a.Role = "user"
-			a.IsActive = false
-			s.persistAdminLocked(a)
-		}
-	}
 	s.reloadCasbinPoliciesLocked()
 	return nil
 }
@@ -345,21 +310,6 @@ func (s *Service) SetUserRole(_ context.Context, phone, roleCode string) (*User,
 	}
 	u.Role = code
 	s.persistUserLocked(u)
-	if s.roleHasAdminAccessLocked(code) {
-		s.admins[phone] = &AdminUser{
-			Phone:        u.Phone,
-			Name:         u.Nickname,
-			Role:         code,
-			IsActive:     true,
-			CreatedAt:    u.CreatedAt,
-			passwordHash: u.passwordHash,
-		}
-		s.persistAdminLocked(s.admins[phone])
-	} else if adm, ok := s.admins[phone]; ok && phone != strings.TrimSpace(s.cfg.AdminPhone) {
-		adm.Role = code
-		adm.IsActive = false
-		s.persistAdminLocked(adm)
-	}
 	cp := *u
 	return &cp, nil
 }
