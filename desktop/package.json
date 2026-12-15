@@ -54,6 +54,7 @@
     "eslint": "^10.16.0",
     "lucide-react": "^1.59.0",
     "mime": "^4.1.1",
+    "nanoid": "^5.1.16",
     "radix-ui": "^1.7.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

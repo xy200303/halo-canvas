@@ -105,6 +105,9 @@ importers:
       mime:
         specifier: ^4.1.1
         version: 4.1.2
+      nanoid:
+        specifier: ^5.1.16
+        version: 5.1.16
       radix-ui:
         specifier: ^1.7.0
         version: 1.8.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
