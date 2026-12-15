@@ -95,7 +95,7 @@ jobs:
             cli_asset: halo-windows-amd64.exe
             dist_script: dist:win
           - label: macOS Apple Silicon (DMG/ZIP + halo)
-            os: macos-latest
+            os: macos-15-intel
             platform_id: mac-arm64
             cli_target: darwin-arm64
             cli_src: ../cli/dist/mac-arm64/halo
