@@ -13,13 +13,12 @@ import (
 
 const (
 	CtxKeyUserID = "halo_user_id"
-	CtxKeyRole   = "halo_role"
 )
 
-// PolicyEvaluator decouples HTTP route guards from the underlying Casbin SyncedEnforcer in module/iam.
-// Software membership tiers (free / monthly / lifetime, etc.) are intentionally excluded from RBAC.
+// PolicyEvaluator is the single authorization gateway backed by Casbin SyncedEnforcer + `casbin_rule` in module/iam.
+// All checks evaluate live by authenticated user phone (`g` -> `p`), never trusting stale role claims inside JWTs.
 type PolicyEvaluator interface {
-	HasPermission(roleCode, permCode string) bool
+	CheckPermission(subject, permCode string) bool
 }
 
 type Access struct {
@@ -38,22 +37,10 @@ func NewAccess(jwtSecret string, evaluator ...PolicyEvaluator) *Access {
 	}
 }
 
-func NormalizeRoleCode(raw string) string {
-	r := strings.TrimSpace(raw)
-	if r == "super_admin" {
-		return "admin"
-	}
-	if r == "" {
-		return "user"
-	}
-	return r
-}
-
 func (a *Access) OptionalUser() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if claims, err := a.parseBearer(c); err == nil && claims != nil {
-			c.Set(CtxKeyUserID, claims.UserID)
-			c.Set(CtxKeyRole, NormalizeRoleCode(claims.Role))
+			c.Set(CtxKeyUserID, strings.TrimSpace(claims.UserID))
 		}
 		c.Next()
 	}
@@ -67,13 +54,24 @@ func (a *Access) RequireUser() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		c.Set(CtxKeyUserID, claims.UserID)
-		c.Set(CtxKeyRole, NormalizeRoleCode(claims.Role))
+		c.Set(CtxKeyUserID, strings.TrimSpace(claims.UserID))
 		c.Next()
 	}
 }
 
-// Require enforces an Admin RBAC permission code registered in opregistry.Default via Casbin.
+// Can evaluates whether the current request caller holds `permCode` in Casbin (`casbin_rule`) in real time.
+func (a *Access) Can(c *gin.Context, permCode string) bool {
+	if !opregistry.Default.Exists(permCode) {
+		panic("unregistered permission code: " + permCode)
+	}
+	caller := strings.TrimSpace(c.GetString(CtxKeyUserID))
+	if caller == "" || a.evaluator == nil {
+		return false
+	}
+	return a.evaluator.CheckPermission(caller, permCode)
+}
+
+// Require enforces an Admin RBAC permission code registered in opregistry.Default via the single Casbin gateway.
 func (a *Access) Require(permCode string) gin.HandlerFunc {
 	if !opregistry.Default.Exists(permCode) {
 		panic("unregistered permission code: " + permCode)
@@ -85,20 +83,12 @@ func (a *Access) Require(permCode string) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		roleCode := NormalizeRoleCode(claims.Role)
-		allowed := false
-		if a.evaluator != nil {
-			allowed = a.evaluator.HasPermission(roleCode, permCode)
-		} else {
-			allowed = roleCode == "admin"
-		}
-		if !allowed {
+		c.Set(CtxKeyUserID, strings.TrimSpace(claims.UserID))
+		if !a.Can(c, permCode) {
 			response.Fail(c, errs.Forbidden(errs.CodeForbidden))
 			c.Abort()
 			return
 		}
-		c.Set(CtxKeyUserID, claims.UserID)
-		c.Set(CtxKeyRole, roleCode)
 		c.Next()
 	}
 }
@@ -110,10 +100,10 @@ func (a *Access) OwnsPhone(c *gin.Context, ownerPhone string) bool {
 	if target == "" || caller == "" {
 		return false
 	}
-	if NormalizeRoleCode(c.GetString(CtxKeyRole)) == "admin" {
+	if caller == target {
 		return true
 	}
-	return caller == target
+	return a.Can(c, "system:write")
 }
 
 func (a *Access) CheckOwner(c *gin.Context, ownerPhone string) error {

@@ -427,7 +427,7 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 	})
 
 	v1.GET("/community/canvases/:id", ct.Access.OptionalUser(), func(c *gin.Context) {
-		isAdmin := c.GetString(middleware.CtxKeyRole) == "admin"
+		isAdmin := ct.Access.Can(c, "content:read")
 		item, err := ct.Content.GetCommunityCanvas(
 			c.Request.Context(),
 			c.Param("id"),
@@ -442,7 +442,7 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 	})
 
 	v1.GET("/community/canvases/:id/comments", ct.Access.OptionalUser(), func(c *gin.Context) {
-		isAdmin := c.GetString(middleware.CtxKeyRole) == "admin"
+		isAdmin := ct.Access.Can(c, "content:read")
 		comments, err := ct.Content.ListCommunityComments(
 			c.Request.Context(),
 			c.Param("id"),
@@ -982,7 +982,7 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 
 	authed.DELETE("/community/canvases/:id", func(c *gin.Context) {
 		userPhone := c.GetString(middleware.CtxKeyUserID)
-		isAdmin := c.GetString(middleware.CtxKeyRole) == "admin"
+		isAdmin := ct.Access.Can(c, "content:write")
 		if err := ct.Content.DeleteCommunityCanvas(c.Request.Context(), c.Param("id"), userPhone, isAdmin); err != nil {
 			response.Fail(c, err)
 			return
@@ -1035,7 +1035,7 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 
 	authed.DELETE("/community/canvases/:id/comments/:commentId", func(c *gin.Context) {
 		userPhone := c.GetString(middleware.CtxKeyUserID)
-		isAdmin := c.GetString(middleware.CtxKeyRole) == "admin"
+		isAdmin := ct.Access.Can(c, "content:write")
 		if err := ct.Content.DeleteCommunityComment(c.Request.Context(), c.Param("id"), c.Param("commentId"), userPhone, isAdmin); err != nil {
 			response.Fail(c, err)
 			return

@@ -1,11 +1,12 @@
 package iam
 
 import (
-	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
 
+	gormadapter "github.com/casbin/gorm-adapter/v3"
+	"github.com/halocanvas/halo-canvas/backend/internal/pkg/opregistry"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -19,7 +20,6 @@ type userRow struct {
 	WeChatUnionID   *string    `gorm:"column:wechat_union_id"`
 	PreferredLocale string     `gorm:"column:preferred_locale"`
 	Status          string     `gorm:"column:status"`
-	RoleCode        string     `gorm:"column:role_code"`
 	LastLoginAt     *time.Time `gorm:"column:last_login_at"`
 	CreatedAt       time.Time  `gorm:"column:created_at"`
 	UpdatedAt       time.Time  `gorm:"column:updated_at"`
@@ -33,7 +33,6 @@ type sysRoleRow struct {
 	Description string    `gorm:"column:description"`
 	IsBuiltin   bool      `gorm:"column:is_builtin"`
 	Status      string    `gorm:"column:status"`
-	Permissions []byte    `gorm:"column:permissions;type:jsonb"`
 	CreatedAt   time.Time `gorm:"column:created_at"`
 	UpdatedAt   time.Time `gorm:"column:updated_at"`
 }
@@ -64,7 +63,8 @@ func derefStr(p *string) string {
 	return *p
 }
 
-// AttachDB synchronizes Casbin RBAC roles (`sys_roles.permissions`), unified `users` (`role_code`), and `auth.register_enabled`.
+// AttachDB binds official Casbin `gorm-adapter/v3` onto `casbin_rule` (with GORM AutoMigrate strictly disabled),
+// loads pure role display metadata (`sys_roles`), and synchronizes pure account identities (`users`).
 func (s *Service) AttachDB(db *gorm.DB) error {
 	if db == nil {
 		return nil
@@ -81,52 +81,75 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		}
 	}
 
-	// 2. Load or seed Casbin roles from `sys_roles.permissions`
+	// 2. Bind official Casbin gorm-adapter/v3 to `casbin_rule` without AutoMigrate
+	casbinDB := db.Session(&gorm.Session{})
+	gormadapter.TurnOffAutoMigrate(casbinDB)
+	adapter, err := gormadapter.NewAdapterByDBUseTableName(casbinDB, "", "casbin_rule")
+	if err != nil {
+		return err
+	}
+	s.enforcer.SetAdapter(adapter)
+	s.enforcer.EnableAutoSave(true)
+	if err := s.enforcer.LoadPolicy(); err != nil {
+		return err
+	}
+
+	// 3. Load pure role display metadata from `sys_roles`
 	var roleRows []sysRoleRow
 	if err := db.Find(&roleRows).Error; err != nil {
 		return err
 	}
 	for _, rr := range roleRows {
-		var rawPerms []string
-		if len(rr.Permissions) > 0 {
-			_ = json.Unmarshal(rr.Permissions, &rawPerms)
-		}
-		perms := sanitizePerms(rr.Code, rawPerms)
-		if rr.Code == "admin" && len(perms) < len(s.roles["admin"].Permissions) {
-			perms = s.roles["admin"].Permissions
-		}
-		if rr.Code == "user" && len(perms) == 0 {
-			perms = []string{"client:workspace"}
-		}
 		s.roles[rr.Code] = &RoleRecord{
 			Code:        rr.Code,
 			Name:        rr.Name,
 			Description: rr.Description,
 			IsBuiltin:   rr.IsBuiltin,
 			Status:      rr.Status,
-			Permissions: perms,
 			UpdatedAt:   rr.UpdatedAt,
 		}
 	}
 	for _, role := range s.roles {
 		s.persistRoleLocked(role)
 	}
-	s.reloadCasbinPoliciesLocked()
 
-	// 3. Load unified `users` table (creators & admins share the sole `users` table)
+	// Ensure baseline policies & anti-lockout admin rules exist in `casbin_rule`
+	if existingAdminPerms := s.rolePermissionsLocked("admin"); len(existingAdminPerms) == 0 {
+		s.setRolePermissionsCasbinLocked("admin", opregistry.Default.AllCodes())
+	} else {
+		merged := sanitizePerms("admin", existingAdminPerms)
+		if len(merged) != len(existingAdminPerms) {
+			s.setRolePermissionsCasbinLocked("admin", merged)
+		}
+	}
+	if existingUserPerms := s.rolePermissionsLocked("user"); len(existingUserPerms) == 0 {
+		s.setRolePermissionsCasbinLocked("user", []string{"client:workspace"})
+	}
+
+	// 4. Load pure `users` identity table and resolve live roles directly from `casbin_rule`
+	envRoleHints := make(map[string]string, len(s.users))
+	for ph, u := range s.users {
+		envRoleHints[ph] = normalizeRole(u.Role)
+	}
 	var uRows []userRow
 	if err := db.Find(&uRows).Error; err != nil {
 		return err
 	}
 	for _, ur := range uRows {
-		roleCode := normalizeRole(ur.RoleCode)
 		openID := derefStr(ur.WeChatOpenID)
 		unionID := derefStr(ur.WeChatUnionID)
+		if existingRoles, _ := s.enforcer.GetRolesForUser(ur.Phone); len(existingRoles) == 0 {
+			fallback := envRoleHints[ur.Phone]
+			if fallback == "" {
+				fallback = "user"
+			}
+			_, _ = s.enforcer.AddGroupingPolicy(ur.Phone, roleSubject(fallback))
+		}
 		s.users[ur.Phone] = &User{
 			Phone:           ur.Phone,
 			Nickname:        ur.Nickname,
 			AvatarURL:       ur.AvatarURL,
-			Role:            roleCode,
+			Role:            s.primaryRoleLocked(ur.Phone),
 			WeChatBound:     openID != "" || unionID != "",
 			WeChatOpenID:    openID,
 			WeChatUnionID:   unionID,
@@ -137,9 +160,14 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		}
 	}
 
-	// Persist any env-bootstrapped accounts that weren't in DB yet
+	// Persist any env-bootstrapped accounts not yet in DB and ensure their `g` rule exists in `casbin_rule`
 	for _, u := range s.users {
 		s.persistUserLocked(u)
+		if existingRoles, _ := s.enforcer.GetRolesForUser(u.Phone); len(existingRoles) == 0 {
+			s.assignUserRoleCasbinLocked(u.Phone, u.Role)
+		} else {
+			u.Role = s.primaryRoleLocked(u.Phone)
+		}
 	}
 	return nil
 }
@@ -166,7 +194,6 @@ func (s *Service) persistUserLocked(u *User) {
 	if created.IsZero() {
 		created = now
 	}
-	u.Role = normalizeRole(u.Role)
 	row := userRow{
 		Phone:           u.Phone,
 		PasswordHash:    u.passwordHash,
@@ -176,11 +203,16 @@ func (s *Service) persistUserLocked(u *User) {
 		WeChatUnionID:   nullableStr(u.WeChatUnionID),
 		PreferredLocale: u.PreferredLocale,
 		Status:          u.Status,
-		RoleCode:        u.Role,
 		CreatedAt:       created,
 		UpdatedAt:       now,
 	}
-	_ = s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
+	_ = s.db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "phone"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"password_hash", "nickname", "avatar_url", "wechat_open_id",
+			"wechat_union_id", "preferred_locale", "status", "updated_at",
+		}),
+	}).Create(&row).Error
 }
 
 func (s *Service) persistRoleLocked(r *RoleRecord) {
@@ -191,23 +223,18 @@ func (s *Service) persistRoleLocked(r *RoleRecord) {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	permsJSON, _ := json.Marshal(r.Permissions)
-	if len(permsJSON) == 0 || string(permsJSON) == "null" {
-		permsJSON = []byte("[]")
-	}
 	row := sysRoleRow{
 		Code:        r.Code,
 		Name:        r.Name,
 		Description: r.Description,
 		IsBuiltin:   r.IsBuiltin,
 		Status:      r.Status,
-		Permissions: permsJSON,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
 	_ = s.db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "code"}},
-		DoUpdates: clause.AssignmentColumns([]string{"name", "description", "is_builtin", "status", "permissions", "updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"name", "description", "is_builtin", "status", "updated_at"}),
 	}).Create(&row).Error
 }
 

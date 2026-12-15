@@ -118,34 +118,34 @@ func TestPhonePrimaryKeyBootstrapSMSAndWeChatAuth(t *testing.T) {
 		t.Fatalf("expected instant bound login on second wechat scan, got %+v err=%v", cb2, err)
 	}
 
-	// 4. Casbin RBAC: only `admin` and `user` roles by default; `user` has client:workspace only (no admin console access)
+	// 4. Casbin RBAC via single CheckPermission entry point (`g` user->role & `p` role->perm)
 	roles, err := svc.ListRoles(ctx)
 	if err != nil || len(roles) != 2 {
 		t.Fatalf("expected exactly 2 baseline Casbin roles (admin & user), got %d err=%v", len(roles), err)
 	}
-	if !svc.HasPermission("admin", "billing:write") || !svc.HasPermission("admin", "menu.system.roles") {
-		t.Fatalf("expected admin role to pass Casbin admin permissions")
+	if !svc.CheckPermission("13800000000", "billing:write") || !svc.CheckPermission("13800000000", "menu.system.roles") {
+		t.Fatalf("expected seeded admin phone to pass Casbin admin permissions via g(phone, role:admin)")
 	}
-	if !svc.HasPermission("user", "client:workspace") || svc.HasPermission("user", "dashboard:read") {
-		t.Fatalf("expected user role to only have client:workspace and ZERO admin permissions")
+	if !svc.CheckPermission("13800138000", "client:workspace") || svc.CheckPermission("13800138000", "dashboard:read") {
+		t.Fatalf("expected creator phone to only have client:workspace and ZERO admin permissions")
 	}
 	if _, err := svc.AdminLogin(ctx, "13800138000", "User@2026"); err == nil {
 		t.Fatalf("expected regular user (role:user) to be blocked from AdminLogin by Casbin")
 	}
 
 	// Live Casbin policy update via UpdateRolePermissions
-	if _, err := svc.UpdateRolePermissions(ctx, "admin", []string{"client:workspace"}); err != nil {
+	if _, err := svc.UpdateRolePermissions(ctx, "13800000000", "admin", []string{"client:workspace"}); err != nil {
 		t.Fatalf("update role permissions failed: %v", err)
 	}
-	if !svc.HasPermission("admin", "system:write") {
+	if !svc.CheckPermission("13800000000", "system:write") {
 		t.Fatalf("expected anti-lockout protection to preserve system:write on builtin admin role")
 	}
-	if svc.HasPermission("admin", "content:write") {
+	if svc.CheckPermission("13800000000", "content:write") {
 		t.Fatalf("expected unchecked content:write permission to be removed from Casbin live")
 	}
 
-	// 5. Anti-Escalation & Anti-Self-Lockout Guardrails
-	_, err = svc.UpsertRole(ctx, UpsertRoleInput{
+	// 5. Centralized Anti-Escalation & Anti-Self-Lockout Guardrails inside IAM methods
+	_, err = svc.UpsertRole(ctx, "13800000000", UpsertRoleInput{
 		Code:        "content_ops",
 		Name:        "内容运营",
 		Permissions: []string{"menu.content.prompts", "content:read", "system:write"},
@@ -153,13 +153,31 @@ func TestPhonePrimaryKeyBootstrapSMSAndWeChatAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create custom role content_ops failed: %v", err)
 	}
-	if err := svc.ValidateRoleGrant("13800000000", "admin", "user", nil, "13800000000"); err == nil {
+	opsUser, err := svc.CreateAdminAccount(ctx, "13800000000", "13900001111", "Ops@2026", "内容运营员", "content_ops")
+	if err != nil || opsUser.Role != "content_ops" {
+		t.Fatalf("create content_ops account failed: %+v err=%v", opsUser, err)
+	}
+	if !svc.CheckPermission("13900001111", "content:read") || svc.CheckPermission("13900001111", "billing:write") {
+		t.Fatalf("expected content_ops phone to reflect live Casbin grouping and policy permissions")
+	}
+	if _, err := svc.SetUserRole(ctx, "13800000000", "13800000000", "user"); err == nil {
 		t.Fatalf("expected self-role modification to be forbidden")
 	}
-	if err := svc.ValidateRoleGrant("13900001111", "content_ops", "content_ops", []string{"billing:write"}, ""); err == nil {
+	if _, err := svc.UpdateRolePermissions(ctx, "13900001111", "content_ops", []string{"billing:write"}); err == nil {
 		t.Fatalf("expected privilege escalation outside operator's own permission subset to be forbidden")
 	}
-	if err := svc.ValidateRoleGrant("13900001111", "content_ops", "admin", nil, "13800138000"); err == nil {
+	if _, err := svc.SetUserRole(ctx, "13900001111", "13800138000", "admin"); err == nil {
 		t.Fatalf("expected non-admin assigning builtin admin role to be forbidden")
+	}
+	if err := svc.DeleteUserAdmin(ctx, "13900001111", "13800000000"); err == nil {
+		t.Fatalf("expected non-admin deleting an admin account to be forbidden")
+	}
+
+	// Live role revocation immediately revokes permissions on user phone without waiting for JWT expiry
+	if _, err := svc.SetUserRole(ctx, "13800000000", "13900001111", "user"); err != nil {
+		t.Fatalf("demote content_ops user to role:user failed: %v", err)
+	}
+	if svc.CheckPermission("13900001111", "content:read") {
+		t.Fatalf("expected live role revocation in Casbin to take effect immediately")
 	}
 }

@@ -33,7 +33,7 @@ halo-canvas/
 ## 核心功能矩阵（100% 覆盖 MuseCanvas 全特性 + 商业化闭环）
 
 1. **手机号唯一主键 + 多通道认证 + 初始化账号体系**：
-   - 全库统一单账号表 `users(phone PRIMARY KEY, role_code)` + `sys_roles(code PRIMARY KEY, permissions JSONB)`，所有业务外键统一关联 `user_phone`；
+   - 全库统一单账号表 `users(phone PRIMARY KEY)` + 角色元数据表 `sys_roles` + 标准 `casbin_rule` 授权策略表，所有业务外键统一关联 `user_phone`；
    - 支持 **手机号+密码**、**腾讯云短信验证码登录（`TC3-HMAC-SHA256` 6元组 Fail-Closed + 60s 冷却 + 5次防爆破）**、**微信开放平台扫码/App OAuth2 登录与手机号绑定**；
    - 服务启动自动读取 `ADMIN_PHONE` / `INIT_USER_PHONE` 幂等初始化默认超管与种子体验账号，同时提供 `POST /api/v1/auth/bootstrap` 一键初始化接口。
 2. **腾讯云 COS + 阿里云 OSS + 本地磁盘三模存储驱动**：

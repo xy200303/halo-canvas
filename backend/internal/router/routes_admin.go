@@ -861,16 +861,6 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 	adm.DELETE("/users/:phone", ct.Access.Require("system:write"), func(c *gin.Context) {
 		operatorPhone := c.GetString(middleware.CtxKeyUserID)
 		targetPhone := strings.TrimSpace(c.Param("phone"))
-		if err := ct.IAM.ValidateRoleGrant(
-			operatorPhone,
-			c.GetString(middleware.CtxKeyRole),
-			"user",
-			nil,
-			targetPhone,
-		); err != nil {
-			response.Fail(c, err)
-			return
-		}
 		if ct.Billing.HasPaidOrders(c.Request.Context(), targetPhone) {
 			response.Fail(c, errs.Conflict(errs.CodePaidOrderProtected, nil))
 			return
@@ -933,12 +923,13 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, errs.BadRequest())
 			return
 		}
-		admUser, err := ct.IAM.CreateAdminAccount(c.Request.Context(), body.Phone, body.Password, body.Name, body.Role)
+		operatorPhone := c.GetString(middleware.CtxKeyUserID)
+		admUser, err := ct.IAM.CreateAdminAccount(c.Request.Context(), operatorPhone, body.Phone, body.Password, body.Name, body.Role)
 		if err != nil {
 			response.Fail(c, err)
 			return
 		}
-		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "create_admin", "admin_user", admUser.Phone, c.ClientIP(), map[string]any{"role": admUser.Role})
+		ct.Admin.RecordAudit(operatorPhone, "create_admin", "user", admUser.Phone, c.ClientIP(), map[string]any{"role": admUser.Role})
 		response.OK(c, admUser)
 	})
 
@@ -962,22 +953,13 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, errs.BadRequest())
 			return
 		}
-		if err := ct.IAM.ValidateRoleGrant(
-			c.GetString(middleware.CtxKeyUserID),
-			c.GetString(middleware.CtxKeyRole),
-			in.Code,
-			in.Permissions,
-			"",
-		); err != nil {
-			response.Fail(c, err)
-			return
-		}
-		saved, err := ct.IAM.UpsertRole(c.Request.Context(), in)
+		operatorPhone := c.GetString(middleware.CtxKeyUserID)
+		saved, err := ct.IAM.UpsertRole(c.Request.Context(), operatorPhone, in)
 		if err != nil {
 			response.Fail(c, err)
 			return
 		}
-		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "upsert_role", "sys_role", saved.Code, c.ClientIP(), map[string]any{"name": saved.Name})
+		ct.Admin.RecordAudit(operatorPhone, "upsert_role", "sys_role", saved.Code, c.ClientIP(), map[string]any{"name": saved.Name})
 		response.OK(c, saved)
 	})
 
@@ -989,42 +971,24 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, errs.BadRequest())
 			return
 		}
-		if err := ct.IAM.ValidateRoleGrant(
-			c.GetString(middleware.CtxKeyUserID),
-			c.GetString(middleware.CtxKeyRole),
-			c.Param("code"),
-			body.Permissions,
-			"",
-		); err != nil {
-			response.Fail(c, err)
-			return
-		}
-		updated, err := ct.IAM.UpdateRolePermissions(c.Request.Context(), c.Param("code"), body.Permissions)
+		operatorPhone := c.GetString(middleware.CtxKeyUserID)
+		updated, err := ct.IAM.UpdateRolePermissions(c.Request.Context(), operatorPhone, c.Param("code"), body.Permissions)
 		if err != nil {
 			response.Fail(c, err)
 			return
 		}
-		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "update_role_permissions", "sys_role", updated.Code, c.ClientIP(), map[string]any{"perm_count": len(updated.Permissions)})
+		ct.Admin.RecordAudit(operatorPhone, "update_role_permissions", "sys_role", updated.Code, c.ClientIP(), map[string]any{"perm_count": len(updated.Permissions)})
 		response.OK(c, updated)
 	})
 
 	adm.DELETE("/roles/:code", ct.Access.Require("system:write"), func(c *gin.Context) {
 		roleCode := c.Param("code")
-		if err := ct.IAM.ValidateRoleGrant(
-			c.GetString(middleware.CtxKeyUserID),
-			c.GetString(middleware.CtxKeyRole),
-			roleCode,
-			nil,
-			"",
-		); err != nil {
+		operatorPhone := c.GetString(middleware.CtxKeyUserID)
+		if err := ct.IAM.DeleteRole(c.Request.Context(), operatorPhone, roleCode); err != nil {
 			response.Fail(c, err)
 			return
 		}
-		if err := ct.IAM.DeleteRole(c.Request.Context(), roleCode); err != nil {
-			response.Fail(c, err)
-			return
-		}
-		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "delete_role", "sys_role", roleCode, c.ClientIP(), nil)
+		ct.Admin.RecordAudit(operatorPhone, "delete_role", "sys_role", roleCode, c.ClientIP(), nil)
 		response.OK(c, gin.H{"deleted": true, "code": roleCode})
 	})
 
@@ -1036,22 +1000,13 @@ func registerAdminRoutes(r *gin.Engine, ct *Container) {
 			response.Fail(c, errs.BadRequest())
 			return
 		}
-		if err := ct.IAM.ValidateRoleGrant(
-			c.GetString(middleware.CtxKeyUserID),
-			c.GetString(middleware.CtxKeyRole),
-			body.Role,
-			nil,
-			c.Param("phone"),
-		); err != nil {
-			response.Fail(c, err)
-			return
-		}
-		updated, err := ct.IAM.SetUserRole(c.Request.Context(), c.Param("phone"), body.Role)
+		operatorPhone := c.GetString(middleware.CtxKeyUserID)
+		updated, err := ct.IAM.SetUserRole(c.Request.Context(), operatorPhone, c.Param("phone"), body.Role)
 		if err != nil {
 			response.Fail(c, err)
 			return
 		}
-		ct.Admin.RecordAudit(c.GetString(middleware.CtxKeyUserID), "set_user_role", "user", updated.Phone, c.ClientIP(), map[string]any{"role": updated.Role})
+		ct.Admin.RecordAudit(operatorPhone, "set_user_role", "user", updated.Phone, c.ClientIP(), map[string]any{"role": updated.Role})
 		response.OK(c, updated)
 	})
 
