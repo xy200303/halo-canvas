@@ -592,7 +592,7 @@ func (r *Registry) alipayCall(ctx context.Context, method string, bizContent map
 		"format":      "JSON",
 		"charset":     "utf-8",
 		"sign_type":   "RSA2",
-		"timestamp":   time.Now().Format("2006-01-02 15:04:05"),
+		"timestamp":   time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05"),
 		"version":     "1.0",
 		"biz_content": string(bizBytes),
 	}

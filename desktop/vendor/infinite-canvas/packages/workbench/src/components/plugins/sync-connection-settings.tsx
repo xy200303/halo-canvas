@@ -68,7 +68,7 @@ export function SyncConnectionSettings({ entry, scope }: { entry: RegisteredCont
                 <Button disabled={busy || !config.url} variant="outline" onClick={() => void run("test")}>测试连接</Button>
                 <Button disabled={busy || !config.url} onClick={() => void run("sync")}>立即同步</Button>
             </div>
-            {config.lastSyncedAt && <p>上次同步 {new Date(config.lastSyncedAt).toLocaleString("zh-CN")}</p>}
+            {config.lastSyncedAt && <p>上次同步 {new Date(config.lastSyncedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}</p>}
         </>}
         {Object.values(progress).map((item) => <p key={item.domain}>{item.label} · {item.stage} {item.total ? `${item.current}/${item.total}` : ""}</p>)}
         <p role="status">{status || (!config ? "正在读取同步设置…" : "")}</p>

@@ -30,6 +30,7 @@ import type { ColumnsType, TableProps } from 'antd/es/table';
 import { type Key, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
+import { normalizeIsoToBeijingIfMatch } from '../shared/beijingTime';
 
 export interface EnterpriseFilterField {
   name: string;
@@ -290,7 +291,9 @@ export function EnterpriseTable<T extends object>({
       if (exportRow) return exportRow(row);
       const plain: Record<string, string | number> = {};
       for (const [k, v] of Object.entries(row as Record<string, unknown>)) {
-        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+        if (typeof v === 'string') {
+          plain[k] = normalizeIsoToBeijingIfMatch(v);
+        } else if (typeof v === 'number' || typeof v === 'boolean') {
           plain[k] = String(v);
         }
       }

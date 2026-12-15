@@ -21,6 +21,7 @@ import { useLocation, useSearchParams } from 'react-router-dom';
 import { adminRequest, type PagePayload } from '../api/client';
 import { DetailDrawer } from '../components/DetailDrawer';
 import { EnterpriseTable, useUrlPaginationParams } from '../components/EnterpriseTable';
+import { formatBeijingDateTime } from '../shared/beijingTime';
 import { useDictOptions } from '../shared/useDictOptions';
 import { useAdminStore } from '../stores/useAdminStore';
 import { CommunityCanvasesAdminView } from './CommunityCanvasesAdminView';
@@ -1160,7 +1161,13 @@ export function ContentDomainPage() {
                       { key: 'url', label: 'JSON 数据源', children: <code style={{ wordBreak: 'break-all' }}>{viewTarget.data.url}</code> },
                       { key: 'home', label: '来源主页', children: viewTarget.data.homepage || '-' },
                       { key: 'cnt', label: '缓存条数', children: `${viewTarget.data.cached_count ?? 0} 条` },
-                      { key: 'sync', label: '最近同步时间', children: viewTarget.data.last_synced_at || '尚未同步' },
+                      {
+                        key: 'sync',
+                        label: '最近同步时间',
+                        children: viewTarget.data.last_synced_at
+                          ? formatBeijingDateTime(viewTarget.data.last_synced_at)
+                          : '尚未同步',
+                      },
                       { key: 'err', label: '最近同步异常', children: viewTarget.data.last_error || '无' },
                     ],
                   },

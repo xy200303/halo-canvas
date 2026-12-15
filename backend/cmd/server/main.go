@@ -17,6 +17,7 @@ import (
 )
 
 func main() {
+	time.Local = time.FixedZone("Asia/Shanghai", 8*3600)
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 

@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router-dom';
 import { adminRequest, type PagePayload } from '../api/client';
 import { DetailDrawer } from '../components/DetailDrawer';
 import { EnterpriseTable, useUrlPaginationParams } from '../components/EnterpriseTable';
+import { formatBeijingDateTime } from '../shared/beijingTime';
 import { useAdminStore } from '../stores/useAdminStore';
 
 interface AdminCommunityCanvasDTO {
@@ -245,6 +246,12 @@ export function CommunityCanvasesAdminView() {
             render: (_, r) => `点赞 ${r.like_count} · 评论 ${r.comment_count} · 同款 ${r.remix_count}`,
           },
           {
+            title: '分享时间',
+            dataIndex: 'created_at',
+            width: 176,
+            render: (v: string) => <span className="tabular-nums">{formatBeijingDateTime(v)}</span>,
+          },
+          {
             title: '首页精选',
             dataIndex: 'is_featured',
             width: 100,
@@ -320,6 +327,7 @@ export function CommunityCanvasesAdminView() {
                     { key: 'vis', label: '可见范围', children: viewing.visibility === 'public' ? '公开广场' : '仅口令私密分享' },
                     { key: 'graph', label: '节点拓扑', children: `${viewing.node_count} 个节点 · ${viewing.connection_count} 条连线` },
                     { key: 'models', label: '涉及模型', children: viewing.models_used?.length ? viewing.models_used.join(', ') : '-' },
+                    { key: 'created', label: '分享时间', children: formatBeijingDateTime(viewing.created_at) },
                     { key: 'summary', label: '创作说明', span: 2, children: viewing.summary || '-' },
                   ],
                 },
@@ -353,7 +361,7 @@ export function CommunityCanvasesAdminView() {
                     ]}
                   >
                     <List.Item.Meta
-                      title={`${c.author_name}${c.author_phone ? ` (${c.author_phone})` : ''}`}
+                      title={`${c.author_name}${c.author_phone ? ` (${c.author_phone})` : ''} · ${formatBeijingDateTime(c.created_at)}`}
                       description={c.content}
                     />
                   </List.Item>

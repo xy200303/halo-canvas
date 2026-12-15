@@ -28,6 +28,7 @@ import { ArchivePublishError, importProjectArchive } from '@workbench/lib/canvas
 import { useCanvasStore, type CanvasProject } from '@workbench/stores/canvas/use-canvas-store';
 import { useCanvasUiStore } from '@workbench/stores/canvas/use-canvas-ui-store';
 import '@workbench/pages/canvas/canvas-library.css';
+import { formatBeijingDateTime } from '../../../shared/beijingTime';
 import { haloLocalApi } from '../api/client';
 import { openHaloExportShareModal } from '../commercial/HaloExportPublishModal';
 
@@ -431,8 +432,8 @@ export function HaloCanvasLibraryPage() {
                     >
                       <div className="min-w-0">
                         <div className="truncate font-medium">{cp.title || cp.id}</div>
-                        <div className="text-[11px] text-muted-foreground">
-                          {`${cp.node_count} 节点 · v${cp.version}`}
+                        <div className="tabular-nums text-[11px] text-muted-foreground">
+                          {`${cp.node_count} 节点 · v${cp.version}${cp.updated_at ? ` · ${formatBeijingDateTime(cp.updated_at)}` : ''}`}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">

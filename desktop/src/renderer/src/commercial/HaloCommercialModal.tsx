@@ -27,6 +27,7 @@ import {
   formatComputeAmount,
   toDecimal,
 } from '../../../shared/billingDisplay';
+import { formatBeijingDate, formatBeijingDateTime } from '../../../shared/beijingTime';
 import { haloT, type HaloLocale } from '../../../shared/i18n';
 import { HaloPaymentCheckoutModal } from './HaloPaymentCheckoutModal';
 import { type HaloCommercialTab, useHaloCommercialStore } from './useHaloCommercialStore';
@@ -72,14 +73,8 @@ function formatExpiryLabel(
   if (!expiresAt || planCode === 'free') {
     return locale === 'en-US' ? 'No active paid plan' : '当前为基础免费权益';
   }
-  const d = new Date(expiresAt);
-  if (Number.isNaN(d.getTime())) return expiresAt;
-  const formatted = d.toLocaleDateString(locale === 'en-US' ? 'en-US' : 'zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
-  return locale === 'en-US' ? `Valid until ${formatted}` : `有效期至 ${formatted}`;
+  const formatted = formatBeijingDate(expiresAt, expiresAt);
+  return locale === 'en-US' ? `Valid until ${formatted} (UTC+8)` : `有效期至 ${formatted}`;
 }
 
 export function HaloCommercialModal() {
@@ -865,7 +860,7 @@ export function HaloCommercialModal() {
                                       </span>
                                     </div>
                                     <div className="font-mono text-[11px] text-muted-foreground">
-                                      {`${ord.order_no} · ${new Date(ord.created_at).toLocaleString()}`}
+                                      {`${ord.order_no} · ${formatBeijingDateTime(ord.created_at)}`}
                                     </div>
                                   </div>
 

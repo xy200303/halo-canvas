@@ -15,6 +15,7 @@ import { Dialog } from 'radix-ui';
 import { toast } from 'sonner';
 import { Button } from '@infinite-canvas/plugin-sdk/ui/button';
 import { cn } from '@infinite-canvas/plugin-sdk/ui/utils';
+import { formatBeijingDateMinute } from '../../../shared/beijingTime';
 import {
   buildCommunityShareCopyText,
   fetchCommunityComments,
@@ -27,14 +28,7 @@ import {
 import { CommunityTopologyPreview } from './CommunityTopologyPreview';
 
 function formatRelativeDate(iso: string): string {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return '';
-  return new Date(ts).toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatBeijingDateMinute(iso, '');
 }
 
 export function CommunityCanvasDetailDialog({

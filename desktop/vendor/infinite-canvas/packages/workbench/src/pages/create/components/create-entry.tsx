@@ -48,7 +48,7 @@ export function CreateEntry({ log, actions, hidePrompt = false }: { log: CreateL
                 </div>
             </div>}
             <div className={cn("mb-3 flex min-w-0 items-center gap-2 overflow-hidden", hidePrompt ? "justify-start" : "justify-end")}>
-                <time className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">{new Date(log.createdAt).toLocaleString("zh-CN", { hour12: false })}</time>
+                <time className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">{new Date(log.createdAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}</time>
                 <div className="flex min-w-0 items-center gap-x-2 overflow-hidden whitespace-nowrap text-[11px] text-muted-foreground">
                     {entrySummary(log).map((value) => <span key={value} className="truncate">{value}</span>)}
                 </div>

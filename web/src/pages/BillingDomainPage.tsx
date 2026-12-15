@@ -22,6 +22,7 @@ import { useLocation } from 'react-router-dom';
 import { adminRequest, type PagePayload } from '../api/client';
 import { DetailDrawer } from '../components/DetailDrawer';
 import { EnterpriseTable, useUrlPaginationParams } from '../components/EnterpriseTable';
+import { formatBeijingDateTime } from '../shared/beijingTime';
 import {
   formatSignedYuan,
   formatYuan,
@@ -811,7 +812,12 @@ export function BillingDomainPage() {
             {
               title: '到期时间',
               dataIndex: 'expires_at',
-              render: (exp: string | null) => (exp ? exp : <Tag color="gold">终身有效</Tag>),
+              render: (exp: string | null) =>
+                exp ? (
+                  <span className="tabular-nums">{formatBeijingDateTime(exp)}</span>
+                ) : (
+                  <Tag color="gold">终身有效</Tag>
+                ),
             },
             {
               title: '操作',
@@ -935,6 +941,12 @@ export function BillingDomainPage() {
                   text={s === 'paid' ? '已支付' : s === 'refunded' ? '已退款' : s}
                 />
               ),
+            },
+            {
+              title: '下单时间',
+              dataIndex: 'created_at',
+              width: 176,
+              render: (v: string) => <span className="tabular-nums">{formatBeijingDateTime(v)}</span>,
             },
             {
               title: '操作',
@@ -1321,7 +1333,8 @@ export function BillingDomainPage() {
             {
               title: '发生时间',
               dataIndex: 'created_at',
-              render: (v?: string) => <span className="tabular-nums">{v || '-'}</span>,
+              width: 176,
+              render: (v?: string) => <span className="tabular-nums">{formatBeijingDateTime(v)}</span>,
             },
             { title: '手机号', dataIndex: 'user_id', render: (v: string) => <span className="tabular-nums">{v}</span> },
             {
@@ -1932,7 +1945,9 @@ export function BillingDomainPage() {
                         {
                           key: 'exp',
                           label: '到期时间',
-                          children: viewTarget.data.expires_at || '终身有效（不过期）',
+                          children: viewTarget.data.expires_at
+                            ? formatBeijingDateTime(viewTarget.data.expires_at)
+                            : '终身有效（不过期）',
                         },
                       ],
                     },
@@ -1959,7 +1974,20 @@ export function BillingDomainPage() {
                           },
                           { key: 'pay', label: '实付金额', children: formatYuan(viewTarget.data.payable_yuan) },
                           { key: 'status', label: '支付状态', children: viewTarget.data.status },
-                          { key: 'created', label: '创建时间', children: viewTarget.data.created_at },
+                          {
+                            key: 'created',
+                            label: '创建时间',
+                            children: formatBeijingDateTime(viewTarget.data.created_at),
+                          },
+                          ...(viewTarget.data.paid_at
+                            ? [
+                                {
+                                  key: 'paid_at',
+                                  label: '支付时间',
+                                  children: formatBeijingDateTime(viewTarget.data.paid_at),
+                                },
+                              ]
+                            : []),
                         ],
                       },
                     ]
@@ -1995,7 +2023,11 @@ export function BillingDomainPage() {
                             title: '流水账单明细',
                             items: [
                               { key: 'id', label: '流水号', children: `#${viewTarget.data.id}` },
-                              { key: 'time', label: '发生时间', children: viewTarget.data.created_at || '-' },
+                              {
+                                key: 'time',
+                                label: '发生时间',
+                                children: formatBeijingDateTime(viewTarget.data.created_at),
+                              },
                               { key: 'user', label: '用户手机号', children: viewTarget.data.user_id },
                               {
                                 key: 'tx',

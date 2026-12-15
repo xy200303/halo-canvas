@@ -46,7 +46,7 @@ func BuildElectronicInvoicePDF(in InvoicePDFInput) []byte {
 		"------------------------------------------------------------",
 		"Invoice No:   " + sanitizePDFAscii(in.InvoiceID, "INV-0001"),
 		"Order No:     " + sanitizePDFAscii(in.OrderNo, "HC-0001"),
-		"Issue Date:   " + issuedTime.UTC().Format("2006-01-02 15:04:05 UTC"),
+		"Issue Date:   " + issuedTime.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05") + " (UTC+8)",
 		"Title Type:   " + titleType,
 		"Payer Title:  " + titleAscii,
 		"Taxpayer ID:  " + taxNo,

@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { formatBeijingDate } from '../../../shared/beijingTime';
 import type { HaloLocale } from '../../../shared/i18n';
 import { haloLocalApi } from '../api/client';
 
@@ -210,8 +211,8 @@ export function HaloUpdateModal({
                   v{latest.version} {isEn ? 'Release Notes' : '更新说明'}
                 </span>
                 {latest.published_at ? (
-                  <span className="text-muted-foreground">
-                    {latest.published_at.slice(0, 10)}
+                  <span className="tabular-nums text-muted-foreground">
+                    {formatBeijingDate(latest.published_at)}
                   </span>
                 ) : null}
               </div>

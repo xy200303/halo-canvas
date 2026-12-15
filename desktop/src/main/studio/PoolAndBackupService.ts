@@ -1,5 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { formatBeijingDate } from '../../shared/beijingTime';
 import type { SqliteCommercialStore } from '../commercial/SqliteCommercialStore';
 
 export interface BackupSnapshotInfo {
@@ -24,7 +25,7 @@ export class PoolAndBackupService {
    * Daily automatic local canvas backup + 14-day rolling retention.
    */
   runDailyAutoBackup(force = false): BackupSnapshotInfo | null {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = formatBeijingDate(new Date());
     const lastDate = this.store.get('last_auto_backup_date', '');
     if (!force && lastDate === today) {
       return null;

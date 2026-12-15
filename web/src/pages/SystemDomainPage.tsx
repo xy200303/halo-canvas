@@ -40,6 +40,7 @@ import { useLocation, useSearchParams } from 'react-router-dom';
 import { adminRequest, type PagePayload } from '../api/client';
 import { DetailDrawer } from '../components/DetailDrawer';
 import { EnterpriseTable, useUrlPaginationParams } from '../components/EnterpriseTable';
+import { formatBeijingDateTime } from '../shared/beijingTime';
 import type { PricingSyncConfigDTO } from '../shared/modelPresets';
 import { toFixedDecimalString } from '../shared/money';
 import {
@@ -1360,7 +1361,12 @@ export function SystemDomainPage() {
             { title: '对象类型', dataIndex: 'target_type' },
             { title: '对象标识', dataIndex: 'target_id' },
             { title: 'IP', dataIndex: 'ip' },
-            { title: '时间', dataIndex: 'created_at' },
+            {
+              title: '时间',
+              dataIndex: 'created_at',
+              width: 176,
+              render: (v: string) => <span className="tabular-nums">{formatBeijingDateTime(v)}</span>,
+            },
             {
               title: '操作',
               key: 'actions',
@@ -2166,7 +2172,13 @@ export function SystemDomainPage() {
                       ),
                     },
                     ...(viewingUser.created_at
-                      ? [{ key: 'created', label: '注册时间', children: viewingUser.created_at }]
+                      ? [
+                          {
+                            key: 'created',
+                            label: '注册时间',
+                            children: formatBeijingDateTime(viewingUser.created_at),
+                          },
+                        ]
                       : []),
                   ],
                 },
@@ -2276,7 +2288,11 @@ export function SystemDomainPage() {
                     { key: 'type', label: '目标对象类型', children: viewingAudit.target_type },
                     { key: 'target', label: '目标对象标识', children: <code>{viewingAudit.target_id}</code> },
                     { key: 'ip', label: '客户端 IP', children: viewingAudit.ip },
-                    { key: 'time', label: '操作时间', children: viewingAudit.created_at },
+                    {
+                      key: 'time',
+                      label: '操作时间',
+                      children: formatBeijingDateTime(viewingAudit.created_at),
+                    },
                   ],
                 },
               ]

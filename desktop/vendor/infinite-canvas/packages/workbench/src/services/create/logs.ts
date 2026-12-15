@@ -122,7 +122,7 @@ export function buildImageLog(prompt: string, model: string, config: AiConfig, r
         kind: "image", id, generationId: crypto.randomUUID(), sessionId,
         slots: Array.from({ length: count }, () => ({ id: crypto.randomUUID() })),
         createdAt: Date.now(), title: prompt.slice(0, 18) || "未命名", prompt,
-        time: new Date().toLocaleString("zh-CN", { hour12: false }),
+        time: new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false }),
         model,
         config: { model: config.model, imageModel: config.imageModel, quality: config.quality, size: config.size, count: config.count },
         references,
@@ -142,7 +142,7 @@ export function buildVideoLog(prompt: string, model: string, config: AiConfig, r
     return {
         kind: "video", id: crypto.randomUUID(), generationId: crypto.randomUUID(), sessionId,
         createdAt: Date.now(), title: prompt.slice(0, 18) || "未命名", prompt,
-        time: new Date().toLocaleString("zh-CN", { hour12: false }),
+        time: new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false }),
         model, config: logConfig, references, durationMs: 0,
         size: logConfig.size, resolution: logConfig.vquality, seconds: logConfig.videoSeconds,
         status: "pending",
@@ -153,7 +153,7 @@ export function buildAudioLog(prompt: string, model: string, config: AiConfig, s
     return {
         kind: "audio", id: crypto.randomUUID(), generationId: crypto.randomUUID(), sessionId,
         createdAt: Date.now(), title: prompt.slice(0, 18) || "未命名", prompt,
-        time: new Date().toLocaleString("zh-CN", { hour12: false }),
+        time: new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false }),
         model,
         config: {
             model: config.model, audioModel: model,

@@ -36,6 +36,7 @@ import { adminRequest, type PagePayload } from '../api/client';
 import { AiBrandIcon } from '../components/AiBrandIcon';
 import { DetailDrawer } from '../components/DetailDrawer';
 import { EnterpriseTable, useUrlPaginationParams } from '../components/EnterpriseTable';
+import { formatBeijingDateTime } from '../shared/beijingTime';
 import {
   FALLBACK_PROTOCOLS,
   MODALITY_TABS,
@@ -1638,7 +1639,7 @@ export function ModelsDomainPage() {
                   <div>
                     <code>{v.length > 18 ? `${v.slice(0, 18)}…` : v}</code>
                     <div className="tabular-nums" style={{ fontSize: 12, opacity: 0.65 }}>
-                      {r.created_at}
+                      {formatBeijingDateTime(r.created_at)}
                     </div>
                   </div>
                 ),
@@ -3056,7 +3057,11 @@ export function ModelsDomainPage() {
                         );
                       })(),
                     },
-                    { key: 'created', label: '调用时间', children: viewingTask.created_at },
+                    {
+                      key: 'created',
+                      label: '调用时间',
+                      children: formatBeijingDateTime(viewingTask.created_at),
+                    },
                     ...(viewingTask.error_message
                       ? [
                           {
