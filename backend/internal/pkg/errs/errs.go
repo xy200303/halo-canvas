@@ -51,7 +51,6 @@ const (
 	CodeCommunityCommentEmpty    = "COMMUNITY_COMMENT_EMPTY"
 	CodePaymentChannelUnconfig   = "PAYMENT_CHANNEL_UNCONFIGURED"
 	CodePaymentGatewayError      = "PAYMENT_GATEWAY_ERROR"
-	CodePaymentMockDisabled      = "PAYMENT_MOCK_DISABLED"
 	CodeSelfDeleteForbidden      = "SELF_DELETE_FORBIDDEN"
 	CodeBuiltinPlanProtected     = "BUILTIN_PLAN_PROTECTED"
 	CodeResourceInUse            = "RESOURCE_IN_USE"

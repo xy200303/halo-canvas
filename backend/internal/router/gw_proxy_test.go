@@ -122,7 +122,6 @@ func TestUnifiedGatewayAllModalitiesAndNativeProtocols(t *testing.T) {
 	cfg.AppBaseURL = "http://halo.local"
 	cfg.Upload.Mode = "local"
 	cfg.Upload.LocalDir = t.TempDir()
-	cfg.AllowDemoFallback = false
 	engine, ct, err := BuildEngine(cfg)
 	if err != nil {
 		t.Fatalf("build engine failed: %v", err)
@@ -514,5 +513,23 @@ func TestUnifiedGatewayAllModalitiesAndNativeProtocols(t *testing.T) {
 		if tk.Status != "succeeded" {
 			t.Fatalf("expected task %s (%s) succeeded, got %s (%s)", tk.ID, tk.ModelKey, tk.Status, tk.ErrorMessage)
 		}
+	}
+
+	// 5. Verify 1-hop binary upload POST /api/v1/files/upload and public GET /api/v1/prompts/feed
+	upReq := httptest.NewRequest(http.MethodPost, "/api/v1/files/upload", bytes.NewBufferString("PNG-RAW-BINARY"))
+	upReq.Header.Set("Authorization", "Bearer "+userJWT)
+	upReq.Header.Set("Content-Type", "image/png")
+	upReq.Header.Set("X-File-Scene", "temp30d")
+	upRec := httptest.NewRecorder()
+	engine.ServeHTTP(upRec, upReq)
+	if upRec.Code != http.StatusOK || !strings.Contains(upRec.Body.String(), "public_url") {
+		t.Fatalf("1-hop binary upload failed: status=%d body=%s", upRec.Code, upRec.Body.String())
+	}
+
+	feedReq := httptest.NewRequest(http.MethodGet, "/api/v1/prompts/feed", nil)
+	feedRec := httptest.NewRecorder()
+	engine.ServeHTTP(feedRec, feedReq)
+	if feedRec.Code != http.StatusOK {
+		t.Fatalf("public prompts feed failed: status=%d body=%s", feedRec.Code, feedRec.Body.String())
 	}
 }

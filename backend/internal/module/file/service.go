@@ -70,21 +70,8 @@ type SaveFileInput struct {
 	TTL         time.Duration
 }
 
-type RegisterObjectInput struct {
-	UserPhone   string `json:"user_phone"`
-	Scene       string `json:"scene"`
-	FolderPath  string `json:"folder_path"`
-	Storage     string `json:"storage"`
-	ObjectKey   string `json:"object_key"`
-	FileName    string `json:"file_name"`
-	ContentType string `json:"content_type"`
-	SizeBytes   int64  `json:"size_bytes"`
-	SHA256Hex   string `json:"sha256_hex"`
-}
-
 type Contract interface {
 	SaveFile(ctx context.Context, in SaveFileInput) (*FileRecord, error)
-	RegisterObject(ctx context.Context, in RegisterObjectInput) (*FileRecord, error)
 	GetFileMeta(ctx context.Context, fileID string) (*FileRecord, error)
 	ReadFileContent(ctx context.Context, fileID string) (*FileRecord, []byte, string, error)
 	ListFiles(ctx context.Context, ownerPhone, scene, folderPrefix string) ([]FileRecord, error)
@@ -103,13 +90,11 @@ type Service struct {
 }
 
 func NewService(reg *storage.Registry, linkSecret string) *Service {
-	s := &Service{
+	return &Service{
 		storage: reg,
 		signer:  filelink.NewSigner(linkSecret, 4*time.Hour),
 		files:   make(map[string]*FileRecord),
 	}
-	s.seedBaselineTreeSamples()
-	return s
 }
 
 func normalizeScene(raw string) string {
@@ -126,73 +111,6 @@ func normalizeFolderPath(raw string) string {
 		return "/"
 	}
 	return cleaned
-}
-
-func (s *Service) seedBaselineTreeSamples() {
-	now := time.Now()
-	exp30d := now.Add(30 * 24 * time.Hour)
-	samples := []FileRecord{
-		{
-			ID:          "f_canvas_demo_01",
-			UserPhone:   "13800138000",
-			Scene:       SceneCanvasJSON,
-			FolderPath:  "/projects/2026-12",
-			Storage:     s.storage.DefaultDriverName(),
-			ObjectKey:   "canvas_json/202612/13800138000/f_canvas_demo_01.json",
-			Name:        "国潮茶饮15s分镜拓扑.json",
-			ContentType: "application/json",
-			SizeBytes:   18432,
-			SHA256Hex:   storage.SHA256Hex([]byte(`{"version":1,"nodes":6}`)),
-			CreatedAt:   now.Add(-2 * time.Hour),
-		},
-		{
-			ID:          "f_media_demo_02",
-			UserPhone:   "13800138000",
-			Scene:       SceneTemp30D,
-			FolderPath:  "/storyboard/renders",
-			Storage:     s.storage.DefaultDriverName(),
-			ObjectKey:   "temp30d/202612/13800138000/f_media_demo_02.mp4",
-			Name:        "镜头01_赛博夜市推镜成片.mp4",
-			ContentType: "video/mp4",
-			SizeBytes:   8421376,
-			SHA256Hex:   storage.SHA256Hex([]byte("seedance-demo-video")),
-			ExpiresAt:   &exp30d,
-			CreatedAt:   now.Add(-45 * time.Minute),
-		},
-		{
-			ID:          "f_invoice_demo_03",
-			UserPhone:   "13800138000",
-			Scene:       SceneInvoice,
-			FolderPath:  "/2026Q4",
-			Storage:     "local",
-			ObjectKey:   "invoice/202612/13800138000/f_invoice_demo_03.pdf",
-			Name:        "增值税电子普通发票_HC202612070001.pdf",
-			ContentType: "application/pdf",
-			SizeBytes:   126976,
-			SHA256Hex:   storage.SHA256Hex([]byte("%PDF-1.7 halocanvas invoice")),
-			CreatedAt:   now.Add(-24 * time.Hour),
-		},
-		{
-			ID:          "f_release_demo_04",
-			UserPhone:   "13800000000",
-			Scene:       SceneRelease,
-			FolderPath:  "/win32",
-			Storage:     s.storage.DefaultDriverName(),
-			ObjectKey:   "release/202612/13800000000/f_release_demo_04.exe",
-			Name:        "HaloCanvas-Setup-1.0.0-x64.exe",
-			ContentType: "application/octet-stream",
-			SizeBytes:   94371840,
-			SHA256Hex:   storage.SHA256Hex([]byte("halocanvas-installer-v1.0.0")),
-			CreatedAt:   now.Add(-48 * time.Hour),
-		},
-	}
-	for _, item := range samples {
-		cp := item
-		if drv, err := s.storage.For("local"); err == nil && cp.ID == "f_canvas_demo_01" {
-			_ = drv.Put(cp.ObjectKey, cp.ContentType, bytes.NewReader([]byte(`{"version":1,"nodes":6}`)))
-		}
-		s.files[cp.ID] = &cp
-	}
 }
 
 func (s *Service) SignedURL(fileID string) string {
@@ -252,56 +170,6 @@ func (s *Service) SaveFile(_ context.Context, in SaveFileInput) (*FileRecord, er
 		ContentType: ct,
 		SizeBytes:   int64(len(in.Data)),
 		SHA256Hex:   storage.SHA256Hex(in.Data),
-		ExpiresAt:   expPtr,
-		CreatedAt:   time.Now(),
-	}
-
-	s.mu.Lock()
-	s.files[fileID] = rec
-	s.persistFileRecord(rec)
-	s.mu.Unlock()
-
-	out := s.withSignedURL(rec)
-	return &out, nil
-}
-
-func (s *Service) RegisterObject(_ context.Context, in RegisterObjectInput) (*FileRecord, error) {
-	objKey := strings.TrimSpace(in.ObjectKey)
-	if objKey == "" || strings.Contains(objKey, "..") {
-		return nil, errs.BadRequest()
-	}
-	drvName := strings.ToLower(strings.TrimSpace(in.Storage))
-	if !s.storage.HasDriver(drvName) {
-		drvName = s.storage.DefaultDriverName()
-	}
-	scene := normalizeScene(in.Scene)
-	fileID := "f_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:20]
-	name := strings.TrimSpace(in.FileName)
-	if name == "" {
-		name = path.Base(objKey)
-	}
-	ct := strings.TrimSpace(in.ContentType)
-	if ct == "" {
-		ct = "application/octet-stream"
-	}
-
-	var expPtr *time.Time
-	if scene == SceneTemp30D {
-		exp := time.Now().Add(30 * 24 * time.Hour)
-		expPtr = &exp
-	}
-
-	rec := &FileRecord{
-		ID:          fileID,
-		UserPhone:   strings.TrimSpace(in.UserPhone),
-		Scene:       scene,
-		FolderPath:  normalizeFolderPath(in.FolderPath),
-		Storage:     drvName,
-		ObjectKey:   objKey,
-		Name:        name,
-		ContentType: ct,
-		SizeBytes:   in.SizeBytes,
-		SHA256Hex:   strings.TrimSpace(in.SHA256Hex),
 		ExpiresAt:   expPtr,
 		CreatedAt:   time.Now(),
 	}

@@ -28,11 +28,11 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         res.setHeader("X-Content-Type-Options", "nosniff");
         const origin = req.headers.origin;
         const sameOrigin = !origin || origin === `http://${req.headers.host}`;
-        const storageRequest = /^\/api\/(?:archive|storage|storage-inspection|assets|models|channels|network|workspace-config|plugins|halo)(?:\/|$)/i.test(req.path);
+        const storageRequest = /^\/api\/(?:archive|storage|storage-inspection|assets|models|channels|network|workspace-config|plugins|halo|cloud)(?:\/|$)/i.test(req.path);
         if (storageRequest && !sameOrigin) return void res.sendStatus(403);
         res.setHeader("Vary", "Origin");
         res.setHeader("Access-Control-Allow-Headers", "content-type,x-canvas-client-id,x-canvas-project-id,mcp-protocol-version,mcp-session-id");
-        res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
+        res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
         res.setHeader("Access-Control-Allow-Private-Network", "true");
         if (origin && !storageRequest) res.setHeader("Access-Control-Allow-Origin", origin);
         if (req.method === "OPTIONS" && (req.headers["access-control-request-method"] || !/^\/api\/network\/sync\/?$/i.test(req.path))) return void res.sendStatus(204);

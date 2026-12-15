@@ -188,7 +188,6 @@ type Config struct {
 	InitUserPhone         string
 	InitUserPassword      string
 	InitUserName          string
-	AllowDemoFallback     bool
 	Upload                UploadConfig
 	COS                   COSConfig
 	OSS                   OSSConfig
@@ -335,7 +334,6 @@ func LoadFromEnv() (*Config, error) {
 		InitUserPhone:         getEnv("INIT_USER_PHONE", "13800138000"),
 		InitUserPassword:      getEnv("INIT_USER_PASSWORD", "User@2026"),
 		InitUserName:          getEnv("INIT_USER_NAME", "默认创作者"),
-		AllowDemoFallback:     strings.EqualFold(strings.TrimSpace(os.Getenv("ALLOW_DEMO_FALLBACK")), "true"),
 		Upload: UploadConfig{
 			Mode:         uploadMode,
 			LocalDir:     getEnv("UPLOAD_LOCAL_DIR", getEnv("STORAGE_LOCAL_DIR", "./tmp/storage")),

@@ -12,9 +12,9 @@ import {
   Flex,
   Form,
   Input,
-  QRCode,
   Segmented,
   Space,
+  Spin,
   Typography,
 } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
@@ -40,7 +40,6 @@ interface WeChatQrDTO {
   state: string;
   authorize_url: string;
   configured: boolean;
-  is_sandbox?: boolean;
 }
 
 interface WeChatScanStatusDTO {
@@ -329,61 +328,48 @@ export function LoginPage() {
 
             {showWeChatView ? (
               <Flex vertical align="center" gap={14} style={{ padding: '12px 0 8px' }}>
-                {qrData && !qrData.is_sandbox ? (
-                  <div
-                    style={{
-                      width: 204,
-                      height: 204,
-                      borderRadius: 14,
-                      border: '1px solid var(--ant-color-border)',
-                      background: '#fff',
-                      display: 'grid',
-                      placeItems: 'center',
-                      overflow: 'hidden',
-                    }}
-                  >
+                <div
+                  style={{
+                    width: 204,
+                    height: 204,
+                    borderRadius: 14,
+                    border: '1px solid var(--ant-color-border)',
+                    background: '#fff',
+                    display: 'grid',
+                    placeItems: 'center',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {qrLoading ? (
+                    <Spin />
+                  ) : qrData?.authorize_url && !qrExpired ? (
                     <iframe
                       src={qrData.authorize_url}
                       title="微信扫码登录"
                       scrolling="no"
                       style={{ width: 184, height: 184, border: 0 }}
                     />
-                  </div>
-                ) : (
-                  <QRCode
-                    value={qrData?.authorize_url || 'https://halocanvas.com/wechat-auth'}
-                    size={196}
-                    bgColor="#ffffff"
-                    color="#141720"
-                    status={qrLoading ? 'loading' : qrExpired ? 'expired' : 'active'}
-                    onRefresh={() => void loadWeChatQr()}
-                  />
-                )}
-
-                <Space size={12}>
-                  <Button
-                    type="link"
-                    size="small"
-                    icon={<ReloadOutlined />}
-                    onClick={() => void loadWeChatQr()}
-                  >
-                    {locale === 'en-US' ? 'Refresh QR' : '刷新二维码'}
-                  </Button>
-                  {qrData?.is_sandbox && (
-                    <Button
-                      size="small"
-                      onClick={() => {
-                        void adminRequest('/api/v1/auth/wechat/dev-simulate', {
-                          method: 'POST',
-                          body: { state: qrData.state, mode: 'bound' },
-                          skipUnauthorizedHook: true,
-                        });
-                      }}
-                    >
-                      模拟管理员扫码（开发联调）
-                    </Button>
+                  ) : (
+                    <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                      {qrExpired
+                        ? locale === 'en-US'
+                          ? 'QR code expired'
+                          : '二维码已过期'
+                        : locale === 'en-US'
+                          ? 'Unavailable'
+                          : '暂无法加载二维码'}
+                    </Typography.Text>
                   )}
-                </Space>
+                </div>
+
+                <Button
+                  type="link"
+                  size="small"
+                  icon={<ReloadOutlined />}
+                  onClick={() => void loadWeChatQr()}
+                >
+                  {locale === 'en-US' ? 'Refresh QR' : '刷新二维码'}
+                </Button>
               </Flex>
             ) : (
               <>

@@ -83,7 +83,6 @@ export interface HaloWeChatQrPayload {
   state: string;
   authorize_url: string;
   configured?: boolean;
-  is_sandbox?: boolean;
 }
 
 export interface HaloWeChatPollPayload {
@@ -109,6 +108,7 @@ const DEFAULT_ENTITLEMENTS: HaloEntitlementSnapshot = {
 
 interface StatePayload {
   locale: string;
+  cloudApiBase?: string;
   cloudReachable?: boolean;
   authConfig?: Partial<HaloPublicAuthConfig>;
   docsUrl?: string;
@@ -179,6 +179,7 @@ export interface HaloInvoiceItem {
 
 interface HaloCommercialStore {
   hydrated: boolean;
+  cloudApiBase: string;
   cloudReachable: boolean;
   authConfig: HaloPublicAuthConfig;
   docsUrl: string;
@@ -227,7 +228,6 @@ interface HaloCommercialStore {
     password: string;
     nickname?: string;
   }) => Promise<void>;
-  simulateWeChatScanDev: (state: string, mode: 'bound' | 'unbound') => Promise<void>;
   fetchQuote: (targetPlanCode: string) => Promise<void>;
   purchase: (
     orderType: 'subscription' | 'subscription_upgrade' | 'credit_pack',
@@ -275,6 +275,7 @@ function notifyAuthAndChannelsChanged(): void {
 
 export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => ({
   hydrated: false,
+  cloudApiBase: '',
   cloudReachable: true,
   authConfig: {
     register_enabled: true,
@@ -313,7 +314,9 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
     try {
       const [st, cat] = await Promise.all([
         haloLocalApi<StatePayload>('/api/halo/state'),
-        haloLocalApi<CatalogPayload>('/api/halo/catalog'),
+        haloLocalApi<CatalogPayload>('/api/cloud/v1/billing/catalog').catch(
+          () => ({}) as CatalogPayload,
+        ),
       ]);
       const officialModels = st.officialModels ?? [];
       const nextDocsUrl = (st.docsUrl ?? '').trim();
@@ -331,6 +334,7 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
 
       set({
         hydrated: true,
+        cloudApiBase: (st.cloudApiBase ?? '').replace(/\/+$/, ''),
         cloudReachable: st.cloudReachable !== false,
         authConfig: {
           register_enabled: st.authConfig?.register_enabled !== false,
@@ -426,7 +430,7 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
   },
 
   sendSmsCode: async (phone) => {
-    const res = await haloLocalApi<{ cooldown_seconds: number }>('/api/halo/auth/sms/send', {
+    const res = await haloLocalApi<{ cooldown_seconds: number }>('/api/cloud/v1/auth/sms/send', {
       method: 'POST',
       body: { phone },
     });
@@ -440,12 +444,12 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
   },
 
   fetchWeChatQrUrl: async () => {
-    const res = await haloLocalApi<HaloWeChatQrPayload>('/api/halo/auth/wechat/qrcode');
+    const res = await haloLocalApi<HaloWeChatQrPayload>('/api/cloud/v1/auth/wechat/qrcode');
     return res.authorize_url;
   },
 
   fetchWeChatQrPayload: async () => {
-    return haloLocalApi<HaloWeChatQrPayload>('/api/halo/auth/wechat/qrcode');
+    return haloLocalApi<HaloWeChatQrPayload>('/api/cloud/v1/auth/wechat/qrcode');
   },
 
   pollWeChatStatus: async (state) => {
@@ -465,15 +469,8 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
     notifyAuthAndChannelsChanged();
   },
 
-  simulateWeChatScanDev: async (state, mode) => {
-    await haloLocalApi('/api/halo/auth/wechat/dev-simulate', {
-      method: 'POST',
-      body: { state, mode },
-    });
-  },
-
   fetchQuote: async (targetPlanCode) => {
-    const q = await haloLocalApi<HaloUpgradeQuote>('/api/halo/upgrade-quote', {
+    const q = await haloLocalApi<HaloUpgradeQuote>('/api/cloud/v1/billing/upgrade-quote', {
       method: 'POST',
       body: { target_plan_code: targetPlanCode },
     });
@@ -482,12 +479,13 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
 
   purchase: async (orderType, targetCode, subjectLabel) => {
     const preferredChannel = get().paymentChannels[0] || 'alipay_qr';
-    const ord = await haloLocalApi<HaloCheckoutOrder>('/api/halo/orders', {
+    const ord = await haloLocalApi<HaloCheckoutOrder>('/api/cloud/v1/billing/orders', {
       method: 'POST',
       body: {
         order_type: orderType,
         target_code: targetCode,
         pay_channel: preferredChannel,
+        tos_version: 'v1.0',
       },
     });
     const nextOrder: HaloCheckoutOrder = {
@@ -500,10 +498,13 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
 
   switchCheckoutChannel: async (orderNo, payChannel) => {
     const prev = get().checkoutOrder;
-    const ord = await haloLocalApi<HaloCheckoutOrder>(`/api/halo/orders/${encodeURIComponent(orderNo)}/pay`, {
-      method: 'POST',
-      body: { pay_channel: payChannel },
-    });
+    const ord = await haloLocalApi<HaloCheckoutOrder>(
+      `/api/cloud/v1/billing/orders/${encodeURIComponent(orderNo)}/pay`,
+      {
+        method: 'POST',
+        body: { pay_channel: payChannel },
+      },
+    );
     const nextOrder: HaloCheckoutOrder = {
       ...ord,
       subject_label: prev?.subject_label || ord.target_id,
@@ -514,7 +515,9 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
 
   pollCheckoutOrder: async (orderNo) => {
     const prev = get().checkoutOrder;
-    const ord = await haloLocalApi<HaloCheckoutOrder>(`/api/halo/orders/${encodeURIComponent(orderNo)}`);
+    const ord = await haloLocalApi<HaloCheckoutOrder>(
+      `/api/cloud/v1/billing/orders/${encodeURIComponent(orderNo)}`,
+    );
     if (ord.status === 'paid') {
       set({ checkoutOrder: null, activeQuote: null });
       await get().hydrate();
@@ -531,7 +534,7 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
   },
 
   cancelCheckoutOrder: async (orderNo) => {
-    await haloLocalApi(`/api/halo/orders/${encodeURIComponent(orderNo)}/cancel`, {
+    await haloLocalApi(`/api/cloud/v1/billing/orders/${encodeURIComponent(orderNo)}/cancel`, {
       method: 'POST',
       body: {},
     });
@@ -546,7 +549,7 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
   openExistingOrderCheckout: async (order) => {
     const preferred = order.pay_channel || get().paymentChannels[0] || 'alipay_qr';
     const refreshed = await haloLocalApi<HaloCheckoutOrder>(
-      `/api/halo/orders/${encodeURIComponent(order.order_no)}/pay`,
+      `/api/cloud/v1/billing/orders/${encodeURIComponent(order.order_no)}/pay`,
       {
         method: 'POST',
         body: { pay_channel: preferred },
@@ -560,18 +563,26 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
       set({ orders: [], invoices: [] });
       return;
     }
-    const [orders, invoices] = await Promise.all([
-      haloLocalApi<HaloCheckoutOrder[]>('/api/halo/orders').catch(() => []),
-      haloLocalApi<HaloInvoiceItem[]>('/api/halo/invoices').catch(() => []),
+    const cloudBase = get().cloudApiBase;
+    const [orders, rawInvoices] = await Promise.all([
+      haloLocalApi<HaloCheckoutOrder[]>('/api/cloud/v1/billing/orders').catch(() => []),
+      haloLocalApi<HaloInvoiceItem[]>('/api/cloud/v1/billing/invoices').catch(() => []),
     ]);
+    const invoices = (Array.isArray(rawInvoices) ? rawInvoices : []).map((inv) => ({
+      ...inv,
+      pdf_download_url:
+        typeof inv.pdf_file_id === 'string' && inv.pdf_file_id.startsWith('/api/')
+          ? `${cloudBase}${inv.pdf_file_id}`
+          : inv.pdf_url || '',
+    }));
     set({
       orders: Array.isArray(orders) ? orders : [],
-      invoices: Array.isArray(invoices) ? invoices : [],
+      invoices,
     });
   },
 
   requestInvoice: async (input) => {
-    const created = await haloLocalApi<HaloInvoiceItem>('/api/halo/invoices', {
+    const created = await haloLocalApi<HaloInvoiceItem>('/api/cloud/v1/billing/invoices', {
       method: 'POST',
       body: input,
     });
@@ -580,7 +591,7 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
   },
 
   redeem: async (code) => {
-    await haloLocalApi('/api/halo/redeem', { method: 'POST', body: { code } });
+    await haloLocalApi('/api/cloud/v1/billing/redeem', { method: 'POST', body: { code } });
     await get().hydrate();
     notifyAuthAndChannelsChanged();
   },

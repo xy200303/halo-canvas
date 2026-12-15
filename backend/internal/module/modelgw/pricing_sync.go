@@ -1050,9 +1050,6 @@ func (s *Service) PreviewPublicPriceSync(ctx context.Context, refreshRemote bool
 
 	for _, m := range ordered {
 		b, found := s.findBenchmarkLocked(m.ModelKey)
-		if !found && m.UpstreamModelID != "" {
-			b, found = s.findBenchmarkLocked(m.UpstreamModelID)
-		}
 		if !found {
 			unmatchedCnt++
 			continue
@@ -1130,9 +1127,6 @@ func (s *Service) ApplyPublicPriceSync(_ context.Context, selectedModelKeys []st
 			continue
 		}
 		b, found := s.findBenchmarkLocked(m.ModelKey)
-		if !found && m.UpstreamModelID != "" {
-			b, found = s.findBenchmarkLocked(m.UpstreamModelID)
-		}
 		if !found {
 			continue
 		}

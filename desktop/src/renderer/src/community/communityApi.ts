@@ -95,14 +95,14 @@ export async function fetchCommunityCanvases(params: {
   if (params.q?.trim()) qs.set('q', params.q.trim());
   qs.set('page', String(params.page ?? 1));
   qs.set('page_size', String(params.pageSize ?? 24));
-  return haloLocalApi<CommunityPageResponse>(`/api/halo/community/canvases?${qs.toString()}`);
+  return haloLocalApi<CommunityPageResponse>(`/api/cloud/v1/community/canvases?${qs.toString()}`);
 }
 
 export async function fetchCommunityCanvasDetail(
   idOrShareCode: string,
 ): Promise<CommunityCanvasItem> {
   return haloLocalApi<CommunityCanvasItem>(
-    `/api/halo/community/canvases/${encodeURIComponent(idOrShareCode.trim())}`,
+    `/api/cloud/v1/community/canvases/${encodeURIComponent(idOrShareCode.trim())}`,
   );
 }
 
@@ -116,14 +116,31 @@ export async function publishCommunityCanvas(payload: {
   cover_storage_key?: string;
   canvas_snapshot: unknown;
 }): Promise<CommunityCanvasItem> {
-  return haloLocalApi<CommunityCanvasItem>('/api/halo/community/canvases', {
+  let coverUrl = '';
+  if (payload.cover_storage_key?.trim()) {
+    const up = await haloLocalApi<{ cover_url?: string }>('/api/halo/community/upload-cover', {
+      method: 'POST',
+      body: { cover_storage_key: payload.cover_storage_key.trim() },
+    }).catch(() => ({ cover_url: '' }));
+    coverUrl = up.cover_url || '';
+  }
+  return haloLocalApi<CommunityCanvasItem>('/api/cloud/v1/community/canvases', {
     method: 'POST',
-    body: payload,
+    body: {
+      source_project_id: payload.source_project_id,
+      title: payload.title,
+      summary: payload.summary,
+      category: payload.category,
+      aspect_ratio: payload.aspect_ratio,
+      cover_url: coverUrl,
+      visibility: payload.visibility,
+      canvas_snapshot: payload.canvas_snapshot,
+    },
   });
 }
 
 export async function unpublishCommunityCanvas(id: string): Promise<void> {
-  await haloLocalApi(`/api/halo/community/canvases/${encodeURIComponent(id)}`, {
+  await haloLocalApi(`/api/cloud/v1/community/canvases/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
 }
@@ -132,7 +149,7 @@ export async function toggleCommunityCanvasLike(
   id: string,
 ): Promise<{ liked: boolean; like_count: number }> {
   return haloLocalApi<{ liked: boolean; like_count: number }>(
-    `/api/halo/community/canvases/${encodeURIComponent(id)}/like`,
+    `/api/cloud/v1/community/canvases/${encodeURIComponent(id)}/like`,
     { method: 'POST' },
   );
 }
@@ -141,14 +158,14 @@ export async function recordAndFetchCommunityRemix(
   idOrShareCode: string,
 ): Promise<CommunityCanvasItem> {
   return haloLocalApi<CommunityCanvasItem>(
-    `/api/halo/community/canvases/${encodeURIComponent(idOrShareCode.trim())}/remix`,
+    `/api/cloud/v1/community/canvases/${encodeURIComponent(idOrShareCode.trim())}/remix`,
     { method: 'POST' },
   );
 }
 
 export async function fetchCommunityComments(canvasId: string): Promise<CommunityCommentItem[]> {
   return haloLocalApi<CommunityCommentItem[]>(
-    `/api/halo/community/canvases/${encodeURIComponent(canvasId)}/comments`,
+    `/api/cloud/v1/community/canvases/${encodeURIComponent(canvasId)}/comments`,
   );
 }
 
@@ -158,7 +175,7 @@ export async function postCommunityComment(
   parentId?: string,
 ): Promise<CommunityCommentItem> {
   return haloLocalApi<CommunityCommentItem>(
-    `/api/halo/community/canvases/${encodeURIComponent(canvasId)}/comments`,
+    `/api/cloud/v1/community/canvases/${encodeURIComponent(canvasId)}/comments`,
     {
       method: 'POST',
       body: { content, parent_id: parentId ?? '' },
@@ -171,7 +188,7 @@ export async function removeCommunityComment(
   commentId: string,
 ): Promise<void> {
   await haloLocalApi(
-    `/api/halo/community/canvases/${encodeURIComponent(canvasId)}/comments/${encodeURIComponent(commentId)}`,
+    `/api/cloud/v1/community/canvases/${encodeURIComponent(canvasId)}/comments/${encodeURIComponent(commentId)}`,
     { method: 'DELETE' },
   );
 }

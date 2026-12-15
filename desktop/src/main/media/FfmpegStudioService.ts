@@ -254,32 +254,11 @@ export class FfmpegStudioService {
     }
 
     const allFilesExist = prepared.every((p) => p.videoPath && existsSync(p.videoPath));
-    if (!bins.ffmpeg || !allFilesExist) {
-      if (!bins.ffmpeg) {
-        warnings.push('本机未检测到 ffmpeg 可执行文件，已生成精确口播对轨元数据记录（安装 FFmpeg 后将输出物理合成 MP4）');
-      }
-      // If first segment exists on disk, preserve playable video bytes so downstream node preview stays valid
-      if (prepared[0]?.videoPath && existsSync(prepared[0].videoPath)) {
-        const fallbackKey = await this.saveBufferToWorkspace('media', 'video/mp4', readFileSync(prepared[0].videoPath));
-        return {
-          storageKey: fallbackKey,
-          durationMs: totalDurationMs,
-          fit,
-          musicVolume,
-          segmentCount: req.segments.length,
-          warnings,
-          ffmpegUsed: false,
-        };
-      }
-      return {
-        storageKey: `composed_plan_${Date.now()}`,
-        durationMs: totalDurationMs,
-        fit,
-        musicVolume,
-        segmentCount: req.segments.length,
-        warnings,
-        ffmpegUsed: false,
-      };
+    if (!allFilesExist) {
+      throw new Error('部分分镜源视频未在本地工作区找到，请确认视频节点已生成完成后重试');
+    }
+    if (!bins.ffmpeg) {
+      throw new Error('本机未检测到 FFmpeg 可执行文件，请先安装 FFmpeg 后再执行多镜头口播合成');
     }
 
     const workTmp = join(tmpdir(), `halocanvas-compose-${randomUUID()}`);
@@ -418,12 +397,11 @@ export class FfmpegStudioService {
     const bins = await this.detectBinaries();
     const safeStart = Math.max(0, startSec);
     const clipSec = Math.max(0.5, endSec - safeStart);
-    if (!bins.ffmpeg || !src || !existsSync(src)) {
-      if (src && existsSync(src)) {
-        const copyKey = await this.saveBufferToWorkspace('media', 'video/mp4', readFileSync(src));
-        return { storageKey: copyKey, durationMs: Math.round(clipSec * 1000), ffmpegUsed: false };
-      }
-      return { storageKey: `trim_plan_${Date.now()}`, durationMs: Math.round(clipSec * 1000), ffmpegUsed: false };
+    if (!src || !existsSync(src)) {
+      throw new Error('未在本地工作区找到待裁剪的源视频文件');
+    }
+    if (!bins.ffmpeg) {
+      throw new Error('本机未检测到 FFmpeg 可执行文件，无法裁剪视频');
     }
 
     const tmpOut = join(tmpdir(), `halocanvas-trim-${randomUUID()}.mp4`);
@@ -444,8 +422,11 @@ export class FfmpegStudioService {
     const src = this.resolveWorkspaceAssetPath(locator);
     const bins = await this.detectBinaries();
     const safeVol = Math.max(0, Math.min(3, volume));
-    if (!bins.ffmpeg || !src || !existsSync(src)) {
-      return { storageKey: locator.storageKey || `vol_plan_${Date.now()}`, ffmpegUsed: false };
+    if (!src || !existsSync(src)) {
+      throw new Error('未在本地工作区找到待调音的源视频文件');
+    }
+    if (!bins.ffmpeg) {
+      throw new Error('本机未检测到 FFmpeg 可执行文件，无法调节视频音量');
     }
     const tmpOut = join(tmpdir(), `halocanvas-vol-${randomUUID()}.mp4`);
     try {
@@ -467,14 +448,11 @@ export class FfmpegStudioService {
   ): Promise<{ storageKey: string; ffmpegUsed: boolean }> {
     const src = this.resolveWorkspaceAssetPath(locator);
     const bins = await this.detectBinaries();
-    if (!bins.ffmpeg || !src || !existsSync(src)) {
-      // 1x1 transparent PNG fallback so downstream tail-continue node always has a valid storageKey
-      const minimalPng = Buffer.from(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-        'base64',
-      );
-      const storageKey = await this.saveBufferToWorkspace('images', 'image/png', minimalPng);
-      return { storageKey, ffmpegUsed: false };
+    if (!src || !existsSync(src)) {
+      throw new Error('未在本地工作区找到源视频文件，无法抽取视频帧');
+    }
+    if (!bins.ffmpeg) {
+      throw new Error('本机未检测到 FFmpeg 可执行文件，无法抽取视频帧');
     }
 
     const tmpPng = join(tmpdir(), `halocanvas-frame-${randomUUID()}.png`);

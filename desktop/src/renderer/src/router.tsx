@@ -10,7 +10,6 @@ import { HaloLayout } from './layout/HaloLayout';
 import { HaloAssetsHubPage } from './pages/HaloAssetsHubPage';
 import { HaloCanvasLibraryPage } from './pages/HaloCanvasLibraryPage';
 import { HaloHomePage } from './pages/HaloHomePage';
-import { HaloStudioPage } from './studio/HaloStudioPage';
 
 export const router = createBrowserRouter([
   {
@@ -23,7 +22,6 @@ export const router = createBrowserRouter([
     children: [
       { path: '/extensions/:pageId', element: <PluginPageView /> },
       { path: '/', element: <HaloHomePage /> },
-      { path: '/studio', element: <HaloStudioPage /> },
       { path: '/create/history', element: <CreateHistoryPage /> },
       { path: '/create', element: <CreatePage /> },
       { path: '/assets', element: <HaloAssetsHubPage /> },

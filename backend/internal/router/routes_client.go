@@ -42,18 +42,6 @@ func resolveRequestBaseURL(c *gin.Context, fallback string) string {
 	return strings.TrimRight(fallback, "/")
 }
 
-func rewriteLocalStorageOrigin(rawURL, baseOrigin string) string {
-	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || parsed.Path == "" {
-		return rawURL
-	}
-	q := ""
-	if parsed.RawQuery != "" {
-		q = "?" + parsed.RawQuery
-	}
-	return strings.TrimRight(baseOrigin, "/") + parsed.Path + q
-}
-
 func registerClientRoutes(r *gin.Engine, ct *Container) {
 	v1 := r.Group("/api/v1")
 
@@ -272,23 +260,6 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 		c.String(http.StatusOK, `<!doctype html><html><body style="margin:0;display:grid;place-items:center;height:100vh;font:13px system-ui;color:#16a34a;background:#fff">微信扫码确认成功，正在进入哈喽画布…</body></html>`)
 	})
 
-	v1.POST("/auth/wechat/dev-simulate", func(c *gin.Context) {
-		var body struct {
-			State string `json:"state"`
-			Mode  string `json:"mode"` // "bound" | "unbound"
-		}
-		if err := c.ShouldBindJSON(&body); err != nil {
-			response.Fail(c, errs.BadRequest())
-			return
-		}
-		res, err := ct.IAM.SimulateWeChatScanDev(c.Request.Context(), body.State, body.Mode, response.Locale(c))
-		if err != nil {
-			response.Fail(c, err)
-			return
-		}
-		response.OK(c, res)
-	})
-
 	v1.POST("/auth/wechat/callback", func(c *gin.Context) {
 		var body struct {
 			Code      string `json:"code"`
@@ -435,13 +406,8 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 		})
 	})
 
-	v1.GET("/prompts", func(c *gin.Context) {
-		list, err := ct.Content.SearchPrompts(c.Request.Context(), response.Locale(c), c.Query("category"), c.Query("q"))
-		if err != nil {
-			response.Fail(c, err)
-			return
-		}
-		response.OK(c, list)
+	v1.GET("/prompts/feed", func(c *gin.Context) {
+		handlePromptFeed(c, ct)
 	})
 
 	// ---- Public / Viewer-Aware Community Canvas Square (Feed, Detail / Share Code, Comments) ----
@@ -783,32 +749,6 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 		response.OK(c, models)
 	})
 
-	authed.GET("/prompts/feed", func(c *gin.Context) {
-		handlePromptFeed(c, ct)
-	})
-
-	authed.POST("/storage/presign", func(c *gin.Context) {
-		var body struct {
-			ContentType string `json:"content_type"`
-			SizeBytes   int64  `json:"size_bytes"`
-		}
-		if err := c.ShouldBindJSON(&body); err != nil {
-			response.Fail(c, errs.BadRequest())
-			return
-		}
-		res, err := ct.Sync.IssuePresignedUpload(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), body.ContentType, body.SizeBytes)
-		if err != nil {
-			response.Fail(c, err)
-			return
-		}
-		if res.StorageDriver == "local" {
-			reqBase := resolveRequestBaseURL(c, ct.Cfg.AppBaseURL)
-			res.UploadURL = rewriteLocalStorageOrigin(res.UploadURL, reqBase)
-			res.PublicReadURL = rewriteLocalStorageOrigin(res.PublicReadURL, reqBase)
-		}
-		response.OK(c, res)
-	})
-
 	authed.PUT("/projects/sync", func(c *gin.Context) {
 		var snap gosync.CloudProjectSnapshot
 		if err := c.ShouldBindJSON(&snap); err != nil {
@@ -919,14 +859,57 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 		response.OK(c, list)
 	})
 
-	authed.POST("/me/files", func(c *gin.Context) {
-		var in file.RegisterObjectInput
-		if err := c.ShouldBindJSON(&in); err != nil {
+	// Single-hop direct binary media upload (`local | cos | oss` + `upload_files` record + public signed URL)
+	authed.POST("/files/upload", func(c *gin.Context) {
+		rawCT := strings.ToLower(strings.TrimSpace(c.GetHeader("Content-Type")))
+		if idx := strings.IndexByte(rawCT, ';'); idx > 0 {
+			rawCT = strings.TrimSpace(rawCT[:idx])
+		}
+		var maxBytes int64
+		switch {
+		case strings.HasPrefix(rawCT, "image/"):
+			maxBytes = 20 << 20
+		case strings.HasPrefix(rawCT, "video/"), strings.HasPrefix(rawCT, "audio/"):
+			maxBytes = 100 << 20
+		default:
+			response.Fail(c, errs.Forbidden(errs.CodePresignLimitExceeded, map[string]string{"max_mb": "20"}))
+			return
+		}
+		data, err := io.ReadAll(io.LimitReader(c.Request.Body, maxBytes+1))
+		if err != nil || len(data) == 0 {
 			response.Fail(c, errs.BadRequest())
 			return
 		}
-		in.UserPhone = c.GetString(middleware.CtxKeyUserID)
-		saved, err := ct.File.RegisterObject(c.Request.Context(), in)
+		if int64(len(data)) > maxBytes {
+			response.Fail(c, errs.Forbidden(errs.CodePresignLimitExceeded, map[string]string{
+				"max_mb": strconv.FormatInt(maxBytes/(1024*1024), 10),
+			}))
+			return
+		}
+		scene := strings.TrimSpace(c.GetHeader("X-File-Scene"))
+		if scene == "" {
+			scene = file.SceneTemp30D
+		}
+		folder := strings.TrimSpace(c.GetHeader("X-File-Folder"))
+		if folder == "" {
+			folder = "/references"
+		}
+		fileName := strings.TrimSpace(c.GetHeader("X-File-Name"))
+		if fileName == "" {
+			ext := "bin"
+			if parts := strings.Split(rawCT, "/"); len(parts) == 2 && parts[1] != "" {
+				ext = parts[1]
+			}
+			fileName = "upload_" + strconv.FormatInt(time.Now().UnixMilli(), 10) + "." + ext
+		}
+		saved, err := ct.File.SaveFile(c.Request.Context(), file.SaveFileInput{
+			UserPhone:   c.GetString(middleware.CtxKeyUserID),
+			Scene:       scene,
+			FolderPath:  folder,
+			FileName:    fileName,
+			ContentType: rawCT,
+			Data:        data,
+		})
 		if err != nil {
 			response.Fail(c, err)
 			return

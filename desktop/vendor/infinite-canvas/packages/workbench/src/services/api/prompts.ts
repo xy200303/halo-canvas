@@ -78,7 +78,7 @@ async function writePromptFeedCache(record: CloudPromptFeedCache): Promise<void>
 }
 
 async function pullCloudPromptFeed(): Promise<CloudPromptFeedCache> {
-    const resp = await fetch("/api/halo/prompts/feed");
+    const resp = await fetch("/api/cloud/v1/prompts/feed");
     const json = (await resp.json()) as {
         ok?: boolean;
         message?: string;

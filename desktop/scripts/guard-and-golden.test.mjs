@@ -36,7 +36,6 @@ test('MuseCanvas full feature modules (FFmpeg composition, Replica, Publisher, V
     'src/main/studio/PoolAndBackupService.ts',
     'src/main/studio/mountHaloStudioRoutes.ts',
     'src/renderer/src/studio/haloAgentTools.ts',
-    'src/renderer/src/studio/HaloStudioPage.tsx',
     'vendor/infinite-canvas/packages/model-runtime/src/call-scripts/builtin.ts',
     'vendor/infinite-canvas/packages/workbench/public/plugins/index.json',
   ];

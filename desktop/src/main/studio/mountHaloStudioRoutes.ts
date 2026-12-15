@@ -1,39 +1,11 @@
 import { shell } from 'electron';
 import express, { type Express } from 'express';
-import {
-  deriveDeviceFingerprint,
-  FREE_DEFAULT_ENTITLEMENTS,
-  verifyEntitlementJwt,
-  type HaloEntitlementClaims,
-} from '../commercial/EntitlementGuard';
 import type { SqliteCommercialStore } from '../commercial/SqliteCommercialStore';
 import { FfmpegStudioService } from '../media/FfmpegStudioService';
 import { ReplicaService } from '../media/ReplicaService';
 import { PoolAndBackupService } from './PoolAndBackupService';
 import { PublisherService } from './PublisherService';
 import { VoiceCloneService } from './VoiceCloneService';
-
-function readClaims(store: SqliteCommercialStore): HaloEntitlementClaims {
-  const fp = deriveDeviceFingerprint();
-  const st = store.readState();
-  if (st.entitlementJwt && st.entitlementPublicKeyHex) {
-    try {
-      return verifyEntitlementJwt(st.entitlementJwt, st.entitlementPublicKeyHex, fp);
-    } catch {
-      // fall back to free entitlements
-    }
-  }
-  return {
-    sub: 'local_guest',
-    plan_code: 'free',
-    tier_level: 0,
-    device_fingerprint: fp,
-    issued_at: Math.floor(Date.now() / 1000),
-    token_expires_at: Math.floor(Date.now() / 1000) + 86400,
-    subscription_expires_at: null,
-    entitlements: FREE_DEFAULT_ENTITLEMENTS,
-  };
-}
 
 export function mountHaloStudioRoutes(
   app: Express,
@@ -44,12 +16,12 @@ export function mountHaloStudioRoutes(
   const ffmpegSvc = new FfmpegStudioService(workspaceDir, getGatewayUrl);
   const voiceSvc = new VoiceCloneService(sqliteStore, getGatewayUrl, ffmpegSvc);
   const replicaSvc = new ReplicaService(ffmpegSvc, getGatewayUrl, voiceSvc);
-  const publisherSvc = new PublisherService(sqliteStore, getGatewayUrl);
-  const poolBackupSvc = new PoolAndBackupService(sqliteStore, workspaceDir);
+  const publisherSvc = new PublisherService(getGatewayUrl);
+  const localBackupSvc = new PoolAndBackupService(sqliteStore, workspaceDir);
 
   // Trigger daily automatic canvas backup on startup (non-blocking)
   try {
-    poolBackupSvc.runDailyAutoBackup(false);
+    localBackupSvc.runDailyAutoBackup(false);
   } catch {
     // Non-fatal if workspace projects dir does not exist yet
   }
@@ -180,6 +152,7 @@ export function mountHaloStudioRoutes(
       res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
     }
   });
+
   app.post('/api/halo/replica/import-link', async (req, res) => {
     try {
       const data = await replicaSvc.importFromLink(String(req.body?.url || req.body?.text || ''));
@@ -211,46 +184,15 @@ export function mountHaloStudioRoutes(
     }
   });
 
-  // ---- 3. Multi-Platform CreatorHub Publisher ----
-  app.get('/api/halo/publisher/status', (_req, res) => {
-    const claims = readClaims(sqliteStore);
-    res.json({ ok: true, data: publisherSvc.getStatus(claims.entitlements.max_publish_per_platform) });
+  // ---- 3. Multi-Platform Creator Specs & LLM Publish Copy Kit ----
+  app.get('/api/halo/publisher/platforms', (_req, res) => {
+    res.json({ ok: true, data: publisherSvc.getPlatforms() });
   });
 
-  app.post('/api/halo/publisher/settings', (req, res) => {
-    publisherSvc.setDirectPublishAllowed(Boolean(req.body?.allowDirectPublish));
-    const claims = readClaims(sqliteStore);
-    res.json({ ok: true, data: publisherSvc.getStatus(claims.entitlements.max_publish_per_platform) });
-  });
-
-  app.post('/api/halo/publisher/accounts', (req, res) => {
+  app.post('/api/halo/publisher/validate', (req, res) => {
     try {
-      const claims = readClaims(sqliteStore);
-      const created = publisherSvc.addAccount(req.body, claims.entitlements.max_publish_per_platform);
-      res.json({ ok: true, data: created });
-    } catch (err) {
-      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
-    }
-  });
-
-  app.delete('/api/halo/publisher/accounts/:id', (req, res) => {
-    publisherSvc.removeAccount(req.params.id);
-    res.json({ ok: true });
-  });
-
-  app.post('/api/halo/publisher/publish', (req, res) => {
-    try {
-      const task = publisherSvc.stageOrPublish(req.body);
-      res.json({ ok: true, data: task });
-    } catch (err) {
-      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
-    }
-  });
-
-  app.post('/api/halo/publisher/confirm/:id', (req, res) => {
-    try {
-      const task = publisherSvc.confirmPendingTask(req.params.id);
-      res.json({ ok: true, data: task });
+      const data = publisherSvc.validatePlatformCopy(req.body ?? {});
+      res.json({ ok: true, data });
     } catch (err) {
       res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
     }
@@ -344,79 +286,20 @@ export function mountHaloStudioRoutes(
     }
   });
 
-  // ---- 5. Muse / Doubao Account Traffic Pool & Daily Canvas Backup / Cloud Sync ----
-  app.get('/api/halo/pool/status', (_req, res) => {
-    res.json({ ok: true, data: poolBackupSvc.listPoolPublic(readClaims(sqliteStore)) });
-  });
-
-  app.post('/api/halo/pool/accounts', (req, res) => {
-    try {
-      const created = poolBackupSvc.addPoolAccount(req.body, readClaims(sqliteStore));
-      res.json({ ok: true, data: created });
-    } catch (err) {
-      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
-    }
-  });
-
-  app.delete('/api/halo/pool/accounts/:id', (req, res) => {
-    poolBackupSvc.removePoolAccount(req.params.id);
-    res.json({ ok: true });
-  });
-
-  app.post('/api/halo/pool/self-check', async (_req, res) => {
-    const data = await poolBackupSvc.selfCheckPool();
-    res.json({ ok: true, data });
-  });
-
+  // ---- 5. Local Daily Canvas Backup Snapshots ----
   app.get('/api/halo/backups', (_req, res) => {
-    res.json({ ok: true, data: poolBackupSvc.listBackups() });
+    res.json({ ok: true, data: localBackupSvc.listBackups() });
   });
 
   app.post('/api/halo/backups/run', (_req, res) => {
-    const data = poolBackupSvc.runDailyAutoBackup(true);
+    const data = localBackupSvc.runDailyAutoBackup(true);
     res.json({ ok: true, data });
   });
 
   app.post('/api/halo/backups/restore', (req, res) => {
     try {
-      const data = poolBackupSvc.restoreBackup(String(req.body?.dateFolder ?? ''));
+      const data = localBackupSvc.restoreBackup(String(req.body?.dateFolder ?? ''));
       res.json({ ok: true, data });
-    } catch (err) {
-      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
-    }
-  });
-
-  app.post('/api/halo/backups/cloud-sync', async (_req, res) => {
-    try {
-      const data = await poolBackupSvc.syncProjectsToCloud();
-      res.json({ ok: true, data });
-    } catch (err) {
-      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
-    }
-  });
-
-  app.get('/api/halo/backups/cloud-projects', async (_req, res) => {
-    try {
-      const data = await poolBackupSvc.listCloudProjects();
-      res.json({ ok: true, data });
-    } catch (err) {
-      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
-    }
-  });
-
-  app.post('/api/halo/backups/cloud-pull', async (req, res) => {
-    try {
-      const data = await poolBackupSvc.pullCloudProject(String(req.body?.projectId ?? ''));
-      res.json({ ok: true, data });
-    } catch (err) {
-      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
-    }
-  });
-
-  app.delete('/api/halo/backups/cloud-projects/:id', async (req, res) => {
-    try {
-      await poolBackupSvc.deleteCloudProject(String(req.params.id ?? ''));
-      res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
     }

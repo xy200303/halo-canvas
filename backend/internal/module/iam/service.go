@@ -110,7 +110,6 @@ type RegisterInput struct {
 type WeChatQRCode struct {
 	Enabled      bool   `json:"enabled"`
 	Configured   bool   `json:"configured"`
-	IsSandbox    bool   `json:"is_sandbox"`
 	State        string `json:"state"`
 	AppID        string `json:"app_id"`
 	RedirectURI  string `json:"redirect_uri"`
@@ -160,7 +159,6 @@ type Contract interface {
 	BuildWeChatQRCode(ctx context.Context, fallbackRedirectURI string) (*WeChatQRCode, error)
 	HandleWeChatCallback(ctx context.Context, code, state, loginType, locale string) (*WeChatCallbackResult, error)
 	CheckWeChatScanStatus(ctx context.Context, state string) (*WeChatScanStatus, error)
-	SimulateWeChatScanDev(ctx context.Context, state, mode, locale string) (*WeChatCallbackResult, error)
 	BindWeChatPhone(ctx context.Context, in WeChatBindInput) (*AuthResult, error)
 	AdminLogin(ctx context.Context, phone, password string) (*AdminAuthResult, error)
 	GetUser(ctx context.Context, phone string) (*User, error)
@@ -209,11 +207,6 @@ type Service struct {
 	wechatStates      map[string]time.Time
 	wechatScanResults map[string]wechatScanSession
 	wechatBindTickets map[string]wechatBindTicket
-}
-
-func isProdEnv(appEnv string) bool {
-	e := strings.ToLower(strings.TrimSpace(appEnv))
-	return e == "prod" || e == "production"
 }
 
 func NewService(cfg config.Config, smsSender *sms.Sender) *Service {
@@ -649,24 +642,16 @@ func (s *Service) BuildWeChatQRCode(_ context.Context, fallbackRedirectURI strin
 		redirectURI = strings.TrimRight(s.cfg.AppBaseURL, "/") + "/api/v1/auth/wechat/callback"
 	}
 
+	if !wxConfigured {
+		return nil, errs.Forbidden(errs.CodeWeChatLoginDisabled)
+	}
+
 	state := "wcs_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:20]
 	s.wechatStates[state] = time.Now().Add(5 * time.Minute)
 	delete(s.wechatScanResults, state)
 	if s.redis != nil && s.redis.Enabled() {
 		_ = s.redis.Set("halocanvas:wxstate:"+state, "pending", 5*time.Minute)
 		_ = s.redis.Del("halocanvas:wxscan:" + state)
-	}
-
-	if !wxConfigured {
-		return &WeChatQRCode{
-			Enabled:      true,
-			Configured:   false,
-			IsSandbox:    true,
-			State:        state,
-			AppID:        "wx_dev_sandbox",
-			RedirectURI:  redirectURI,
-			AuthorizeURL: "halocanvas://wechat-qrconnect?state=" + url.QueryEscape(state),
-		}, nil
 	}
 
 	cssHref := "data:text/css;base64," + base64.StdEncoding.EncodeToString([]byte(compactWeChatQrCSS))
@@ -680,7 +665,6 @@ func (s *Service) BuildWeChatQRCode(_ context.Context, fallbackRedirectURI strin
 	return &WeChatQRCode{
 		Enabled:      true,
 		Configured:   true,
-		IsSandbox:    false,
 		State:        state,
 		AppID:        s.cfg.WeChatWeb.AppID,
 		RedirectURI:  redirectURI,
@@ -881,74 +865,6 @@ func (s *Service) CheckWeChatScanStatus(_ context.Context, state string) (*WeCha
 		return &WeChatScanStatus{State: state, Status: "expired"}, nil
 	}
 	return &WeChatScanStatus{State: state, Status: "pending"}, nil
-}
-
-// SimulateWeChatScanDev enables 1-click end-to-end WeChat QR polling & phone-bind verification in non-prod environments.
-func (s *Service) SimulateWeChatScanDev(_ context.Context, state, mode, locale string) (*WeChatCallbackResult, error) {
-	if isProdEnv(s.cfg.AppEnv) {
-		return nil, errs.Forbidden(errs.CodeForbidden)
-	}
-	state = strings.TrimSpace(state)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	exp, ok := s.wechatStates[state]
-	if !ok || time.Now().After(exp) {
-		delete(s.wechatStates, state)
-		return nil, errs.New(errs.CodeWeChatStateExpired, http.StatusBadRequest, nil)
-	}
-	delete(s.wechatStates, state)
-
-	if strings.TrimSpace(mode) == "unbound" {
-		ticket := "wbt_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:24]
-		s.wechatBindTickets[ticket] = wechatBindTicket{
-			OpenID:    "oid_dev_" + state[max(0, len(state)-8):],
-			UnionID:   "uid_dev_" + state[max(0, len(state)-8):],
-			Nickname:  "微信创作者",
-			ExpiresAt: time.Now().Add(10 * time.Minute),
-		}
-		res := &WeChatCallbackResult{
-			Bound:      false,
-			BindTicket: ticket,
-			Nickname:   "微信创作者",
-		}
-		s.wechatScanResults[state] = wechatScanSession{
-			Result:    res,
-			ExpiresAt: time.Now().Add(3 * time.Minute),
-		}
-		return res, nil
-	}
-
-	targetPhone := strings.TrimSpace(s.cfg.AdminPhone)
-	u := s.users[targetPhone]
-	if u == nil {
-		u = s.users[strings.TrimSpace(s.cfg.InitUserPhone)]
-	}
-	if u == nil {
-		for _, candidate := range s.users {
-			if candidate.Status == "active" {
-				u = candidate
-				break
-			}
-		}
-	}
-	if u == nil {
-		return nil, errs.NotFound()
-	}
-	u.WeChatBound = true
-	if locale != "" {
-		u.PreferredLocale = i18n.NormalizeLocale(locale)
-	}
-	authRes, err := s.issueUserTokenLocked(u)
-	if err != nil {
-		return nil, err
-	}
-	res := &WeChatCallbackResult{Bound: true, Login: authRes}
-	s.wechatScanResults[state] = wechatScanSession{
-		Result:    res,
-		ExpiresAt: time.Now().Add(3 * time.Minute),
-	}
-	return res, nil
 }
 
 // BindWeChatPhone binds a WeChat OpenID/UnionID ticket to a phone-primary-key account via SMS OTP or password.

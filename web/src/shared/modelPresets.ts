@@ -167,9 +167,7 @@ export interface ModelCatalogDTO {
   model_key: string;
   display_name: string;
   media_type: string;
-  provider_account_id?: string;
   provider_code: string;
-  upstream_model_id: string;
   min_tier_level: number;
   pricing_rule: PricingRuleDTO;
   follow_default_multiplier?: boolean;

@@ -80,15 +80,13 @@ func BuildEngineWithDB(cfg config.Config, db *gorm.DB) (*gin.Engine, *Container,
 		iamSvc.AttachRedis(redisCli)
 	}
 	billingSvc := billing.NewService(signer)
-	mediaBaseURL := cfg.AppBaseURL + "/api/v1/files"
-	modelSvc := modelgw.NewService(vault, mediaBaseURL)
-	modelSvc.SetStorageAndDemoMode(storageReg, cfg.AllowDemoFallback)
+	modelSvc := modelgw.NewService(vault)
 	contentSvc := content.NewService()
 	if cfg.Moderation.Configured() {
 		contentSvc.SetModerationAPI(cfg.Moderation.APIURL, cfg.Moderation.APIKey)
 	}
 	fileSvc := file.NewService(storageReg, cfg.Upload.LinkSecret)
-	syncSvc := gosync.NewService(storageReg, cfg.Upload.SignedURLTTL)
+	syncSvc := gosync.NewService(storageReg)
 	genSvc := generation.NewService(billingSvc, modelSvc, contentSvc)
 	adminSvc := admin.NewService(billingSvc, genSvc)
 

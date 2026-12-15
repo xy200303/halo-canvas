@@ -600,8 +600,11 @@ declare module '@workbench/stores/canvas/use-canvas-store' {
     projects: CanvasProject[];
     projectDeletions: Record<string, 'pending' | 'error'>;
     load: () => Promise<void>;
+    flush: (id?: string) => Promise<void>;
     createProject: (title?: string) => string;
     importProject: (project: Partial<CanvasProject>) => string;
+    openProject: (id: string) => CanvasProject | null;
+    updateProject: (id: string, patch: Partial<CanvasProject>) => void;
     deleteProjects: (ids: string[]) => Promise<void>;
   }
   export const useCanvasStore: {

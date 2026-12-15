@@ -12,7 +12,7 @@ import (
 
 func TestMultiModalDecimalCNYPricingAndTierGating(t *testing.T) {
 	vault, _ := crypto.NewAESVaultFromHex("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-	svc := NewService(vault, "http://127.0.0.1:9000/halocanvas")
+	svc := NewService(vault)
 	ctx := context.Background()
 
 	// 1. Video Matrix pricing: Free user (tier=0) gets Seedance 1.5 Lite 720p/5s at ¥0.20, blocked from 1080p/5s (min_tier=20)
@@ -71,7 +71,7 @@ func TestMultiModalDecimalCNYPricingAndTierGating(t *testing.T) {
 
 func TestSmartMultiChannelLoadBalancingAndAutoPricingSync(t *testing.T) {
 	vault, _ := crypto.NewAESVaultFromHex("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-	svc := NewService(vault, "http://127.0.0.1:9000/halocanvas")
+	svc := NewService(vault)
 	ctx := context.Background()
 
 	// 1. Seeded deepseek-v3-storyboard has 2 active channels (DeepSeek P10 primary + Volcengine P5 backup)

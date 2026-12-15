@@ -348,7 +348,7 @@ export function registerHaloAgentTools(): void {
     id: 'builtin:halo_canvas_split_replica',
     scope: 'project',
     input: z.object({
-      videoNodeId: z.string().optional(),
+      videoNodeId: z.string(),
       transcriptLines: z.array(z.string()).optional(),
       styleHint: z.string().optional(),
       shotCount: z.number().int().min(1).max(12).optional(),
@@ -359,11 +359,12 @@ export function registerHaloAgentTools(): void {
     id: splitReplicaCmd.id,
     value: {
       command: splitReplicaCmd,
-      title: '一键拆段复刻（含人脸构图锚点）',
+      title: '一键拆段复刻分镜',
       run: async (input, ctx) => {
         const session = ctx.capabilities.use(canvasSession);
         const snap = session.snapshot();
-        const srcNode = typeof input.videoNodeId === 'string' ? snap.nodes.find((n) => n.id === input.videoNodeId) : undefined;
+        const srcNode = snap.nodes.find((n) => n.id === input.videoNodeId);
+        if (!srcNode) throw new Error(`未找到参考视频节点：${String(input.videoNodeId)}`);
         const plan = await haloLocalApi<{
           totalDurationMs: number;
           shots: Array<{
@@ -448,7 +449,7 @@ export function registerHaloAgentTools(): void {
     id: 'builtin:canvas_split_replica',
     value: {
       command: splitReplicaCmd,
-      description: '一键拆段复刻：按参考视频或台词拆分为多行分镜（旁白 → YuNet 人脸构图锚点抽帧 → 10 秒无字幕复刻视频配置节点），自动按行整齐排布并连线。',
+      description: '一键拆段复刻：按参考视频拆分为多行分镜（旁白 → FFmpeg 实抽关键帧 → 10 秒无字幕复刻视频配置节点），自动按行整齐排布并连线。',
     },
   });
 
@@ -664,8 +665,8 @@ export function registerHaloAgentTools(): void {
     id: pubStatusCmd.id,
     value: {
       command: pubStatusCmd,
-      title: '查询多平台发布账号与字数限制',
-      run: () => haloLocalApi('/api/halo/publisher/status'),
+      title: '查询多平台创作者发布规格',
+      run: () => haloLocalApi('/api/halo/publisher/platforms'),
     },
   });
   builtinPlugin.extensions.contribute(agentTools, {
@@ -673,7 +674,7 @@ export function registerHaloAgentTools(): void {
     value: {
       command: pubStatusCmd,
       readOnly: true,
-      description: '查询已绑定的抖音/小红书/B站/视频号/快手/YouTube/X 创作者账号、各平台 titleMax/descMax 字数上限、是否支持封面图及 allowDirectPublish 状态。',
+      description: '查询抖音/小红书/B站/视频号/快手/YouTube/X 各平台官方创作中心地址、titleMax/descMax 字数上限及封面支持规格。',
     },
   });
 
@@ -682,7 +683,6 @@ export function registerHaloAgentTools(): void {
     scope: 'project',
     input: z.object({
       platform: z.enum(['douyin', 'xiaohongshu', 'bilibili', 'channels', 'kuaishou', 'youtube', 'x']),
-      accountId: z.string().optional(),
       videoNodeId: z.string(),
       coverNodeId: z.string().optional(),
       title: z.string().optional(),
@@ -695,19 +695,14 @@ export function registerHaloAgentTools(): void {
     id: publishCmd.id,
     value: {
       command: publishCmd,
-      title: '发布画布成片至社交平台',
+      title: '校验多平台发布文案并获取官方创作中心入口',
       run: async (input, ctx) => {
         const snap = ctx.capabilities.use(canvasSession).snapshot();
         const vNode = snap.nodes.find((n) => n.id === input.videoNodeId);
         if (!vNode) throw new Error(`未找到成片视频节点：${String(input.videoNodeId)}`);
-        const cNode = typeof input.coverNodeId === 'string' ? snap.nodes.find((n) => n.id === input.coverNodeId) : undefined;
-        return haloLocalApi('/api/halo/publisher/publish', {
+        return haloLocalApi('/api/halo/publisher/validate', {
           method: 'POST',
-          body: {
-            ...input,
-            videoStorageKey: extractStorageKey(vNode.metadata),
-            coverStorageKey: cNode ? extractStorageKey(cNode.metadata) : undefined,
-          },
+          body: input,
         });
       },
     },
@@ -717,7 +712,7 @@ export function registerHaloAgentTools(): void {
     value: {
       command: publishCmd,
       description:
-        '将画布成片节点提交至多平台发布中心：严格校验平台 titleMax/descMax 字数上限（X 不支持自选封面 coverNodeId）；默认填入发布窗口等待用户确认，仅当用户开启 allowDirectPublish 时直接发布。',
+        '校验画布成片节点对应的多平台发布标题与正文话题字数上限（X 不支持自选封面 coverNodeId），并返回对应平台官方创作中心上传地址。',
     },
   });
 }

@@ -21,7 +21,7 @@ import {
   useHaloCommercialStore,
 } from '../commercial/useHaloCommercialStore';
 import { HaloLogoMark, HaloWindowControls } from '../layout/HaloLayout';
-import { HaloQrCornerSwitch, HaloSandboxQrSvg } from './HaloQrCornerSwitch';
+import { HaloQrCornerSwitch } from './HaloQrCornerSwitch';
 
 const DRAG_REGION_STYLE = { WebkitAppRegion: 'drag' } as CSSProperties;
 const NO_DRAG_REGION_STYLE = { WebkitAppRegion: 'no-drag' } as CSSProperties;
@@ -57,7 +57,6 @@ export function HaloAuthGate({
   const fetchWeChatQrPayload = useHaloCommercialStore((s) => s.fetchWeChatQrPayload);
   const pollWeChatStatus = useHaloCommercialStore((s) => s.pollWeChatStatus);
   const bindWeChatPhone = useHaloCommercialStore((s) => s.bindWeChatPhone);
-  const simulateWeChatScanDev = useHaloCommercialStore((s) => s.simulateWeChatScanDev);
 
   const theme = useThemeStore((s) => s.theme);
   const setTheme = useThemeStore((s) => s.setTheme);
@@ -537,16 +536,12 @@ export function HaloAuthGate({
                       </Button>
                     </div>
                   ) : qrPayload ? (
-                    qrPayload.is_sandbox ? (
-                      <HaloSandboxQrSvg seed={qrPayload.state} />
-                    ) : (
-                      <iframe
-                        src={qrPayload.authorize_url}
-                        title="微信扫码登录"
-                        scrolling="no"
-                        className="size-[184px] overflow-hidden rounded-lg border-0"
-                      />
-                    )
+                    <iframe
+                      src={qrPayload.authorize_url}
+                      title="微信扫码登录"
+                      scrolling="no"
+                      className="size-[184px] overflow-hidden rounded-lg border-0"
+                    />
                   ) : null}
 
                   {qrExpired ? (
@@ -575,7 +570,7 @@ export function HaloAuthGate({
                     <RefreshCw className="size-3" />
                     <span>{locale === 'en-US' ? 'Refresh QR' : '刷新二维码'}</span>
                   </button>
-                  {qrPayload && !qrPayload.is_sandbox ? (
+                  {qrPayload?.authorize_url ? (
                     <>
                       <span className="opacity-35">·</span>
                       <button
@@ -591,27 +586,6 @@ export function HaloAuthGate({
                     </>
                   ) : null}
                 </div>
-
-                {qrPayload?.is_sandbox ? (
-                  <div className="mt-4 flex items-center gap-2 rounded-xl border border-dashed border-border/80 bg-foreground/[0.025] px-3 py-2 text-[11px] text-muted-foreground">
-                    <span>开发联调：</span>
-                    <button
-                      type="button"
-                      onClick={() => void simulateWeChatScanDev(qrPayload.state, 'bound')}
-                      className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
-                    >
-                      模拟已绑号扫码
-                    </button>
-                    <span className="opacity-35">·</span>
-                    <button
-                      type="button"
-                      onClick={() => void simulateWeChatScanDev(qrPayload.state, 'unbound')}
-                      className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
-                    >
-                      模拟首次扫码绑号
-                    </button>
-                  </div>
-                ) : null}
               </div>
             )
           ) : activePage === 'register' ? (

@@ -6,16 +6,15 @@ import {
   registerPublicMediaUploadHook,
   type ServerModelChannel,
 } from '@infinite-canvas/server';
+import Decimal from 'decimal.js';
+import type { OfficialModelPricingRule } from '../../shared/billingDisplay';
+import { HaloUpdateService } from '../updater/HaloUpdateService';
 import {
   deriveDeviceFingerprint,
   FREE_DEFAULT_ENTITLEMENTS,
   verifyEntitlementJwt,
   type HaloEntitlementClaims,
 } from './EntitlementGuard';
-import Decimal from 'decimal.js';
-import type { OfficialModelPricingRule } from '../../shared/billingDisplay';
-import { HaloUpdateService } from '../updater/HaloUpdateService';
-import { mountHaloCommunityRoutes } from './mountHaloCommunity';
 import type { SqliteCommercialStore } from './SqliteCommercialStore';
 
 export interface CloudOfficialModelItem {
@@ -85,19 +84,6 @@ class CloudHttpError extends Error {
     this.status = status;
   }
 }
-
-const FALLBACK_PLANS = [
-  { code: 'monthly', tier_level: 20, name: 'Pro 月付版', duration_unit: 'day', duration_value: 30, price_yuan: '49.00', promo_price_yuan: null, promo_limit: 0, promo_sold: 0, initial_grant_yuan: '0.00', cycle_grant_yuan: '10.00', grant_cycles_limit: 1 },
-  { code: 'quarterly', tier_level: 30, name: 'Pro 季付版', duration_unit: 'day', duration_value: 90, price_yuan: '129.00', promo_price_yuan: null, promo_limit: 0, promo_sold: 0, initial_grant_yuan: '0.00', cycle_grant_yuan: '15.00', grant_cycles_limit: 3 },
-  { code: 'yearly', tier_level: 40, name: 'Studio 年付版', duration_unit: 'day', duration_value: 365, price_yuan: '499.00', promo_price_yuan: null, promo_limit: 0, promo_sold: 0, initial_grant_yuan: '0.00', cycle_grant_yuan: '25.00', grant_cycles_limit: 12 },
-  { code: 'lifetime', tier_level: 99, name: '永久权益授权版', duration_unit: 'lifetime', duration_value: 0, price_yuan: '1288.00', promo_price_yuan: '888.00', promo_limit: 10, promo_sold: 3, initial_grant_yuan: '50.00', cycle_grant_yuan: '0.00', grant_cycles_limit: 0 },
-];
-
-const FALLBACK_PACKS = [
-  { code: 'pack_1000', name: '标准算力充值包', amount_yuan: '10.00', bonus_yuan: '0.00', price_yuan: '29.00', min_tier_level: 0 },
-  { code: 'pack_5000', name: '进阶算力充值包', amount_yuan: '50.00', bonus_yuan: '5.00', price_yuan: '129.00', min_tier_level: 0 },
-  { code: 'pack_20000_vip', name: '会员专享巨量充值包', amount_yuan: '200.00', bonus_yuan: '30.00', price_yuan: '459.00', min_tier_level: 20 },
-];
 
 export function resolveVerifiedClaims(sqliteStore: SqliteCommercialStore): HaloEntitlementClaims {
   const fp = deriveDeviceFingerprint();
@@ -209,57 +195,28 @@ async function uploadReferenceMediaViaBackend(
     throw new Error('请先登录哈喽画布账号后再上传参考素材');
   }
   const contentType = (rawContentType || 'image/png').split(';')[0].trim().toLowerCase() || 'image/png';
-  const presigned = (await cloudFetchJson(st.cloudApiBase, '/api/v1/storage/presign', {
+  const base = st.cloudApiBase.replace(/\/+$/, '');
+  const resp = await fetch(`${base}/api/v1/files/upload`, {
     method: 'POST',
-    token: st.accessToken,
-    locale: st.locale,
-    timeoutMs: 12000,
-    body: {
-      content_type: contentType,
-      size_bytes: rawBytes.byteLength,
+    headers: {
+      'Content-Type': contentType,
+      'X-File-Scene': 'temp30d',
+      'X-Locale': st.locale === 'en-US' ? 'en-US' : 'zh-CN',
+      Authorization: `Bearer ${st.accessToken}`,
     },
-  })) as {
-    storage_driver: string;
-    upload_url: string;
-    public_read_url?: string;
-    headers?: Record<string, string>;
-    object_key: string;
-  };
-
-  const putHeaders: Record<string, string> = {
-    'Content-Type': contentType,
-    ...(presigned.headers ?? {}),
-  };
-  const putResp = await fetch(presigned.upload_url, {
-    method: 'PUT',
-    headers: putHeaders,
     body: Buffer.from(rawBytes),
     signal: signal ?? AbortSignal.timeout(60000),
   });
-  if (!putResp.ok) {
-    throw new Error(`参考素材上传失败 (${putResp.status})`);
+  const json = (await resp.json().catch(() => ({ ok: false, message: '' }))) as {
+    ok?: boolean;
+    message?: string;
+    data?: { public_url?: string; signed_url?: string };
+  };
+  if (!resp.ok || !json.ok || !json.data) {
+    throw new Error(json.message || `参考素材上传失败 (HTTP ${resp.status})`);
   }
-
-  const ext = contentType.split('/')[1]?.replace(/[^a-z0-9]/g, '') || 'bin';
-  const registered = (await cloudFetchJson(st.cloudApiBase, '/api/v1/me/files', {
-    method: 'POST',
-    token: st.accessToken,
-    locale: st.locale,
-    timeoutMs: 10000,
-    body: {
-      scene: 'temp30d',
-      folder_path: '/references',
-      storage: presigned.storage_driver,
-      object_key: presigned.object_key,
-      file_name: `ref_${Date.now()}.${ext}`,
-      content_type: contentType,
-      size_bytes: rawBytes.byteLength,
-    },
-  })) as { public_url?: string; signed_url?: string };
-
-  if (registered.public_url) return registered.public_url;
-  if (presigned.public_read_url) return presigned.public_read_url;
-  return `${st.cloudApiBase.replace(/\/+$/, '')}${registered.signed_url ?? ''}`;
+  if (json.data.public_url) return json.data.public_url;
+  return `${base}${json.data.signed_url ?? ''}`;
 }
 
 export function mountHaloCommercial(
@@ -289,7 +246,6 @@ export function mountHaloCommercial(
       const supported = officialModels.filter((m) =>
         ['image', 'video', 'audio', 'tts', 'music', 'text'].includes(m.media_type),
       );
-      // If backend disabled official channel or configured 0 active models, expose NO official channel
       if (supported.length === 0) return [];
 
       const unlockedModels = supported
@@ -309,7 +265,6 @@ export function mountHaloCommercial(
           };
         });
 
-      // If backend disabled official channel or configured 0 unlocked models, expose NO official channel
       if (unlockedModels.length === 0) return [];
 
       return [
@@ -387,6 +342,7 @@ export function mountHaloCommercial(
     return { claims: verified, wallet: ent.wallet };
   };
 
+  // ---- 1. Local SQLite Commercial State, Preferences & Electron Updater ----
   app.get('/api/halo/state', async (_req, res) => {
     const st = sqliteStore.readState();
     let cloudReachable = true;
@@ -434,7 +390,6 @@ export function mountHaloCommercial(
       cloudReachable = false;
     }
 
-    // Strict online session validation: every startup/hydration verifies token live against Go backend
     let signedIn = false;
     let user = st.userJson ? JSON.parse(st.userJson) : null;
     let claims = resolveVerifiedClaims(sqliteStore);
@@ -500,38 +455,6 @@ export function mountHaloCommercial(
     res.json({ ok: true });
   });
 
-  app.get('/api/halo/catalog', async (_req, res) => {
-    const st = sqliteStore.readState();
-    try {
-      const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/catalog', { locale: st.locale });
-      res.json({ ok: true, data });
-    } catch {
-      res.json({
-        ok: true,
-        data: {
-          plans: FALLBACK_PLANS,
-          credit_packs: FALLBACK_PACKS,
-          billing_display_mode: st.billingDisplayMode,
-          credits_per_yuan: st.creditsPerYuan,
-        },
-      });
-    }
-  });
-
-  app.get('/api/halo/check-update', async (_req, res) => {
-    const st = sqliteStore.readState();
-    try {
-      const data = await cloudFetchJson(
-        st.cloudApiBase,
-        `/api/v1/app/check-update?platform=${encodeURIComponent(os.platform())}`,
-        { locale: st.locale, timeoutMs: 6000 },
-      );
-      res.json({ ok: true, data });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, false);
-    }
-  });
-
   app.get('/api/halo/update/status', async (req, res) => {
     try {
       const status =
@@ -562,27 +485,7 @@ export function mountHaloCommercial(
     }
   });
 
-  app.get('/api/halo/prompts/feed', async (req, res) => {
-    try {
-      const st = sqliteStore.readState();
-      if (!st.accessToken) {
-        res.status(401).json({ ok: false, message: '请先登录哈喽画布账号' });
-        return;
-      }
-      const qs = new URLSearchParams();
-      if (typeof req.query.category === 'string' && req.query.category) qs.set('category', req.query.category);
-      if (typeof req.query.q === 'string' && req.query.q) qs.set('q', req.query.q);
-      const suffix = qs.size ? `?${qs.toString()}` : '';
-      const data = await cloudFetchJson(st.cloudApiBase, `/api/v1/prompts/feed${suffix}`, {
-        token: st.accessToken,
-        locale: st.locale,
-      });
-      res.json({ ok: true, data });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, true);
-    }
-  });
-
+  // ---- 2. Local Session Minting & Ed25519 Hardware Entitlement Binding ----
   app.post('/api/halo/auth/login', async (req, res) => {
     try {
       const st = sqliteStore.readState();
@@ -627,20 +530,6 @@ export function mountHaloCommercial(
     res.json({ ok: true });
   });
 
-  app.post('/api/halo/auth/sms/send', async (req, res) => {
-    try {
-      const st = sqliteStore.readState();
-      const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/auth/sms/send', {
-        method: 'POST',
-        locale: st.locale,
-        body: { phone: req.body?.phone },
-      });
-      res.json({ ok: true, data });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, false);
-    }
-  });
-
   app.post('/api/halo/auth/login/sms', async (req, res) => {
     try {
       const st = sqliteStore.readState();
@@ -652,18 +541,6 @@ export function mountHaloCommercial(
 
       const { claims, wallet } = await issueAndPersistEntitlement(auth.access_token, auth.user);
       res.json({ ok: true, data: { user: auth.user, claims, wallet, is_new_user: auth.is_new_user } });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, false);
-    }
-  });
-
-  app.get('/api/halo/auth/wechat/qrcode', async (_req, res) => {
-    try {
-      const st = sqliteStore.readState();
-      const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/auth/wechat/qrcode', {
-        locale: st.locale,
-      });
-      res.json({ ok: true, data });
     } catch (error) {
       sendCommercialError(res, error, sqliteStore, false);
     }
@@ -740,208 +617,121 @@ export function mountHaloCommercial(
     }
   });
 
-  app.post('/api/halo/auth/wechat/dev-simulate', async (req, res) => {
+  // ---- 3. Local Workspace Asset -> 1-Hop Cloud Cover Upload Helper ----
+  app.post('/api/halo/community/upload-cover', async (req, res) => {
     try {
-      const st = sqliteStore.readState();
-      const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/auth/wechat/dev-simulate', {
-        method: 'POST',
-        locale: st.locale,
-        body: { state: req.body?.state, mode: req.body?.mode ?? 'bound' },
-      });
-      res.json({ ok: true, data });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, false);
-    }
-  });
-
-  app.post('/api/halo/upgrade-quote', async (req, res) => {
-    try {
-      const st = sqliteStore.readState();
-      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
-      const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/upgrade-quote', {
-        method: 'POST',
-        token: st.accessToken,
-        locale: st.locale,
-        body: { target_plan_code: req.body?.target_plan_code },
-      });
-      res.json({ ok: true, data });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, true);
-    }
-  });
-
-  app.get('/api/halo/orders', async (_req, res) => {
-    try {
-      const st = sqliteStore.readState();
-      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
-      const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/orders', {
-        token: st.accessToken,
-        locale: st.locale,
-      });
-      res.json({ ok: true, data });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, true);
-    }
-  });
-
-  app.post('/api/halo/orders', async (req, res) => {
-    try {
-      const st = sqliteStore.readState();
-      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
-      const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/orders', {
-        method: 'POST',
-        token: st.accessToken,
-        locale: st.locale,
-        body: {
-          order_type: req.body?.order_type ?? 'subscription',
-          target_code: req.body?.target_code,
-          pay_channel: req.body?.pay_channel ?? 'alipay_qr',
-          tos_version: 'v1.0',
-        },
-      });
-      res.json({ ok: true, data });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, true);
-    }
-  });
-
-  app.post('/api/halo/orders/:orderNo/pay', async (req, res) => {
-    try {
-      const st = sqliteStore.readState();
-      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
-      const orderNo = encodeURIComponent(String(req.params.orderNo || '').trim());
-      const data = await cloudFetchJson(st.cloudApiBase, `/api/v1/billing/orders/${orderNo}/pay`, {
-        method: 'POST',
-        token: st.accessToken,
-        locale: st.locale,
-        body: { pay_channel: req.body?.pay_channel ?? 'alipay_qr' },
-      });
-      res.json({ ok: true, data });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, true);
-    }
-  });
-
-  app.get('/api/halo/orders/:orderNo', async (req, res) => {
-    try {
-      const st = sqliteStore.readState();
-      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
-      const orderNo = encodeURIComponent(String(req.params.orderNo || '').trim());
-      const data = (await cloudFetchJson(st.cloudApiBase, `/api/v1/billing/orders/${orderNo}`, {
-        token: st.accessToken,
-        locale: st.locale,
-      })) as { status?: string };
-      if (data?.status === 'paid') {
-        await issueAndPersistEntitlement(st.accessToken);
+      const key = String(req.body?.cover_storage_key ?? '').trim();
+      if (!key) {
+        res.json({ ok: true, data: { cover_url: '' } });
+        return;
       }
-      res.json({ ok: true, data });
+      const base = localServerUrl().replace(/\/+$/, '');
+      for (const collection of ['previews', 'images'] as const) {
+        const assetResp = await fetch(
+          `${base}/api/assets/${collection}/${encodeURIComponent(key)}`,
+          { signal: AbortSignal.timeout(5000) },
+        ).catch(() => null);
+        if (!assetResp || !assetResp.ok) continue;
+        const buf = new Uint8Array(await assetResp.arrayBuffer());
+        if (buf.byteLength === 0 || buf.byteLength > 8 * 1024 * 1024) continue;
+        const ct = assetResp.headers.get('content-type') || 'image/webp';
+        const coverUrl = await uploadReferenceMediaViaBackend(sqliteStore, buf, ct);
+        res.json({ ok: true, data: { cover_url: coverUrl } });
+        return;
+      }
+      res.json({ ok: true, data: { cover_url: '' } });
     } catch (error) {
       sendCommercialError(res, error, sqliteStore, true);
     }
   });
 
-  app.post('/api/halo/orders/:orderNo/cancel', async (req, res) => {
-    try {
-      const st = sqliteStore.readState();
-      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
-      const orderNo = encodeURIComponent(String(req.params.orderNo || '').trim());
-      const data = await cloudFetchJson(st.cloudApiBase, `/api/v1/billing/orders/${orderNo}/cancel`, {
-        method: 'POST',
-        token: st.accessToken,
-        locale: st.locale,
-      });
-      res.json({ ok: true, data });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, true);
-    }
-  });
+  // ---- 4. Single Transparent Cloud Pass-Through Gateway (`/api/cloud/*` -> `${cloudApiBase}/api/*`) ----
+  app.use('/api/cloud', express.raw({ type: '*/*', limit: '64mb' }), async (req, res) => {
+    const st = sqliteStore.readState();
+    const locale = st.locale === 'en-US' ? 'en-US' : 'zh-CN';
+    const targetUrl = `${st.cloudApiBase.replace(/\/+$/, '')}/api${req.url}`;
 
-  app.get('/api/halo/invoices', async (_req, res) => {
-    try {
-      const st = sqliteStore.readState();
-      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
-      const list = (await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/invoices', {
-        token: st.accessToken,
-        locale: st.locale,
-      })) as Array<Record<string, unknown>>;
-      const enriched = (Array.isArray(list) ? list : []).map((inv) => ({
-        ...inv,
-        pdf_download_url:
-          typeof inv.pdf_file_id === 'string' && inv.pdf_file_id.startsWith('/api/')
-            ? `${st.cloudApiBase}${inv.pdf_file_id}`
-            : typeof inv.pdf_url === 'string' && inv.pdf_url
-              ? inv.pdf_url
-              : '',
-      }));
-      res.json({ ok: true, data: enriched });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, true);
+    const headers: Record<string, string> = {
+      'X-Locale': locale,
+    };
+    if (st.accessToken) {
+      headers.Authorization = `Bearer ${st.accessToken}`;
     }
-  });
-
-  app.post('/api/halo/invoices', async (req, res) => {
-    try {
-      const st = sqliteStore.readState();
-      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
-      const data = await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/invoices', {
-        method: 'POST',
-        token: st.accessToken,
-        locale: st.locale,
-        body: {
-          order_no: req.body?.order_no,
-          title_type: req.body?.title_type,
-          title_name: req.body?.title_name,
-          tax_no: req.body?.tax_no,
-          email: req.body?.email,
-        },
-      });
-      res.json({ ok: true, data });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, true);
+    const incomingCt = req.headers['content-type'];
+    if (typeof incomingCt === 'string' && incomingCt) {
+      headers['Content-Type'] = incomingCt;
     }
-  });
+    for (const fwd of ['x-file-scene', 'x-file-name', 'x-folder-path'] as const) {
+      const val = req.headers[fwd];
+      if (typeof val === 'string' && val) {
+        headers[fwd] = val;
+      }
+    }
 
-  app.post(
-    '/api/halo/media/upload-public',
-    express.raw({ type: '*/*', limit: '105mb' }),
-    async (req, res) => {
-      try {
-        const bodyBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-        if (bodyBuf.byteLength === 0) {
-          res.status(400).json({ ok: false, message: '上传素材内容不能为空' });
-          return;
+    let upstreamBody: BodyInit | undefined;
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      if (Buffer.isBuffer(req.body)) {
+        if (req.body.byteLength > 0) {
+          upstreamBody = new Uint8Array(req.body);
         }
-        const ct = String(req.headers['x-media-content-type'] || req.headers['content-type'] || 'image/png');
-        const url = await uploadReferenceMediaViaBackend(sqliteStore, new Uint8Array(bodyBuf), ct);
-        res.json({ ok: true, data: { url } });
-      } catch (error) {
-        sendCommercialError(res, error, sqliteStore, true);
+      } else if (typeof req.body === 'string') {
+        upstreamBody = req.body;
+      } else if (req.body !== undefined && req.body !== null && typeof req.body === 'object') {
+        headers['Content-Type'] = 'application/json';
+        upstreamBody = JSON.stringify(req.body);
       }
-    },
-  );
-
-  app.post('/api/halo/redeem', async (req, res) => {
-    try {
-      const st = sqliteStore.readState();
-      if (!st.accessToken) throw new Error('请先登录哈喽画布云账号');
-      const reward = await cloudFetchJson(st.cloudApiBase, '/api/v1/billing/redeem', {
-        method: 'POST',
-        token: st.accessToken,
-        locale: st.locale,
-        body: { code: req.body?.code },
-      });
-      await issueAndPersistEntitlement(st.accessToken);
-      res.json({ ok: true, data: reward });
-    } catch (error) {
-      sendCommercialError(res, error, sqliteStore, true);
     }
-  });
 
-  mountHaloCommunityRoutes(app, {
-    sqliteStore,
-    getLocalGatewayUrl: localServerUrl,
-    cloudFetchJson,
-    uploadMediaViaBackend: uploadReferenceMediaViaBackend,
-    sendError: sendCommercialError,
+    let upstreamResp: Response;
+    try {
+      upstreamResp = await fetch(targetUrl, {
+        method: req.method,
+        headers,
+        body: upstreamBody,
+        signal: AbortSignal.timeout(30000),
+      });
+    } catch {
+      res.status(503).json({
+        ok: false,
+        message:
+          locale === 'en-US'
+            ? 'Unable to reach HaloCanvas cloud service; please check your network connection'
+            : '无法连接哈喽画布云端服务，请检查网络或确认后端服务已启动',
+      });
+      return;
+    }
+
+    if (upstreamResp.status === 401 && st.accessToken && !req.url.startsWith('/v1/auth/')) {
+      sqliteStore.clearAuthSession();
+    }
+
+    const respCt = upstreamResp.headers.get('content-type') || '';
+    if (respCt.includes('application/json')) {
+      const parsed = (await upstreamResp
+        .json()
+        .catch(() => ({ ok: false, message: `Cloud HTTP ${upstreamResp.status}` }))) as {
+        ok?: boolean;
+        data?: { status?: string };
+      };
+      if (upstreamResp.ok && st.accessToken) {
+        const isPaidOrderPoll =
+          req.method === 'GET' &&
+          /^\/v1\/billing\/orders\/[^/?]+/.test(req.url) &&
+          parsed?.data?.status === 'paid';
+        const isRedeemSuccess =
+          req.method === 'POST' && req.url.startsWith('/v1/billing/redeem') && parsed?.ok === true;
+        if (isPaidOrderPoll || isRedeemSuccess) {
+          await issueAndPersistEntitlement(st.accessToken).catch(() => undefined);
+        }
+      }
+      res.status(upstreamResp.status).json(parsed);
+      return;
+    }
+
+    if (respCt) {
+      res.setHeader('Content-Type', respCt);
+    }
+    const rawBuf = Buffer.from(await upstreamResp.arrayBuffer());
+    res.status(upstreamResp.status).send(rawBuf);
   });
 }

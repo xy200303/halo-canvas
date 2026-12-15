@@ -15,7 +15,6 @@ import (
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/crypto"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/i18n"
-	"github.com/halocanvas/halo-canvas/backend/internal/pkg/storage"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
@@ -143,11 +142,9 @@ type ModelCatalogItem struct {
 	DisplayName             string              `json:"display_name"`
 	DisplayNameI18n         map[string]string   `json:"display_name_i18n"`
 	MediaType               string              `json:"media_type"`
-	ProviderAccountID       string              `json:"provider_account_id"`
 	ProviderCode            string              `json:"provider_code"`
 	Protocol                string              `json:"protocol"`
 	ScriptID                string              `json:"script_id"`
-	UpstreamModelID         string              `json:"upstream_model_id"`
 	MinTierLevel            int                 `json:"min_tier_level"`
 	AllowedPlanCodes        []string            `json:"allowed_plan_codes"`
 	Capabilities            ModelCapabilities   `json:"capabilities"`
@@ -219,31 +216,19 @@ func dec(raw string) decimal.Decimal {
 }
 
 type Service struct {
-	mu                sync.RWMutex
-	db                *gorm.DB
-	storage           *storage.Registry
-	allowDemoFallback bool
-	vault             *crypto.AESVault
-	mediaHost         string
-	accounts          map[string]*ProviderAccount
-	models            map[string]*ModelCatalogItem
-	benchmarks        map[string]PublicModelBenchmark
-	pricingCfg        PricingSyncConfig
-	rrCounter         uint64
+	mu         sync.RWMutex
+	db         *gorm.DB
+	vault      *crypto.AESVault
+	accounts   map[string]*ProviderAccount
+	models     map[string]*ModelCatalogItem
+	benchmarks map[string]PublicModelBenchmark
+	pricingCfg PricingSyncConfig
+	rrCounter  uint64
 }
 
-func (s *Service) SetStorageAndDemoMode(reg *storage.Registry, allowDemoFallback bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.storage = reg
-	s.allowDemoFallback = allowDemoFallback
-}
-
-func NewService(vault *crypto.AESVault, publicMediaBase string) *Service {
-	cleanMedia := strings.TrimRight(publicMediaBase, "/")
+func NewService(vault *crypto.AESVault) *Service {
 	s := &Service{
 		vault:      vault,
-		mediaHost:  cleanMedia,
 		accounts:   make(map[string]*ProviderAccount),
 		models:     make(map[string]*ModelCatalogItem),
 		benchmarks: make(map[string]PublicModelBenchmark),
@@ -350,7 +335,7 @@ func (s *Service) seedDefaultCatalog() {
 		VendorPreset: "video_kling", Name: "可灵官方商业通道", BaseURL: "https://api.klingai.com/v1",
 		MaskedAPIKey: "sk-s****dmin", KeyCount: 1, Priority: 10, Weight: 100, QPSLimit: 15, CostFactor: dec("1.00"),
 		SupportedModels: []string{"kling-v2.5-pro"},
-		ModelMapping:    map[string]string{},
+		ModelMapping:    map[string]string{"kling-v2.5-pro": "kling-v2-5-pro"},
 		IsActive:        true, AvgLatencyMs: 18500, HealthStatus: "healthy", encryptedAPIKey: encKey,
 	}
 	fluxAcc := &ProviderAccount{
@@ -394,7 +379,7 @@ func (s *Service) seedDefaultCatalog() {
 		{
 			ID: uuid.NewString(), ModelKey: "seedance-1.5-lite", DisplayName: "Seedance 1.5 Lite",
 			DisplayNameI18n: map[string]string{"zh-CN": "Seedance 1.5 轻量视频", "en-US": "Seedance 1.5 Lite"},
-			MediaType: "video", ProviderAccountID: volcVideoAcc.ID, ProviderCode: volcVideoAcc.ProviderCode, UpstreamModelID: "doubao-seedance-1-5-lite",
+			MediaType: "video", ProviderCode: volcVideoAcc.ProviderCode,
 			MinTierLevel: 0, AllowedPlanCodes: []string{},
 			Capabilities: ModelCapabilities{Resolutions: []string{"720p", "1080p"}, DurationsSec: []int{5, 10}, FirstLastFrame: true, MaxRefImages: 4},
 			PricingRule: PricingRule{
@@ -412,7 +397,7 @@ func (s *Service) seedDefaultCatalog() {
 		{
 			ID: uuid.NewString(), ModelKey: "seedance-2.0-pro", DisplayName: "Seedance 2.0 Pro (旗舰会员专属)",
 			DisplayNameI18n: map[string]string{"zh-CN": "Seedance 2.0 Pro 影视旗舰", "en-US": "Seedance 2.0 Pro Cinema"},
-			MediaType: "video", ProviderAccountID: volcVideoAcc.ID, ProviderCode: volcVideoAcc.ProviderCode, UpstreamModelID: "doubao-seedance-2-0-pro",
+			MediaType: "video", ProviderCode: volcVideoAcc.ProviderCode,
 			MinTierLevel: 20, AllowedPlanCodes: []string{},
 			Capabilities: ModelCapabilities{Resolutions: []string{"720p", "1080p"}, DurationsSec: []int{5, 10}, FirstLastFrame: true, MaxRefImages: 4},
 			PricingRule: PricingRule{
@@ -429,7 +414,7 @@ func (s *Service) seedDefaultCatalog() {
 		{
 			ID: uuid.NewString(), ModelKey: "kling-v2.5-pro", DisplayName: "可灵 Kling v2.5 Pro",
 			DisplayNameI18n: map[string]string{"zh-CN": "可灵 Kling v2.5 Pro", "en-US": "Kling v2.5 Pro"},
-			MediaType: "video", ProviderAccountID: klingAcc.ID, ProviderCode: klingAcc.ProviderCode, UpstreamModelID: "kling-v2-5-pro",
+			MediaType: "video", ProviderCode: klingAcc.ProviderCode,
 			MinTierLevel: 20, AllowedPlanCodes: []string{},
 			Capabilities:            ModelCapabilities{Resolutions: []string{"720p", "1080p"}, DurationsSec: []int{5, 10}, FirstLastFrame: true, MaxRefImages: 4},
 			PricingRule:             PricingRule{Mode: "fixed", BasePriceYuan: dec("0.60"), UpstreamCostYuan: dec("0.28")},
@@ -439,7 +424,7 @@ func (s *Service) seedDefaultCatalog() {
 		{
 			ID: uuid.NewString(), ModelKey: "flux-kontext-pro", DisplayName: "Flux Kontext Pro 图像生成",
 			DisplayNameI18n: map[string]string{"zh-CN": "Flux Kontext Pro 图像生成", "en-US": "Flux Kontext Pro"},
-			MediaType: "image", ProviderAccountID: fluxAcc.ID, ProviderCode: fluxAcc.ProviderCode, UpstreamModelID: "flux-kontext-pro",
+			MediaType: "image", ProviderCode: fluxAcc.ProviderCode,
 			MinTierLevel: 0, AllowedPlanCodes: []string{},
 			Capabilities:            ModelCapabilities{Resolutions: []string{"1024x1024", "1536x864", "864x1536"}, MaxRefImages: 4},
 			PricingRule:             PricingRule{Mode: "fixed", BasePriceYuan: dec("0.08"), UpstreamCostYuan: dec("0.032")},
@@ -449,7 +434,7 @@ func (s *Service) seedDefaultCatalog() {
 		{
 			ID: uuid.NewString(), ModelKey: "minimax-speech-2.8", DisplayName: "MiniMax Speech 2.8 口播配音与声音复刻",
 			DisplayNameI18n: map[string]string{"zh-CN": "MiniMax Speech 2.8 口播配音与声音复刻", "en-US": "MiniMax Speech 2.8 Voice Clone & TTS"},
-			MediaType: "tts", ProviderAccountID: ttsAcc.ID, ProviderCode: ttsAcc.ProviderCode, UpstreamModelID: "speech-02-hd",
+			MediaType: "tts", ProviderCode: ttsAcc.ProviderCode,
 			MinTierLevel: 0, AllowedPlanCodes: []string{},
 			Capabilities: ModelCapabilities{},
 			PricingRule: PricingRule{
@@ -466,7 +451,7 @@ func (s *Service) seedDefaultCatalog() {
 		{
 			ID: uuid.NewString(), ModelKey: "suno-v4", DisplayName: "Suno v4 影视配乐与歌曲生成",
 			DisplayNameI18n: map[string]string{"zh-CN": "Suno v4 影视配乐与歌曲生成", "en-US": "Suno v4 Music & BGM Generation"},
-			MediaType: "music", ProviderAccountID: musicAcc.ID, ProviderCode: musicAcc.ProviderCode, UpstreamModelID: "chirp-v4",
+			MediaType: "music", ProviderCode: musicAcc.ProviderCode,
 			MinTierLevel: 0, AllowedPlanCodes: []string{},
 			Capabilities:            ModelCapabilities{DurationsSec: []int{30, 60}},
 			PricingRule:             PricingRule{Mode: "fixed", BasePriceYuan: dec("0.44"), UpstreamCostYuan: dec("0.20")},
@@ -476,7 +461,7 @@ func (s *Service) seedDefaultCatalog() {
 		{
 			ID: uuid.NewString(), ModelKey: "sensevoice-asr-cloud", DisplayName: "SenseVoice 毫秒级语音转字幕",
 			DisplayNameI18n: map[string]string{"zh-CN": "SenseVoice 毫秒级语音转字幕", "en-US": "SenseVoice Fast Speech-to-Text"},
-			MediaType: "asr", ProviderAccountID: asrAcc.ID, ProviderCode: asrAcc.ProviderCode, UpstreamModelID: "FunAudioLLM/SenseVoiceSmall",
+			MediaType: "asr", ProviderCode: asrAcc.ProviderCode,
 			MinTierLevel: 0, AllowedPlanCodes: []string{},
 			Capabilities:            ModelCapabilities{},
 			PricingRule:             PricingRule{Mode: "fixed", BasePriceYuan: dec("0.01"), UpstreamCostYuan: dec("0.003")},
@@ -486,7 +471,7 @@ func (s *Service) seedDefaultCatalog() {
 		{
 			ID: uuid.NewString(), ModelKey: "deepseek-v3-storyboard", DisplayName: "DeepSeek V3 导演分镜与提示词编剧",
 			DisplayNameI18n: map[string]string{"zh-CN": "DeepSeek V3 导演分镜与提示词编剧", "en-US": "DeepSeek V3 Storyboard & Prompt Director"},
-			MediaType: "text", ProviderAccountID: deepseekTextAcc.ID, ProviderCode: "openai_chat", UpstreamModelID: "deepseek-chat",
+			MediaType: "text", ProviderCode: "openai_chat",
 			MinTierLevel: 0, AllowedPlanCodes: []string{},
 			Capabilities: ModelCapabilities{},
 			PricingRule: PricingRule{
@@ -510,13 +495,7 @@ func (s *Service) seedDefaultCatalog() {
 }
 
 func accountSupportsModel(acc *ProviderAccount, item *ModelCatalogItem) bool {
-	if slices.Contains(acc.SupportedModels, item.ModelKey) {
-		return true
-	}
-	if acc.ID != "" && acc.ID == item.ProviderAccountID {
-		return true
-	}
-	return false
+	return slices.Contains(acc.SupportedModels, item.ModelKey)
 }
 
 func (s *Service) decorateModelLocked(m *ModelCatalogItem, now time.Time) ModelCatalogItem {
@@ -715,9 +694,6 @@ func (s *Service) UpsertModel(_ context.Context, item ModelCatalogItem) (ModelCa
 		if item.SortOrder == 0 && existing.SortOrder != 0 {
 			item.SortOrder = existing.SortOrder
 		}
-		if item.ProviderAccountID == "" {
-			item.ProviderAccountID = existing.ProviderAccountID
-		}
 		if item.ProviderCode == "" {
 			item.ProviderCode = existing.ProviderCode
 		}
@@ -818,19 +794,13 @@ func (s *Service) autoEnsureModelLocked(modelKey string, acc *ProviderAccount, n
 	mult := s.pricingCfg.MultiplierForModality(mod)
 
 	if b, found := s.findBenchmarkLocked(mk); found {
-		upID := mk
-		if mapped, ok := acc.ModelMapping[mk]; ok && strings.TrimSpace(mapped) != "" {
-			upID = strings.TrimSpace(mapped)
-		}
 		item := &ModelCatalogItem{
 			ID:                      uuid.NewString(),
 			ModelKey:                mk,
 			DisplayName:             b.DisplayName,
 			DisplayNameI18n:         map[string]string{"zh-CN": b.DisplayName},
 			MediaType:               b.Modality,
-			ProviderAccountID:       acc.ID,
 			ProviderCode:            acc.ProviderCode,
-			UpstreamModelID:         upID,
 			MinTierLevel:            0,
 			AllowedPlanCodes:        []string{},
 			PricingRule:             BuildPricingRuleFromBenchmark(b, mult),
@@ -854,7 +824,7 @@ func (s *Service) autoEnsureModelLocked(modelKey string, acc *ProviderAccount, n
 			UpstreamOutputCostPerMYuan: dec("6.00"),
 			FallbackPriceYuan:          dec("0.02"),
 		}, mult)
-	case "audio":
+	case "audio", "tts":
 		rule = ApplyMultiplierToRule(PricingRule{
 			Mode:                      "char",
 			UpstreamCostPerKCharsYuan: dec("0.15"),
@@ -871,19 +841,13 @@ func (s *Service) autoEnsureModelLocked(modelKey string, acc *ProviderAccount, n
 			UpstreamCostYuan: dec("0.10"),
 		}, mult)
 	}
-	upID := mk
-	if mapped, ok := acc.ModelMapping[mk]; ok && strings.TrimSpace(mapped) != "" {
-		upID = strings.TrimSpace(mapped)
-	}
 	s.models[mk] = &ModelCatalogItem{
 		ID:                      uuid.NewString(),
 		ModelKey:                mk,
 		DisplayName:             mk,
 		DisplayNameI18n:         map[string]string{"zh-CN": mk},
 		MediaType:               mod,
-		ProviderAccountID:       acc.ID,
 		ProviderCode:            acc.ProviderCode,
-		UpstreamModelID:         upID,
 		MinTierLevel:            0,
 		AllowedPlanCodes:        []string{},
 		PricingRule:             rule,
@@ -989,11 +953,6 @@ func (s *Service) DeleteProvider(_ context.Context, id string) error {
 	defer s.mu.Unlock()
 	if _, ok := s.accounts[id]; !ok {
 		return errs.NotFound()
-	}
-	for _, m := range s.models {
-		if m.ProviderAccountID == id {
-			m.ProviderAccountID = ""
-		}
 	}
 	delete(s.accounts, id)
 	s.deletePersistedProviderLocked(id)
@@ -1329,14 +1288,11 @@ func (s *Service) nextDecryptedKey(acc *ProviderAccount) (string, error) {
 	return keys[idx], nil
 }
 
-func resolveUpstreamModelID(item *ModelCatalogItem, acc *ProviderAccount) string {
-	if mapped, ok := acc.ModelMapping[item.ModelKey]; ok && strings.TrimSpace(mapped) != "" {
+func resolveUpstreamModelID(modelKey string, acc *ProviderAccount) string {
+	if mapped, ok := acc.ModelMapping[modelKey]; ok && strings.TrimSpace(mapped) != "" {
 		return strings.TrimSpace(mapped)
 	}
-	if strings.TrimSpace(item.UpstreamModelID) != "" {
-		return strings.TrimSpace(item.UpstreamModelID)
-	}
-	return item.ModelKey
+	return modelKey
 }
 
 func (s *Service) RecordRouteOutcome(channelID string, succeeded bool, latencyMs int) {
@@ -1389,7 +1345,7 @@ func (s *Service) ResolveRoutes(_ context.Context, modelKey string) ([]ChatRoute
 		s.mu.RUnlock()
 		return nil, errs.NotFound()
 	}
-	itemCopy := *item
+	targetModelKey := item.ModelKey
 	candidates := s.selectLoadBalancedAccountsLocked(item, now)
 	out := make([]ChatRouteCandidate, 0, len(candidates))
 	for _, acc := range candidates {
@@ -1410,7 +1366,7 @@ func (s *Service) ResolveRoutes(_ context.Context, modelKey string) ([]ChatRoute
 			Weight:          acc.Weight,
 			BaseURL:         strings.TrimRight(acc.BaseURL, "/"),
 			APIKey:          plainKey,
-			UpstreamModelID: resolveUpstreamModelID(&itemCopy, acc),
+			UpstreamModelID: resolveUpstreamModelID(targetModelKey, acc),
 			CostFactor:      cf,
 			IsLive:          isLive,
 		})

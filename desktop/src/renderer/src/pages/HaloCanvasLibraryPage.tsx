@@ -11,6 +11,7 @@ import {
   Plus,
   Search,
   Share2,
+  Trash2,
   X,
 } from 'lucide-react';
 import { Dialog } from 'radix-ui';
@@ -103,7 +104,7 @@ export function HaloCanvasLibraryPage() {
     try {
       const [localList, cloudList] = await Promise.all([
         haloLocalApi<LocalSnapshotItem[]>('/api/halo/backups'),
-        haloLocalApi<CloudSnapshotItem[]>('/api/halo/backups/cloud-projects').catch(
+        haloLocalApi<CloudSnapshotItem[]>('/api/cloud/v1/projects').catch(
           () => [] as CloudSnapshotItem[],
         ),
       ]);
@@ -362,12 +363,26 @@ export function HaloCanvasLibraryPage() {
                   onClick={async () => {
                     setSyncBusy(true);
                     try {
-                      const res = await haloLocalApi<{ syncedCount: number }>(
-                        '/api/halo/backups/cloud-sync',
-                        { method: 'POST' },
-                      );
+                      await useCanvasStore.getState().flush();
+                      const currentProjects = useCanvasStore.getState().projects;
+                      const encoder = new TextEncoder();
+                      let syncedCount = 0;
+                      for (const proj of currentProjects) {
+                        const rawJson = JSON.stringify(proj);
+                        await haloLocalApi('/api/cloud/v1/projects/sync', {
+                          method: 'PUT',
+                          body: {
+                            id: proj.id,
+                            title: proj.title || proj.id,
+                            node_count: Array.isArray(proj.nodes) ? proj.nodes.length : 0,
+                            size_bytes: encoder.encode(rawJson).byteLength,
+                            graph_json: proj,
+                          },
+                        });
+                        syncedCount += 1;
+                      }
                       await loadSyncSnapshots();
-                      toast.success(`已同步 ${res.syncedCount} 个画布至云端`);
+                      toast.success(`已同步 ${syncedCount} 个画布至云端`);
                     } catch (err) {
                       toast.error(err instanceof Error ? err.message : String(err));
                     } finally {
@@ -390,7 +405,7 @@ export function HaloCanvasLibraryPage() {
                       const snap = await haloLocalApi<{
                         dateFolder: string;
                         projectCount: number;
-                      }>('/api/halo/backups/create', { method: 'POST' });
+                      }>('/api/halo/backups/run', { method: 'POST' });
                       await loadSyncSnapshots();
                       toast.success(`已创建本机快照 ${snap.dateFolder}（${snap.projectCount} 个画布）`);
                     } catch (err) {
@@ -420,30 +435,80 @@ export function HaloCanvasLibraryPage() {
                           {`${cp.node_count} 节点 · v${cp.version}`}
                         </div>
                       </div>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={syncBusy}
-                        onClick={async () => {
-                          setSyncBusy(true);
-                          try {
-                            await haloLocalApi(
-                              `/api/halo/backups/cloud-pull/${encodeURIComponent(cp.id)}`,
-                              { method: 'POST' },
-                            );
-                            await useCanvasStore.getState().load();
-                            toast.success(`已拉取画布「${cp.title}」到本地`);
-                          } catch (err) {
-                            toast.error(err instanceof Error ? err.message : String(err));
-                          } finally {
-                            setSyncBusy(false);
-                          }
-                        }}
-                      >
-                        <CloudDownload className="size-3.5" />
-                        <span>拉取到本地</span>
-                      </Button>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={syncBusy}
+                          onClick={async () => {
+                            setSyncBusy(true);
+                            try {
+                              const pulled = await haloLocalApi<{
+                                id: string;
+                                title: string;
+                                graph_json?: Record<string, unknown>;
+                              }>(`/api/cloud/v1/projects/${encodeURIComponent(cp.id)}`);
+                              const rawDoc = ((pulled.graph_json as { value?: unknown })?.value ??
+                                pulled.graph_json ??
+                                {}) as Partial<CanvasProject>;
+                              const store = useCanvasStore.getState();
+                              if (store.openProject(cp.id)) {
+                                store.updateProject(cp.id, {
+                                  title: rawDoc.title || cp.title,
+                                  nodes: Array.isArray(rawDoc.nodes) ? rawDoc.nodes : [],
+                                  connections: Array.isArray(rawDoc.connections)
+                                    ? rawDoc.connections
+                                    : [],
+                                });
+                                await store.flush(cp.id);
+                              } else {
+                                const newId = store.importProject({
+                                  title: rawDoc.title || cp.title,
+                                  nodes: Array.isArray(rawDoc.nodes) ? rawDoc.nodes : [],
+                                  connections: Array.isArray(rawDoc.connections)
+                                    ? rawDoc.connections
+                                    : [],
+                                });
+                                await store.flush(newId);
+                              }
+                              toast.success(`已拉取画布「${cp.title}」到本地`);
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : String(err));
+                            } finally {
+                              setSyncBusy(false);
+                            }
+                          }}
+                        >
+                          <CloudDownload className="size-3.5" />
+                          <span>拉取到本地</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          disabled={syncBusy}
+                          title="删除云端快照"
+                          aria-label="删除云端快照"
+                          onClick={async () => {
+                            setSyncBusy(true);
+                            try {
+                              await haloLocalApi(
+                                `/api/cloud/v1/projects/${encodeURIComponent(cp.id)}`,
+                                { method: 'DELETE' },
+                              );
+                              await loadSyncSnapshots();
+                              toast.success(`已删除云端快照「${cp.title}」`);
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : String(err));
+                            } finally {
+                              setSyncBusy(false);
+                            }
+                          }}
+                        >
+                          <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
+                        </Button>
+                      </div>
                     </div>
                   ))
                 ) : (
@@ -471,12 +536,12 @@ export function HaloCanvasLibraryPage() {
                       onClick={async () => {
                         setSyncBusy(true);
                         try {
-                          const restored = await haloLocalApi<{ restoredCount: number }>(
+                          const restored = await haloLocalApi<{ restoredProjects: number }>(
                             '/api/halo/backups/restore',
                             { method: 'POST', body: { dateFolder: item.dateFolder } },
                           );
                           await useCanvasStore.getState().load();
-                          toast.success(`已恢复 ${restored.restoredCount} 个画布`);
+                          toast.success(`已恢复 ${restored.restoredProjects} 个画布`);
                         } catch (err) {
                           toast.error(err instanceof Error ? err.message : String(err));
                         } finally {

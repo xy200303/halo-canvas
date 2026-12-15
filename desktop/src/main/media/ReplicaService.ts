@@ -5,10 +5,8 @@ import {
   type VoiceCloneService,
 } from '../studio/VoiceCloneService';
 
-export interface FaceCompositionAnchor {
-  detector: 'yunet-2023mar-anchor';
+export interface ShotFramingSpec {
   shotScale: 'close_up' | 'medium_close' | 'medium' | 'wide';
-  anchorBox: { cx: number; cy: number; width: number; height: number };
   framingAdvice: string;
 }
 
@@ -20,7 +18,7 @@ export interface ReplicaShotPlan {
   narrationText: string;
   visualPrompt: string;
   keyframeStorageKey: string;
-  faceAnchor: FaceCompositionAnchor;
+  framing: ShotFramingSpec;
 }
 
 export interface TaggedReferenceInput {
@@ -385,8 +383,8 @@ export class ReplicaService {
   }
 
   /**
-   * Splits a reference video or script into row-aligned storyboard shots (`canvas_split_replica`)
-   * with extracted keyframes and YuNet-compatible face composition anchor metadata.
+   * Splits a reference video into row-aligned storyboard shots (`canvas_split_replica`)
+   * with real FFmpeg extracted keyframes and shot framing guidance.
    */
   async splitReplicaStoryboard(options: {
     video?: MediaLocator;
@@ -395,9 +393,10 @@ export class ReplicaService {
     shotCount?: number;
     textModelValue?: string;
   }): Promise<{ totalDurationMs: number; shots: ReplicaShotPlan[]; usedModel?: string }> {
-    const probe = options.video
-      ? await this.ffmpegSvc.probeMedia(options.video, 18000)
-      : { durationMs: 18000, width: 1280, height: 720 };
+    if (!options.video || (!options.video.storageKey && !options.video.filePath)) {
+      throw new Error('请先选择或导入参考视频节点后再执行拆镜');
+    }
+    const probe = await this.ffmpegSvc.probeMedia(options.video, 18000);
 
     const lines = (options.transcriptLines ?? []).map((l) => l.trim()).filter(Boolean);
     const count = Math.min(
@@ -405,7 +404,7 @@ export class ReplicaService {
       Math.max(1, options.shotCount ?? (lines.length > 0 ? lines.length : Math.ceil(probe.durationMs / 6000))),
     );
     const segSec = Math.max(3, Number((probe.durationMs / 1000 / count).toFixed(2)));
-    const scales: Array<FaceCompositionAnchor['shotScale']> = ['medium_close', 'close_up', 'medium', 'wide'];
+    const scales: Array<ShotFramingSpec['shotScale']> = ['medium_close', 'close_up', 'medium', 'wide'];
 
     // Optional AI director visual prompt enrichment via unified text model channel (official or BYOK)
     let llmPrompts: string[] = [];
@@ -456,20 +455,14 @@ export class ReplicaService {
       const startSec = Number((i * segSec).toFixed(2));
       const endSec = Number(Math.min(probe.durationMs / 1000, (i + 1) * segSec).toFixed(2));
       const midSec = Number(((startSec + endSec) / 2).toFixed(2));
-      const frame = options.video
-        ? await this.ffmpegSvc.extractVideoFrame(options.video, { mode: 'timestamp', timestampSec: midSec })
-        : await this.ffmpegSvc.extractVideoFrame({}, { mode: 'timestamp', timestampSec: 0 });
+      const frame = await this.ffmpegSvc.extractVideoFrame(options.video, {
+        mode: 'timestamp',
+        timestampSec: midSec,
+      });
 
       const shotScale = scales[i % scales.length];
-      const faceAnchor: FaceCompositionAnchor = {
-        detector: 'yunet-2023mar-anchor',
+      const framing: ShotFramingSpec = {
         shotScale,
-        anchorBox:
-          shotScale === 'close_up'
-            ? { cx: 0.5, cy: 0.38, width: 0.34, height: 0.44 }
-            : shotScale === 'wide'
-              ? { cx: 0.5, cy: 0.42, width: 0.16, height: 0.24 }
-              : { cx: 0.5, cy: 0.36, width: 0.24, height: 0.34 },
         framingAdvice:
           shotScale === 'close_up'
             ? '人物面部居中偏上黄金视线位（保留头顶 12% 留白，严禁裁切下巴与额头）'
@@ -490,9 +483,9 @@ export class ReplicaService {
         narrationText: narration,
         visualPrompt:
           customVisual ||
-          `${stylePrefix}景别：${shotScale}，构图锚点：${faceAnchor.framingAdvice}；对应画面：${narration}；画面干净无任何文字水印、无人物张嘴说话口型。`,
+          `${stylePrefix}景别：${shotScale}，构图指导：${framing.framingAdvice}；对应画面：${narration}；画面干净无任何文字水印、无人物张嘴说话口型。`,
         keyframeStorageKey: frame.storageKey,
-        faceAnchor,
+        framing,
       });
     }
 

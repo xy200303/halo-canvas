@@ -10,15 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/storage"
 	"gorm.io/gorm"
-)
-
-const (
-	MaxImageUploadBytes = 20 * 1024 * 1024
-	MaxVideoUploadBytes = 100 * 1024 * 1024
 )
 
 type CloudProjectSnapshot struct {
@@ -34,18 +28,7 @@ type CloudProjectSnapshot struct {
 	UpdatedAt   time.Time      `json:"updated_at"`
 }
 
-type PresignResponse struct {
-	StorageDriver      string            `json:"storage_driver"`
-	UploadURL          string            `json:"upload_url"`
-	PublicReadURL      string            `json:"public_read_url"`
-	Headers            map[string]string `json:"headers,omitempty"`
-	ObjectKey          string            `json:"object_key"`
-	ExpiresInSeconds   int               `json:"expires_in_seconds"`
-	RetentionCacheDays int               `json:"retention_cache_days"`
-}
-
 type Contract interface {
-	IssuePresignedUpload(ctx context.Context, userPhone, contentType string, sizeBytes int64) (*PresignResponse, error)
 	SaveProjectSnapshot(ctx context.Context, userPhone string, snap CloudProjectSnapshot, quotaMB int) (*CloudProjectSnapshot, error)
 	GetProjectSnapshot(ctx context.Context, userPhone, projectID string) (*CloudProjectSnapshot, error)
 	DeleteProjectSnapshot(ctx context.Context, userPhone, projectID string) error
@@ -56,83 +39,14 @@ type Service struct {
 	mu        sync.RWMutex
 	db        *gorm.DB
 	storage   *storage.Registry
-	linkTTL   time.Duration
 	snapshots map[string]map[string]*CloudProjectSnapshot
 }
 
-func NewService(reg *storage.Registry, linkTTLSeconds int) *Service {
-	if linkTTLSeconds <= 0 {
-		linkTTLSeconds = 900
-	}
+func NewService(reg *storage.Registry) *Service {
 	return &Service{
 		storage:   reg,
-		linkTTL:   time.Duration(linkTTLSeconds) * time.Second,
 		snapshots: make(map[string]map[string]*CloudProjectSnapshot),
 	}
-}
-
-func extForContentType(ct string) string {
-	switch {
-	case strings.Contains(ct, "png"):
-		return ".png"
-	case strings.Contains(ct, "jpeg"), strings.Contains(ct, "jpg"):
-		return ".jpg"
-	case strings.Contains(ct, "webp"):
-		return ".webp"
-	case strings.Contains(ct, "gif"):
-		return ".gif"
-	case strings.Contains(ct, "webm"):
-		return ".webm"
-	case strings.Contains(ct, "quicktime"), strings.Contains(ct, "mov"):
-		return ".mov"
-	case strings.Contains(ct, "mp4"):
-		return ".mp4"
-	case strings.Contains(ct, "wav"):
-		return ".wav"
-	case strings.Contains(ct, "ogg"):
-		return ".ogg"
-	case strings.Contains(ct, "mpeg"), strings.Contains(ct, "mp3"):
-		return ".mp3"
-	default:
-		return ".bin"
-	}
-}
-
-func (s *Service) IssuePresignedUpload(_ context.Context, userPhone, contentType string, sizeBytes int64) (*PresignResponse, error) {
-	ct := strings.ToLower(strings.TrimSpace(contentType))
-	var maxBytes int64
-	switch {
-	case strings.HasPrefix(ct, "image/"):
-		maxBytes = MaxImageUploadBytes
-	case strings.HasPrefix(ct, "video/"), strings.HasPrefix(ct, "audio/"):
-		maxBytes = MaxVideoUploadBytes
-	default:
-		return nil, errs.Forbidden(errs.CodePresignLimitExceeded, map[string]string{"max_mb": "20"})
-	}
-	if sizeBytes <= 0 || sizeBytes > maxBytes {
-		return nil, errs.Forbidden(errs.CodePresignLimitExceeded, map[string]string{
-			"max_mb": strconv.FormatInt(maxBytes/(1024*1024), 10),
-		})
-	}
-
-	drv := s.storage.Default()
-	randHex := strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
-	objKey := storage.BuildASCIIObjectKey("temp30d", userPhone, randHex, "media"+extForContentType(ct))
-	uploadURL, headers, ok := drv.PresignPut(objKey, ct, s.linkTTL)
-	if !ok {
-		return nil, errs.New(errs.CodeInternal, 500, nil)
-	}
-	publicReadURL, _ := drv.SignedGetURL(objKey, 4*time.Hour)
-
-	return &PresignResponse{
-		StorageDriver:      drv.Name(),
-		UploadURL:          uploadURL,
-		PublicReadURL:      publicReadURL,
-		Headers:            headers,
-		ObjectKey:          objKey,
-		ExpiresInSeconds:   int(s.linkTTL.Seconds()),
-		RetentionCacheDays: 30,
-	}, nil
 }
 
 // SaveProjectSnapshot stores lightweight canvas topology JSON into the active storage driver (local | cos | oss).

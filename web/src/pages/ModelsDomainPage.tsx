@@ -701,7 +701,6 @@ export function ModelsDomainPage() {
       modelKey: b.model_key,
       displayName: b.display_name,
       mediaType: b.modality,
-      upstreamModelId: b.aliases?.[0] || b.model_key,
       pricingMode: b.pricing_mode,
       followDefaultMultiplier: true,
       priceSyncSource: b.source,
@@ -731,7 +730,6 @@ export function ModelsDomainPage() {
       modelKey: '',
       displayName: '',
       mediaType: activeModality,
-      upstreamModelId: '',
       minTierLevel: 0,
       pricingMode: modTab.defaultPricingMode,
       followDefaultMultiplier: true,
@@ -804,7 +802,6 @@ export function ModelsDomainPage() {
       modelKey: record.model_key,
       displayName: record.display_name,
       mediaType: record.media_type,
-      upstreamModelId: record.upstream_model_id,
       minTierLevel: record.min_tier_level,
       pricingMode: mode,
       followDefaultMultiplier: record.follow_default_multiplier !== false,
@@ -977,7 +974,6 @@ export function ModelsDomainPage() {
         display_name: String(vals.displayName).trim(),
         media_type: vals.mediaType,
         provider_code: editingModel?.provider_code || '',
-        upstream_model_id: String(vals.upstreamModelId || vals.modelKey).trim(),
         min_tier_level: Number(vals.minTierLevel ?? 0),
         follow_default_multiplier: followDefault,
         price_sync_source: followDefault ? vals.priceSyncSource || 'builtin_cn_catalog' : 'manual',
@@ -2200,7 +2196,7 @@ export function ModelsDomainPage() {
           </Row>
 
           <Row gutter={12}>
-            <Col span={8}>
+            <Col span={12}>
               <Form.Item name="pricingMode" label="计价模式" rules={[{ required: true }]}>
                 <Select
                   options={[
@@ -2212,21 +2208,12 @@ export function ModelsDomainPage() {
                 />
               </Form.Item>
             </Col>
-            <Col span={8}>
-              <Form.Item
-                name="upstreamModelId"
-                label="默认上游模型"
-                tooltip="渠道配置了模型映射时优先按渠道映射执行"
-              >
-                <Input placeholder="留空默认与 model_key 一致" />
-              </Form.Item>
-            </Col>
-            <Col span={4}>
+            <Col span={6}>
               <Form.Item name="minTierLevel" label="会员门槛">
                 <InputNumber min={0} max={99} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
-            <Col span={4}>
+            <Col span={6}>
               <Form.Item name="isActive" label="上架状态" valuePropName="checked">
                 <Switch checkedChildren="已上架" unCheckedChildren="已下架" />
               </Form.Item>

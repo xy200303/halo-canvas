@@ -2,7 +2,6 @@ package modelgw
 
 import (
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/database"
@@ -39,8 +38,6 @@ type modelCatalogRow struct {
 	DisplayName             string           `gorm:"column:display_name"`
 	DisplayNameI18n         []byte           `gorm:"column:display_name_i18n;type:jsonb"`
 	MediaType               string           `gorm:"column:media_type"`
-	ProviderAccountID       *string          `gorm:"column:provider_account_id"`
-	UpstreamModelID         string           `gorm:"column:upstream_model_id"`
 	MinTierLevel            int              `gorm:"column:min_tier_level"`
 	AllowedPlanCodes        []byte           `gorm:"column:allowed_plan_codes;type:jsonb"`
 	Capabilities            []byte           `gorm:"column:capabilities;type:jsonb"`
@@ -170,23 +167,12 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 			_ = json.Unmarshal(r.AllowedPlanCodes, &allowed)
 			_ = json.Unmarshal(r.Capabilities, &caps)
 			_ = json.Unmarshal(r.PricingRule, &rule)
-			provAccID := ""
-			provCode := ""
-			if r.ProviderAccountID != nil {
-				provAccID = *r.ProviderAccountID
-				if acc, ok := s.accounts[provAccID]; ok {
-					provCode = acc.ProviderCode
-				}
-			}
 			s.models[r.ModelKey] = &ModelCatalogItem{
 				ID:                      r.ID,
 				ModelKey:                r.ModelKey,
 				DisplayName:             r.DisplayName,
 				DisplayNameI18n:         nameI18n,
 				MediaType:               NormalizeModality(r.MediaType),
-				ProviderAccountID:       provAccID,
-				ProviderCode:            provCode,
-				UpstreamModelID:         r.UpstreamModelID,
 				MinTierLevel:            r.MinTierLevel,
 				AllowedPlanCodes:        allowed,
 				Capabilities:            caps,
@@ -256,7 +242,6 @@ func (s *Service) deletePersistedProviderLocked(id string) {
 	if s.db == nil {
 		return
 	}
-	_ = s.db.Model(&modelCatalogRow{}).Where("provider_account_id = ?", id).Update("provider_account_id", nil).Error
 	_ = s.db.Where("id = ?", id).Delete(&providerAccountRow{}).Error
 }
 
@@ -265,21 +250,12 @@ func (s *Service) persistModelLocked(item *ModelCatalogItem) {
 		return
 	}
 	now := time.Now()
-	var provAccPtr *string
-	if strings.TrimSpace(item.ProviderAccountID) != "" {
-		if _, ok := s.accounts[item.ProviderAccountID]; ok {
-			pid := item.ProviderAccountID
-			provAccPtr = &pid
-		}
-	}
 	row := modelCatalogRow{
 		ID:                      item.ID,
 		ModelKey:                item.ModelKey,
 		DisplayName:             item.DisplayName,
 		DisplayNameI18n:         toJSONB(item.DisplayNameI18n, "{}"),
 		MediaType:               NormalizeModality(item.MediaType),
-		ProviderAccountID:       provAccPtr,
-		UpstreamModelID:         item.UpstreamModelID,
 		MinTierLevel:            item.MinTierLevel,
 		AllowedPlanCodes:        toJSONB(item.AllowedPlanCodes, "[]"),
 		Capabilities:            toJSONB(item.Capabilities, "{}"),
@@ -296,8 +272,8 @@ func (s *Service) persistModelLocked(item *ModelCatalogItem) {
 	_ = s.db.Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "model_key"}},
 		DoUpdates: clause.AssignmentColumns([]string{
-			"display_name", "display_name_i18n", "media_type", "provider_account_id",
-			"upstream_model_id", "min_tier_level", "allowed_plan_codes", "capabilities",
+			"display_name", "display_name_i18n", "media_type",
+			"min_tier_level", "allowed_plan_codes", "capabilities",
 			"pricing_rule", "follow_default_multiplier", "custom_multiplier",
 			"price_sync_source", "price_updated_at", "sort_order", "is_active", "updated_at",
 		}),

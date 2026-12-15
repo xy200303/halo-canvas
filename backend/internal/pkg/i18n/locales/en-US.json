@@ -48,7 +48,6 @@
   "COMMUNITY_COMMENT_EMPTY": "Comment content cannot be empty and must not exceed 500 characters",
   "PAYMENT_CHANNEL_UNCONFIGURED": "Payment channel ({channel}) has no live merchant credentials configured",
   "PAYMENT_GATEWAY_ERROR": "Upstream payment gateway request failed; please verify app keys and contract status",
-  "PAYMENT_MOCK_DISABLED": "Simulated payment is strictly disabled; please complete payment via a live gateway",
   "SELF_DELETE_FORBIDDEN": "You cannot delete your own currently signed-in account",
   "BUILTIN_PLAN_PROTECTED": "The built-in free baseline plan cannot be deleted",
   "RESOURCE_IN_USE": "This item is referenced by active or historical business records; please disable it instead of deleting",
