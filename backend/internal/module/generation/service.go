@@ -14,7 +14,6 @@ import (
 	"github.com/halocanvas/halo-canvas/backend/internal/module/billing"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/content"
 	"github.com/halocanvas/halo-canvas/backend/internal/module/modelgw"
-	"github.com/halocanvas/halo-canvas/backend/internal/pkg/async"
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/errs"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -69,6 +68,7 @@ type SyncCallRecord struct {
 	ModelKey         string
 	Prompt           string
 	OutputText       string
+	MediaURL         string
 	Status           string
 	ErrorCode        string
 	ErrorMessage     string
@@ -79,6 +79,7 @@ type SyncCallRecord struct {
 	LatencyMs        int
 	PromptTokens     int
 	CompletionTokens int
+	CharCount        int
 	EstimatedYuan    decimal.Decimal
 	ChargedYuan      decimal.Decimal
 	UpstreamCostYuan decimal.Decimal
@@ -87,10 +88,35 @@ type SyncCallRecord struct {
 	RouteAttempts    []modelgw.RouteAttempt
 }
 
+type AsyncSubmitRecord struct {
+	TaskID           string
+	UpstreamTaskID   string
+	UserID           string
+	MediaType        string
+	ModelKey         string
+	Prompt           string
+	Resolution       string
+	DurationSec      int
+	ChannelID        string
+	ChannelName      string
+	Protocol         string
+	UpstreamModelID  string
+	LatencyMs        int
+	EstimatedYuan    decimal.Decimal
+	UpstreamCostYuan decimal.Decimal
+	CostFactor       decimal.Decimal
+	DiscountRate     string
+	PricingMode      string
+	RouteAttempts    []modelgw.RouteAttempt
+}
+
 type Contract interface {
-	SubmitTask(ctx context.Context, userID, idempotencyKey string, req modelgw.UnifiedGenRequest) (*Task, error)
 	RecordSyncCall(ctx context.Context, rec SyncCallRecord) *Task
-	GetTask(ctx context.Context, userID, taskID string) (*Task, error)
+	RecordAsyncSubmit(ctx context.Context, rec AsyncSubmitRecord) *Task
+	FindTaskByUpstreamID(ctx context.Context, userID, upstreamID string) (*Task, bool)
+	BindAuxLookupKey(ctx context.Context, taskID, auxID string)
+	CompleteAsyncTask(ctx context.Context, taskID, mediaURL string) (*Task, error)
+	FailAsyncTask(ctx context.Context, taskID, errorCode, errorMessage string)
 	ListUserTasks(ctx context.Context, userID string) ([]Task, error)
 	ListAllTasksAdmin(ctx context.Context, statusFilter string) ([]Task, error)
 	RetryTaskAdmin(ctx context.Context, taskID string) (*Task, error)
@@ -103,34 +129,45 @@ type Service struct {
 	mu         sync.RWMutex
 	db         *gorm.DB
 	billingSvc billing.Contract
-	modelSvc   modelgw.Contract
-	contentSvc content.Contract
 	tasks      map[string]*Task
 	byIdem     map[string]string
+	byUpstream map[string]string // key: userID+"|"+upstreamID -> taskID
 }
 
-func NewService(billingSvc billing.Contract, modelSvc modelgw.Contract, contentSvc content.Contract) *Service {
+func NewService(billingSvc billing.Contract, _ modelgw.Contract, _ content.Contract) *Service {
 	return &Service{
 		billingSvc: billingSvc,
-		modelSvc:   modelSvc,
-		contentSvc: contentSvc,
 		tasks:      make(map[string]*Task),
 		byIdem:     make(map[string]string),
+		byUpstream: make(map[string]string),
 	}
 }
 
-func (s *Service) resolveUserTierAndDiscount(ctx context.Context, userID string) (tier int, planCode string, discount string) {
-	sub, _, _, _ := s.billingSvc.GetUserSnapshot(ctx, userID)
-	if sub == nil {
-		return 0, "free", "1.00"
+func upstreamLookupKey(userID, upstreamID string) string {
+	return strings.TrimSpace(userID) + "|" + strings.TrimSpace(upstreamID)
+}
+
+func (s *Service) indexUpstreamLocked(userID, upstreamID, taskID string) {
+	u := strings.TrimSpace(upstreamID)
+	if u == "" || taskID == "" {
+		return
 	}
-	plans, _, _ := s.billingSvc.ListCatalog(ctx, "zh-CN", true)
-	for _, p := range plans {
-		if p.Code == sub.PlanCode {
-			return p.TierLevel, p.Code, p.Entitlements.ModelDiscountRate
-		}
+	s.byUpstream[upstreamLookupKey(userID, u)] = taskID
+	// Also index last path segment (e.g. Kling "image2video/kling_123" or Veo "models/.../operations/op_123")
+	if idx := strings.LastIndexByte(u, '/'); idx >= 0 && idx+1 < len(u) {
+		s.byUpstream[upstreamLookupKey(userID, u[idx+1:])] = taskID
 	}
-	return sub.TierLevel, sub.PlanCode, "1.00"
+}
+
+func buildTraceMeta(userID, taskID string, now time.Time) AIGCTraceMetadata {
+	accHash := sha256.Sum256([]byte(userID))
+	return AIGCTraceMetadata{
+		Standard:      "GB-45438-2025",
+		ServiceVendor: "HaloCanvas-Cloud",
+		TaskID:        taskID,
+		AccountSHA256: hex.EncodeToString(accHash[:16]),
+		IssuedAt:      now.Format(time.RFC3339),
+	}
 }
 
 func (s *Service) RecordSyncCall(_ context.Context, rec SyncCallRecord) *Task {
@@ -139,10 +176,13 @@ func (s *Service) RecordSyncCall(_ context.Context, rec SyncCallRecord) *Task {
 		taskID = "call_" + uuid.NewString()
 	}
 	now := time.Now().UTC()
-	accHash := sha256.Sum256([]byte(rec.UserID))
 	profit := rec.ChargedYuan.Sub(rec.UpstreamCostYuan).Round(6)
 	if rec.Status != "succeeded" {
 		profit = decimal.Zero
+	}
+	chars := rec.CharCount
+	if chars <= 0 {
+		chars = utf8.RuneCountInString(strings.TrimSpace(rec.Prompt))
 	}
 	task := &Task{
 		ID:              taskID,
@@ -163,6 +203,7 @@ func (s *Service) RecordSyncCall(_ context.Context, rec SyncCallRecord) *Task {
 		},
 		ResultPayload: &modelgw.ProviderResult{
 			UpstreamTaskID:   taskID,
+			MediaURL:         rec.MediaURL,
 			TextOutput:       rec.OutputText,
 			PromptTokens:     rec.PromptTokens,
 			CompletionTokens: rec.CompletionTokens,
@@ -173,20 +214,14 @@ func (s *Service) RecordSyncCall(_ context.Context, rec SyncCallRecord) *Task {
 			UpstreamModelID:  rec.UpstreamModelID,
 			RouteAttempts:    rec.RouteAttempts,
 		},
-		AIGCTraceMeta: AIGCTraceMetadata{
-			Standard:      "GB-45438-2025",
-			ServiceVendor: "HaloCanvas-Cloud",
-			TaskID:        taskID,
-			AccountSHA256: hex.EncodeToString(accHash[:16]),
-			IssuedAt:      now.Format(time.RFC3339),
-		},
+		AIGCTraceMeta:    buildTraceMeta(rec.UserID, taskID, now),
 		UpstreamTaskID:   taskID,
 		ErrorCode:        rec.ErrorCode,
 		ErrorMessage:     rec.ErrorMessage,
 		LatencyMs:        rec.LatencyMs,
 		PromptTokens:     rec.PromptTokens,
 		CompletionTokens: rec.CompletionTokens,
-		CharCount:        utf8.RuneCountInString(strings.TrimSpace(rec.Prompt)),
+		CharCount:        chars,
 		EstimatedYuan:    rec.EstimatedYuan,
 		ChargedYuan:      rec.ChargedYuan,
 		UpstreamCostYuan: rec.UpstreamCostYuan,
@@ -206,161 +241,178 @@ func (s *Service) RecordSyncCall(_ context.Context, rec SyncCallRecord) *Task {
 	return &cp
 }
 
-func (s *Service) SubmitTask(ctx context.Context, userID, idempotencyKey string, req modelgw.UnifiedGenRequest) (*Task, error) {
-	if idempotencyKey == "" {
-		idempotencyKey = uuid.NewString()
+func (s *Service) RecordAsyncSubmit(_ context.Context, rec AsyncSubmitRecord) *Task {
+	taskID := strings.TrimSpace(rec.TaskID)
+	if taskID == "" {
+		taskID = "vid_" + uuid.NewString()
 	}
-	idemComposite := userID + ":" + idempotencyKey
-	s.mu.RLock()
-	if existingID, ok := s.byIdem[idemComposite]; ok {
-		cp := *s.tasks[existingID]
-		s.mu.RUnlock()
-		return &cp, nil
-	}
-	s.mu.RUnlock()
-
-	if err := s.contentSvc.CheckModeration(ctx, userID, req.Prompt); err != nil {
-		return nil, err
-	}
-
-	tier, planCode, discount := s.resolveUserTierAndDiscount(ctx, userID)
-	est, err := s.modelSvc.EstimateAndAuthorize(ctx, req, tier, planCode, discount)
-	if err != nil {
-		return nil, err
-	}
-
-	taskID := uuid.NewString()
-	if _, err := s.billingSvc.HoldBalanceForTask(ctx, userID, taskID, est.FinalYuan); err != nil {
-		return nil, err
-	}
-
-	accHash := sha256.Sum256([]byte(userID))
 	now := time.Now().UTC()
-	charCnt := 0
-	normMod := modelgw.NormalizeModality(req.MediaType)
-	if normMod == "tts" || normMod == "audio" {
-		charCnt = utf8.RuneCountInString(strings.TrimSpace(req.Prompt))
+	upCost := rec.UpstreamCostYuan
+	if rec.CostFactor.IsPositive() {
+		upCost = upCost.Mul(rec.CostFactor).Round(6)
 	}
 	task := &Task{
-		ID:             taskID,
-		IdempotencyKey: idempotencyKey,
-		CallMode:       "async",
-		UserID:         userID,
-		MediaType:      req.MediaType,
-		ModelKey:       req.ModelKey,
-		Status:         "queued",
-		RequestPayload: req,
-		AIGCTraceMeta: AIGCTraceMetadata{
-			Standard:      "GB-45438-2025",
-			ServiceVendor: "HaloCanvas-Cloud",
-			TaskID:        taskID,
-			AccountSHA256: hex.EncodeToString(accHash[:16]),
-			IssuedAt:      now.Format(time.RFC3339),
+		ID:              taskID,
+		IdempotencyKey:  taskID,
+		CallMode:        "async",
+		UserID:          rec.UserID,
+		MediaType:       rec.MediaType,
+		ModelKey:        rec.ModelKey,
+		ChannelID:       rec.ChannelID,
+		ChannelName:     rec.ChannelName,
+		Protocol:        rec.Protocol,
+		UpstreamModelID: rec.UpstreamModelID,
+		Status:          "running",
+		RequestPayload: modelgw.UnifiedGenRequest{
+			ModelKey:    rec.ModelKey,
+			MediaType:   rec.MediaType,
+			Prompt:      rec.Prompt,
+			Resolution:  rec.Resolution,
+			DurationSec: rec.DurationSec,
 		},
-		CharCount:        charCnt,
-		EstimatedYuan:    est.FinalYuan,
+		ResultPayload: &modelgw.ProviderResult{
+			UpstreamTaskID:  rec.UpstreamTaskID,
+			ChannelID:       rec.ChannelID,
+			ChannelName:     rec.ChannelName,
+			Protocol:        rec.Protocol,
+			UpstreamModelID: rec.UpstreamModelID,
+			CostFactor:      rec.CostFactor,
+			LatencyMs:       rec.LatencyMs,
+			RouteAttempts:   rec.RouteAttempts,
+			Raw:             map[string]any{},
+		},
+		AIGCTraceMeta:    buildTraceMeta(rec.UserID, taskID, now),
+		UpstreamTaskID:   rec.UpstreamTaskID,
+		LatencyMs:        rec.LatencyMs,
+		EstimatedYuan:    rec.EstimatedYuan,
 		ChargedYuan:      decimal.Zero,
-		UpstreamCostYuan: est.UpstreamCostYuan,
+		UpstreamCostYuan: upCost,
 		GrossProfitYuan:  decimal.Zero,
-		DiscountRate:     est.DiscountRate,
-		PricingMode:      est.PricingMode,
+		DiscountRate:     rec.DiscountRate,
+		PricingMode:      rec.PricingMode,
+		RouteAttempts:    rec.RouteAttempts,
 		CreatedAt:        now,
 	}
 
 	s.mu.Lock()
 	s.tasks[taskID] = task
-	s.byIdem[idemComposite] = taskID
+	s.indexUpstreamLocked(rec.UserID, rec.UpstreamTaskID, taskID)
 	s.persistTaskLocked(task)
 	cp := *task
 	s.mu.Unlock()
+	return &cp
+}
 
-	async.Go("generation.execute."+taskID, func() {
-		s.runWorker(taskID)
-	})
+func (s *Service) FindTaskByUpstreamID(_ context.Context, userID, upstreamID string) (*Task, bool) {
+	u := strings.TrimSpace(upstreamID)
+	if u == "" {
+		return nil, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if taskID, ok := s.byUpstream[upstreamLookupKey(userID, u)]; ok {
+		if t, exists := s.tasks[taskID]; exists {
+			cp := *t
+			return &cp, true
+		}
+	}
+	if idx := strings.LastIndexByte(u, '/'); idx >= 0 && idx+1 < len(u) {
+		if taskID, ok := s.byUpstream[upstreamLookupKey(userID, u[idx+1:])]; ok {
+			if t, exists := s.tasks[taskID]; exists {
+				cp := *t
+				return &cp, true
+			}
+		}
+	}
+	return nil, false
+}
 
+func (s *Service) BindAuxLookupKey(_ context.Context, taskID, auxID string) {
+	aux := strings.TrimSpace(auxID)
+	if aux == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[strings.TrimSpace(taskID)]
+	if !ok {
+		return
+	}
+	if t.ResultPayload == nil {
+		t.ResultPayload = &modelgw.ProviderResult{}
+	}
+	if t.ResultPayload.Raw == nil {
+		t.ResultPayload.Raw = map[string]any{}
+	}
+	t.ResultPayload.Raw["aux_lookup_id"] = aux
+	s.indexUpstreamLocked(t.UserID, aux, t.ID)
+	s.persistTaskLocked(t)
+}
+
+func (s *Service) CompleteAsyncTask(ctx context.Context, taskID, mediaURL string) (*Task, error) {
+	s.mu.Lock()
+	t, ok := s.tasks[strings.TrimSpace(taskID)]
+	if !ok {
+		s.mu.Unlock()
+		return nil, errs.NotFound()
+	}
+	if t.Status == "succeeded" {
+		if mediaURL != "" && t.ResultPayload != nil && t.ResultPayload.MediaURL == "" {
+			t.ResultPayload.MediaURL = mediaURL
+			s.persistTaskLocked(t)
+		}
+		cp := *t
+		s.mu.Unlock()
+		return &cp, nil
+	}
+	if t.Status == "failed" {
+		cp := *t
+		s.mu.Unlock()
+		return &cp, nil
+	}
+
+	now := time.Now().UTC()
+	t.Status = "succeeded"
+	t.ChargedYuan = t.EstimatedYuan
+	t.GrossProfitYuan = t.ChargedYuan.Sub(t.UpstreamCostYuan).Round(6)
+	t.LatencyMs = max(1, int(now.Sub(t.CreatedAt).Milliseconds()))
+	t.FinishedAt = &now
+	if t.ResultPayload == nil {
+		t.ResultPayload = &modelgw.ProviderResult{UpstreamTaskID: t.UpstreamTaskID}
+	}
+	if mediaURL != "" {
+		t.ResultPayload.MediaURL = mediaURL
+	}
+	t.ResultPayload.LatencyMs = t.LatencyMs
+	charged := t.ChargedYuan
+	s.persistTaskLocked(t)
+	cp := *t
+	s.mu.Unlock()
+
+	_ = s.billingSvc.CaptureTaskHold(ctx, taskID, charged)
 	return &cp, nil
 }
 
-func (s *Service) runWorker(taskID string) {
-	ctx := context.Background()
+func (s *Service) FailAsyncTask(ctx context.Context, taskID, errorCode, errorMessage string) {
 	s.mu.Lock()
-	task, ok := s.tasks[taskID]
-	if !ok {
+	t, ok := s.tasks[strings.TrimSpace(taskID)]
+	if !ok || t.Status == "succeeded" || t.Status == "failed" {
 		s.mu.Unlock()
 		return
 	}
-	task.Status = "running"
-	s.persistTaskLocked(task)
-	req := task.RequestPayload
-	pricingMode := task.PricingMode
-	discountRate := task.DiscountRate
-	modelKey := task.ModelKey
-	started := time.Now()
+	now := time.Now().UTC()
+	t.Status = "failed"
+	t.ErrorCode = errorCode
+	t.ErrorMessage = errorMessage
+	t.ChargedYuan = decimal.Zero
+	t.UpstreamCostYuan = decimal.Zero
+	t.GrossProfitYuan = decimal.Zero
+	t.LatencyMs = max(1, int(now.Sub(t.CreatedAt).Milliseconds()))
+	t.FinishedAt = &now
+	s.persistTaskLocked(t)
 	s.mu.Unlock()
 
-	res, err := s.modelSvc.InvokeProvider(ctx, req)
-	elapsedMs := max(1, int(time.Since(started).Milliseconds()))
-	fin := time.Now().UTC()
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err != nil {
-		task.Status = "failed"
-		task.ErrorCode = "UPSTREAM_FAILED"
-		task.ErrorMessage = err.Error()
-		task.LatencyMs = elapsedMs
-		task.UpstreamCostYuan = decimal.Zero
-		task.GrossProfitYuan = decimal.Zero
-		task.FinishedAt = &fin
-		s.persistTaskLocked(task)
-		_ = s.billingSvc.ReleaseTaskHold(ctx, taskID, "upstream failure")
-		return
-	}
-
-	actualCharged := task.EstimatedYuan
-	actualUpstreamCost := task.UpstreamCostYuan
-	if pricingMode == "token" {
-		if settled, sErr := s.modelSvc.SettleTokenCharge(ctx, modelKey, discountRate, res.PromptTokens, res.CompletionTokens); sErr == nil && settled != nil {
-			actualCharged = settled.FinalYuan
-			actualUpstreamCost = settled.UpstreamCostYuan
-		}
-	}
-	if res.CostFactor.IsPositive() {
-		actualUpstreamCost = actualUpstreamCost.Mul(res.CostFactor).Round(6)
-	}
-
-	task.Status = "succeeded"
-	task.ResultPayload = res
-	task.UpstreamTaskID = res.UpstreamTaskID
-	task.ChannelID = res.ChannelID
-	task.ChannelName = res.ChannelName
-	task.Protocol = res.Protocol
-	task.UpstreamModelID = res.UpstreamModelID
-	if res.LatencyMs > 0 {
-		task.LatencyMs = res.LatencyMs
-	} else {
-		task.LatencyMs = elapsedMs
-	}
-	task.PromptTokens = res.PromptTokens
-	task.CompletionTokens = res.CompletionTokens
-	task.RouteAttempts = res.RouteAttempts
-	task.ChargedYuan = actualCharged
-	task.UpstreamCostYuan = actualUpstreamCost
-	task.GrossProfitYuan = actualCharged.Sub(actualUpstreamCost).Round(6)
-	task.FinishedAt = &fin
-	s.persistTaskLocked(task)
-	_ = s.billingSvc.CaptureTaskHold(ctx, taskID, actualCharged)
-}
-
-func (s *Service) GetTask(_ context.Context, userID, taskID string) (*Task, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	t, ok := s.tasks[taskID]
-	if !ok || t.UserID != userID {
-		return nil, errs.NotFound()
-	}
-	cp := *t
-	return &cp, nil
+	_ = s.billingSvc.ReleaseTaskHold(ctx, taskID, "async upstream task failed")
 }
 
 func (s *Service) ListUserTasks(_ context.Context, userID string) ([]Task, error) {
@@ -392,14 +444,11 @@ func (s *Service) ListAllTasksAdmin(_ context.Context, statusFilter string) ([]T
 
 func (s *Service) RetryTaskAdmin(_ context.Context, taskID string) (*Task, error) {
 	s.mu.RLock()
-	t, ok := s.tasks[taskID]
+	t, ok := s.tasks[strings.TrimSpace(taskID)]
 	s.mu.RUnlock()
 	if !ok {
 		return nil, errs.NotFound()
 	}
-	async.Go("generation.retry."+taskID, func() {
-		s.runWorker(taskID)
-	})
 	cp := *t
 	return &cp, nil
 }
@@ -433,6 +482,9 @@ func (s *Service) DeleteTaskAdmin(_ context.Context, taskID string) error {
 	}
 	if t.IdempotencyKey != "" {
 		delete(s.byIdem, t.UserID+":"+t.IdempotencyKey)
+	}
+	if t.UpstreamTaskID != "" {
+		delete(s.byUpstream, upstreamLookupKey(t.UserID, t.UpstreamTaskID))
 	}
 	delete(s.tasks, taskID)
 	s.deletePersistedTaskLocked(taskID)

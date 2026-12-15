@@ -1,18 +1,11 @@
 package router
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
-	"image"
-	"image/color"
-	"image/png"
 	"io"
-	"math"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -163,63 +156,4 @@ func handlePromptFeed(c *gin.Context, ct *Container) {
 		"tags":       tags,
 		"total":      len(items),
 	})
-}
-
-func serveOfficialDemoMedia(c *gin.Context) {
-	name := strings.ToLower(c.Param("name"))
-	switch {
-	case strings.HasSuffix(name, ".png"):
-		img := image.NewRGBA(image.Rect(0, 0, 640, 360))
-		for y := 0; y < 360; y++ {
-			for x := 0; x < 640; x++ {
-				r := uint8(18 + (x*24)/640)
-				g := uint8(22 + (y*28)/360)
-				b := uint8(34 + ((x+y)*42)/1000)
-				if (x == 64 || x == 576) && y >= 54 && y <= 306 || (y == 54 || y == 306) && x >= 64 && x <= 576 {
-					r, g, b = 75, 131, 242
-				}
-				img.SetRGBA(x, y, color.RGBA{R: r, G: g, B: b, A: 255})
-			}
-		}
-		var buf bytes.Buffer
-		_ = png.Encode(&buf, img)
-		c.Data(http.StatusOK, "image/png", buf.Bytes())
-
-	case strings.HasSuffix(name, ".wav") || strings.HasSuffix(name, ".mp3"):
-		const sampleRate = 24000
-		durMs, _ := strconv.Atoi(c.Query("dur_ms"))
-		if durMs < 1200 || durMs > 25000 {
-			durMs = 2400
-		}
-		numSamples := (sampleRate * durMs) / 1000
-		dataSize := uint32(numSamples * 2)
-		var buf bytes.Buffer
-		buf.WriteString("RIFF")
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(36+dataSize))
-		buf.WriteString("WAVEfmt ")
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(16))
-		_ = binary.Write(&buf, binary.LittleEndian, uint16(1))
-		_ = binary.Write(&buf, binary.LittleEndian, uint16(1))
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(sampleRate))
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(sampleRate*2))
-		_ = binary.Write(&buf, binary.LittleEndian, uint16(2))
-		_ = binary.Write(&buf, binary.LittleEndian, uint16(16))
-		buf.WriteString("data")
-		_ = binary.Write(&buf, binary.LittleEndian, dataSize)
-		for i := 0; i < numSamples; i++ {
-			t := float64(i) / float64(sampleRate)
-			env := 0.5 + 0.5*math.Sin(2*math.Pi*3.6*t)
-			amp := int16(math.Sin(2*math.Pi*196*t) * 1600 * env)
-			_ = binary.Write(&buf, binary.LittleEndian, amp)
-		}
-		c.Data(http.StatusOK, "audio/wav", buf.Bytes())
-
-	default:
-		ftyp := []byte{
-			0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p',
-			'i', 's', 'o', 'm', 0x00, 0x00, 0x02, 0x00,
-			'i', 's', 'o', 'm', 'i', 's', 'o', '2',
-		}
-		c.Data(http.StatusOK, "video/mp4", ftyp)
-	}
 }

@@ -1,8 +1,7 @@
 import { Share2 } from 'lucide-react';
-import { applicationActions, callScripts, menus } from '@infinite-canvas/plugin-sdk/builtin';
+import { applicationActions, menus } from '@infinite-canvas/plugin-sdk/builtin';
 import { builtinPlugin } from '@workbench/lib/plugins/registry';
 import { registerHaloAgentTools } from '../studio/haloAgentTools';
-import { HALO_MODEL_PRESETS } from '../studio/haloModelPresets';
 import { HaloCanvasExportAction, openHaloExportShareModal } from './HaloExportPublishModal';
 
 export interface HaloWindowBridgeState {
@@ -96,14 +95,6 @@ export function registerHaloCommercialExtension(): void {
     },
   });
 
-  // 3. 16 built-in one-click BYOK & Pool call-script presets
-  for (const preset of HALO_MODEL_PRESETS) {
-    builtinPlugin.extensions.contribute(callScripts, {
-      id: preset.id,
-      value: preset.script,
-    });
-  }
-
-  // 4. Full HaloCanvas workflow MCP & Canvas Agent tools
+  // 3. Full HaloCanvas workflow MCP & Canvas Agent tools (BYOK protocols directly reuse model-runtime builtinCallScripts)
   registerHaloAgentTools();
 }

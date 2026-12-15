@@ -24,13 +24,18 @@ export interface CloudOfficialModelItem {
   media_type: 'video' | 'image' | 'audio' | 'tts' | 'music' | 'asr' | 'text';
   provider_code: string;
   protocol?: string;
+  script_id?: string;
   min_tier_level: number;
   locked_by_tier: boolean;
   has_live_channel?: boolean;
   pricing_rule?: OfficialModelPricingRule;
 }
 
-export function resolveOfficialTextScriptId(protocolRaw?: string): string {
+export function resolveNativeScriptId(
+  protocolRaw: string | undefined,
+  capability: 'image' | 'video' | 'audio' | 'text',
+  mediaType: string,
+): string {
   switch ((protocolRaw ?? '').trim().toLowerCase()) {
     case 'openai_responses':
       return 'openai-text';
@@ -38,10 +43,39 @@ export function resolveOfficialTextScriptId(protocolRaw?: string): string {
       return 'anthropic-text';
     case 'gemini_generate':
       return 'gemini-text';
-    case 'openai_chat':
-    default:
-      return 'openai-chat-text';
+    case 'gemini_image':
+      return 'gemini-image';
+    case 'grok_image':
+      return 'grok-image';
+    case 'openai_chat_image':
+      return 'openai-chat-image';
+    case 'openai_responses_image':
+      return 'openai-responses-image';
+    case 'volc_seedance':
+      return 'seedance-video';
+    case 'aliyun_wan_video':
+      return 'wan-video';
+    case 'kling_video':
+      return 'kling-video';
+    case 'vidu_video':
+      return 'vidu-video';
+    case 'minimax_hailuo_video':
+      return 'hailuo-video';
+    case 'gemini_veo_video':
+      return 'gemini-video';
+    case 'openai_multimodal_video':
+      return 'openai-multimodal-video';
+    case 'grok_video':
+      return 'grok-video-generations';
+    case 'grok2api_video':
+      return 'grok2api-video';
+    case 'openai_chat_audio':
+      return 'openai-chat-audio';
   }
+  if (capability === 'image') return 'openai-image';
+  if (capability === 'video') return 'openai-video';
+  if (capability === 'audio') return mediaType === 'music' ? 'openai-chat-audio' : 'openai-audio';
+  return 'openai-chat-text';
 }
 
 class CloudHttpError extends Error {
@@ -266,15 +300,8 @@ export function mountHaloCommercial(
               ? 'audio'
               : (m.media_type as 'image' | 'video' | 'text');
           const scriptId =
-            m.media_type === 'image'
-              ? 'halo-official-image'
-              : m.media_type === 'video'
-                ? 'halo-official-video'
-                : m.media_type === 'music'
-                  ? 'halo-official-music'
-                  : capability === 'audio'
-                    ? 'halo-official-tts'
-                    : resolveOfficialTextScriptId(m.protocol || m.provider_code);
+            (m.script_id ?? '').trim() ||
+            resolveNativeScriptId(m.protocol || m.provider_code, capability, m.media_type);
           return {
             name: m.model_key,
             capability,
@@ -289,7 +316,7 @@ export function mountHaloCommercial(
         {
           id: 'halo-official',
           name: '哈喽官方云端',
-          baseUrl: `${st.cloudApiBase}/api/v1`,
+          baseUrl: `${st.cloudApiBase.replace(/\/+$/, '')}/gw`,
           groups: [
             {
               id: 'halo-official-group',
@@ -452,7 +479,9 @@ export function mountHaloCommercial(
         claims,
         wallet,
         officialModels,
-        officialChannelActive: officialModels.some((m) => !m.locked_by_tier && m.has_live_channel !== false),
+        officialChannelActive: officialModels.some(
+          (m) => m.media_type !== 'asr' && !m.locked_by_tier && m.has_live_channel !== false,
+        ),
         spendConfirmThresholdYuan: st.spendConfirmThresholdYuan,
       },
     });

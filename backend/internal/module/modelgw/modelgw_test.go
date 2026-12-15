@@ -75,7 +75,7 @@ func TestSmartMultiChannelLoadBalancingAndAutoPricingSync(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Seeded deepseek-v3-storyboard has 2 active channels (DeepSeek P10 primary + Volcengine P5 backup)
-	routes, err := svc.ResolveChatRoutes(ctx, "deepseek-v3-storyboard")
+	routes, err := svc.ResolveRoutes(ctx, "deepseek-v3-storyboard")
 	if err != nil || len(routes) < 2 {
 		t.Fatalf("expected >=2 load-balanced channels for deepseek-v3-storyboard, got %d err=%v", len(routes), err)
 	}
@@ -86,7 +86,7 @@ func TestSmartMultiChannelLoadBalancingAndAutoPricingSync(t *testing.T) {
 
 	// Simulate primary channel failure -> automatic cooldown failover to backup channel
 	svc.RecordRouteOutcome(primaryID, false, 850)
-	afterFailRoutes, err := svc.ResolveChatRoutes(ctx, "deepseek-v3-storyboard")
+	afterFailRoutes, err := svc.ResolveRoutes(ctx, "deepseek-v3-storyboard")
 	if err != nil || len(afterFailRoutes) == 0 || afterFailRoutes[0].ChannelID == primaryID {
 		t.Fatalf("expected automatic failover away from cooling-down primary channel")
 	}

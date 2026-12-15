@@ -191,6 +191,7 @@ func BuildEngineWithDB(cfg config.Config, db *gorm.DB) (*gin.Engine, *Container,
 	})
 
 	registerClientRoutes(r, ct)
+	registerGatewayRoutes(r, ct)
 	registerAdminRoutes(r, ct)
 	mountSPADist(r, cfg.SPADistPath)
 
@@ -218,7 +219,7 @@ func mountSPADist(r *gin.Engine, distDir string) {
 			return
 		}
 		reqPath := c.Request.URL.Path
-		if strings.HasPrefix(reqPath, "/api/") || strings.HasPrefix(reqPath, "/webhooks/") {
+		if strings.HasPrefix(reqPath, "/api/") || strings.HasPrefix(reqPath, "/gw/") || strings.HasPrefix(reqPath, "/webhooks/") {
 			response.Fail(c, errs.NotFound())
 			return
 		}

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -40,17 +41,17 @@ func TestLocalDriverAndPathTraversalGuard(t *testing.T) {
 	}
 }
 
-func TestTencentCOSDriverAndAlibabaOSSDriverRoundTrip(t *testing.T) {
+func TestUnifiedS3V4DriverForTencentCOSAndAlibabaOSS(t *testing.T) {
 	var mu sync.Mutex
 	objects := map[string][]byte{}
 
-	mockCloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mockS3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
 		q := r.URL.Query()
-		isCOS := q.Get("q-sign-algorithm") == "sha1" && q.Get("q-signature") != ""
-		isOSS := q.Get("OSSAccessKeyId") != "" && q.Get("Signature") != ""
-		if !isCOS && !isOSS {
+		isSigV4 := strings.HasPrefix(auth, "AWS4-HMAC-SHA256 ") || q.Get("X-Amz-Algorithm") == "AWS4-HMAC-SHA256"
+		if !isSigV4 {
 			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte("missing valid COS or OSS signature"))
+			_, _ = w.Write([]byte("missing AWS4-HMAC-SHA256 signature"))
 			return
 		}
 
@@ -60,6 +61,17 @@ func TestTencentCOSDriverAndAlibabaOSSDriverRoundTrip(t *testing.T) {
 		case http.MethodPut:
 			b, _ := io.ReadAll(r.Body)
 			objects[r.URL.Path] = b
+			w.Header().Set("ETag", `"etag-halo-2026"`)
+			w.WriteHeader(http.StatusOK)
+		case http.MethodHead:
+			b, ok := objects[r.URL.Path]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("ETag", `"etag-halo-2026"`)
+			w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+			w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
 			w.WriteHeader(http.StatusOK)
 		case http.MethodGet:
 			b, ok := objects[r.URL.Path]
@@ -67,26 +79,36 @@ func TestTencentCOSDriverAndAlibabaOSSDriverRoundTrip(t *testing.T) {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
+			w.Header().Set("ETag", `"etag-halo-2026"`)
+			w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+			w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
 			_, _ = w.Write(b)
 		case http.MethodDelete:
 			delete(objects, r.URL.Path)
 			w.WriteHeader(http.StatusNoContent)
 		}
 	}))
-	defer mockCloud.Close()
+	defer mockS3.Close()
 
-	// 1. Test Tencent COS driver
-	cosDrv := newCOSDriver(config.COSConfig{
+	// 1. Tencent COS via unified S3 V4 driver
+	cosDrv, err := newCOSDriver(config.COSConfig{
 		SecretID:      "AKID_TEST_COS",
 		SecretKey:     "SK_TEST_COS_SECRET",
 		Bucket:        "halocanvas-1250000000",
 		Region:        "ap-guangzhou",
 		ExpireSeconds: 600,
-	}, mockCloud.URL)
+	}, mockS3.URL)
+	if err != nil {
+		t.Fatalf("newCOSDriver: %v", err)
+	}
 
 	cosPutURL, _, ok := cosDrv.PresignPut("temp30d/13800138000/a.png", "image/png", 5*time.Minute)
-	if !ok || !strings.Contains(cosPutURL, "q-sign-algorithm=sha1") {
-		t.Fatalf("unexpected COS presign URL: %s", cosPutURL)
+	if !ok || !strings.Contains(cosPutURL, "X-Amz-Algorithm=AWS4-HMAC-SHA256") {
+		t.Fatalf("unexpected COS S3V4 presign URL: %s", cosPutURL)
+	}
+	// 30-day SignedGetURL request must clamp cleanly to 7-day S3 V4 limit without failing
+	if getURL, gOK := cosDrv.SignedGetURL("temp30d/13800138000/a.png", 30*24*time.Hour); !gOK || !strings.Contains(getURL, "X-Amz-Expires=604800") {
+		t.Fatalf("expected 7-day clamped S3 presigned GET URL, got ok=%v url=%s", gOK, getURL)
 	}
 	if err := cosDrv.Put("temp30d/13800138000/a.png", "image/png", bytes.NewReader([]byte("cos-bytes"))); err != nil {
 		t.Fatalf("cos put: %v", err)
@@ -99,18 +121,21 @@ func TestTencentCOSDriverAndAlibabaOSSDriverRoundTrip(t *testing.T) {
 		t.Fatalf("cos delete: %v", err)
 	}
 
-	// 2. Test Alibaba OSS driver
-	ossDrv := newOSSDriver(config.OSSConfig{
+	// 2. Alibaba OSS via unified S3 V4 driver
+	ossDrv, err := newOSSDriver(config.OSSConfig{
 		AccessKeyID:     "LTAI_TEST_OSS",
 		AccessKeySecret: "SK_TEST_OSS_SECRET",
 		Bucket:          "halocanvas-oss",
 		Endpoint:        "oss-cn-hangzhou.aliyuncs.com",
 		ExpireSeconds:   600,
-	}, mockCloud.URL)
+	}, mockS3.URL)
+	if err != nil {
+		t.Fatalf("newOSSDriver: %v", err)
+	}
 
 	ossPutURL, headers, ok := ossDrv.PresignPut("temp30d/13800138000/b.mp4", "video/mp4", 5*time.Minute)
-	if !ok || !strings.Contains(ossPutURL, "OSSAccessKeyId=LTAI_TEST_OSS") || headers["Content-Type"] != "video/mp4" {
-		t.Fatalf("unexpected OSS presign URL: %s headers=%v", ossPutURL, headers)
+	if !ok || !strings.Contains(ossPutURL, "X-Amz-Algorithm=AWS4-HMAC-SHA256") || headers["Content-Type"] != "video/mp4" {
+		t.Fatalf("unexpected OSS S3V4 presign URL: %s headers=%v", ossPutURL, headers)
 	}
 	if err := ossDrv.Put("temp30d/13800138000/b.mp4", "video/mp4", bytes.NewReader([]byte("oss-video-bytes"))); err != nil {
 		t.Fatalf("oss put: %v", err)

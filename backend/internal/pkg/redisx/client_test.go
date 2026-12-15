@@ -57,7 +57,7 @@ func startMiniRESPServer(t *testing.T) string {
 					switch cmd {
 					case "PING":
 						_, _ = c.Write([]byte("+PONG\r\n"))
-					case "AUTH", "SELECT", "PEXPIRE":
+					case "AUTH", "SELECT", "PEXPIRE", "CLIENT":
 						_, _ = c.Write([]byte("+OK\r\n"))
 					case "SET":
 						kv[args[1]] = args[2]
@@ -78,6 +78,8 @@ func startMiniRESPServer(t *testing.T) string {
 						cur++
 						kv[args[1]] = strconv.FormatInt(cur, 10)
 						_, _ = fmt.Fprintf(c, ":%d\r\n", cur)
+					default:
+						_, _ = c.Write([]byte("-ERR unsupported command\r\n"))
 					}
 					mu.Unlock()
 				}

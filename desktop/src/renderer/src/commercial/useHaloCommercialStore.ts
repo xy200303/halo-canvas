@@ -66,6 +66,7 @@ export interface HaloOfficialModelSummary {
   media_type: string;
   provider_code?: string;
   protocol?: string;
+  script_id?: string;
   min_tier_level: number;
   locked_by_tier: boolean;
   has_live_channel?: boolean;
@@ -260,7 +261,7 @@ function buildOfficialChannelSignature(
   const modelDigest = models
     .map(
       (m) =>
-        `${m.model_key}:${m.media_type}:${m.protocol ?? m.provider_code ?? ''}:${m.locked_by_tier ? '1' : '0'}:${m.has_live_channel === false ? '0' : '1'}`,
+        `${m.model_key}:${m.media_type}:${m.script_id ?? m.protocol ?? m.provider_code ?? ''}:${m.locked_by_tier ? '1' : '0'}:${m.has_live_channel === false ? '0' : '1'}`,
     )
     .join(',');
   return `${tierLevel}|${modelDigest}`;
@@ -354,7 +355,9 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
         },
         officialModels,
         officialChannelActive: Boolean(
-          officialModels.some((m) => !m.locked_by_tier && m.has_live_channel !== false),
+          officialModels.some(
+            (m) => m.media_type !== 'asr' && !m.locked_by_tier && m.has_live_channel !== false,
+          ),
         ),
         availableYuan: String(st.wallet?.available_yuan ?? '0.00'),
         frozenYuan: String(st.wallet?.frozen_yuan ?? '0.00'),

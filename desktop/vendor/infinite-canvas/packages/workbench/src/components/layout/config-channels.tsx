@@ -185,7 +185,7 @@ const HALO_BYOK_PRESETS: readonly HaloByokPreset[] = [
         description: "接入海螺 Hailuo 视频生成与 Speech 高表现力口播配音接口",
         seedModels: [
             { name: "MiniMax-Hailuo-02", capability: "video", scriptId: "hailuo-video" },
-            { name: "speech-02-hd", capability: "audio", scriptId: "voice-clone-speech" },
+            { name: "speech-02-hd", capability: "audio", scriptId: "openai-audio" },
         ],
     },
     {
@@ -194,7 +194,7 @@ const HALO_BYOK_PRESETS: readonly HaloByokPreset[] = [
         tag: "声音复刻",
         baseUrl: "http://127.0.0.1:18613/v1",
         description: "接入本机或自建 Qwen3-TTS / CosyVoice / GPT-SoVITS 服务，支持参考录音复刻",
-        seedModels: [{ name: "qwen3-tts", capability: "audio", scriptId: "voice-clone-speech" }],
+        seedModels: [{ name: "qwen3-tts", capability: "audio", scriptId: "openai-audio" }],
     },
     {
         id: "openai-fish-speech",
@@ -202,7 +202,7 @@ const HALO_BYOK_PRESETS: readonly HaloByokPreset[] = [
         tag: "在线配音",
         baseUrl: "https://api.openai.com/v1",
         description: "接入 OpenAI TTS、Fish Audio 或兼容 /v1/audio/speech 协议的配音服务",
-        seedModels: [{ name: "gpt-4o-mini-tts", capability: "audio", scriptId: "voice-clone-speech" }],
+        seedModels: [{ name: "gpt-4o-mini-tts", capability: "audio", scriptId: "openai-audio" }],
     },
     {
         id: "ali-wan",

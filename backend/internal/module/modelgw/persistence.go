@@ -118,14 +118,6 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 			} else if len(keys) > 0 {
 				masked = maskKeyPool(keys)
 			}
-			if _, ok := s.providers[r.ProviderCode]; !ok && r.ProviderCode != "" {
-				s.providers[r.ProviderCode] = &declarativeProvider{
-					code:              r.ProviderCode,
-					mediaHost:         s.mediaHost,
-					storage:           s.storage,
-					allowDemoFallback: s.allowDemoFallback,
-				}
-			}
 			acc := &ProviderAccount{
 				ID:              r.ID,
 				Modality:        NormalizeModality(r.Modality),

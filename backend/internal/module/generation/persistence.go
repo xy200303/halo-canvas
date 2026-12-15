@@ -182,6 +182,14 @@ func (s *Service) AttachDB(db *gorm.DB) error {
 		if t.IdempotencyKey != "" {
 			s.byIdem[t.UserID+":"+t.IdempotencyKey] = t.ID
 		}
+		if t.UpstreamTaskID != "" {
+			s.indexUpstreamLocked(t.UserID, t.UpstreamTaskID, t.ID)
+		}
+		if t.ResultPayload != nil && t.ResultPayload.Raw != nil {
+			if aux, ok := t.ResultPayload.Raw["aux_lookup_id"].(string); ok && aux != "" {
+				s.indexUpstreamLocked(t.UserID, aux, t.ID)
+			}
+		}
 	}
 	return nil
 }

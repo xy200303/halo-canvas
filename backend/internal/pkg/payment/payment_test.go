@@ -314,3 +314,18 @@ func TestZPayMapiOrderQueryRefundAndMD5Webhook(t *testing.T) {
 		t.Fatalf("expected verified ZPAY webhook event, got %+v err=%v", ev, err)
 	}
 }
+
+func TestRenderQRSVGLongCheckoutURLWithoutTruncation(t *testing.T) {
+	longURL := "https://pay.gateway.example.com/cashier/checkout?order_no=HC2026121400008899&token=" + strings.Repeat("a1b2c3d4e5", 45)
+	if len(longURL) <= 450 {
+		t.Fatalf("expected payload > 450 bytes, got %d", len(longURL))
+	}
+	svg := RenderQRSVG(longURL)
+	if !strings.HasPrefix(svg, "<svg ") || !strings.HasSuffix(svg, "</svg>") {
+		t.Fatalf("expected valid full-version QR SVG for >450 byte URL")
+	}
+	dataURI := RenderQRSVGDataURL(longURL)
+	if !strings.HasPrefix(dataURI, "data:image/svg+xml;base64,") {
+		t.Fatalf("expected base64 SVG data URI, got %s", dataURI)
+	}
+}

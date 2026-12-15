@@ -377,8 +377,6 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 		c.Data(http.StatusOK, contentType, data)
 	})
 
-	v1.GET("/files/demo-asset/:name", serveOfficialDemoMedia)
-
 	// Unified File Layer HMAC-Signed Preview/Download (DB stores only file_id; JWT never enters URL)
 	v1.GET("/files/:fileId", func(c *gin.Context) {
 		fileID := c.Param("fileId")
@@ -787,59 +785,6 @@ func registerClientRoutes(r *gin.Engine, ct *Container) {
 
 	authed.GET("/prompts/feed", func(c *gin.Context) {
 		handlePromptFeed(c, ct)
-	})
-
-	authed.POST("/chat/completions", func(c *gin.Context) {
-		handleNativeLLMProxy(c, ct, "openai_chat")
-	})
-	authed.POST("/responses", func(c *gin.Context) {
-		handleNativeLLMProxy(c, ct, "openai_responses")
-	})
-	authed.POST("/messages", func(c *gin.Context) {
-		handleNativeLLMProxy(c, ct, "anthropic_messages")
-	})
-	authed.POST("/models/*modelAction", func(c *gin.Context) {
-		handleNativeLLMProxy(c, ct, "gemini_generate")
-	})
-	v1betaAuthed := r.Group("/api/v1beta", ct.Access.RequireUser())
-	v1betaAuthed.POST("/models/*modelAction", func(c *gin.Context) {
-		handleNativeLLMProxy(c, ct, "gemini_generate")
-	})
-
-	authed.POST("/generations", func(c *gin.Context) {
-		var req modelgw.UnifiedGenRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			response.Fail(c, errs.BadRequest())
-			return
-		}
-		task, err := ct.Generation.SubmitTask(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), c.GetHeader("Idempotency-Key"), req)
-		if err != nil {
-			response.Fail(c, err)
-			return
-		}
-		response.Accepted(c, task)
-	})
-
-	authed.GET("/generations/:id", func(c *gin.Context) {
-		task, err := ct.Generation.GetTask(c.Request.Context(), c.GetString(middleware.CtxKeyUserID), c.Param("id"))
-		if err != nil {
-			response.Fail(c, err)
-			return
-		}
-		if task != nil && task.ResultPayload != nil {
-			reqBase := resolveRequestBaseURL(c, ct.Cfg.AppBaseURL)
-			if strings.Contains(task.ResultPayload.MediaURL, "/api/v1/files/demo-asset/") || strings.Contains(task.ResultPayload.MediaURL, "/api/v1/files/object?") {
-				cp := *task
-				payloadCopy := *task.ResultPayload
-				payloadCopy.MediaURL = rewriteLocalStorageOrigin(payloadCopy.MediaURL, reqBase)
-				if strings.Contains(payloadCopy.ThumbnailURL, "/api/v1/files/demo-asset/") || strings.Contains(payloadCopy.ThumbnailURL, "/api/v1/files/object?") {
-					payloadCopy.ThumbnailURL = rewriteLocalStorageOrigin(payloadCopy.ThumbnailURL, reqBase)
-				}
-				cp.ResultPayload = &payloadCopy
-				task = &cp
-			}
-		}
-		response.OK(c, task)
 	})
 
 	authed.POST("/storage/presign", func(c *gin.Context) {

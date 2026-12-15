@@ -31,6 +31,7 @@ export function normalizeModalityKey(mediaType?: string | null): ModalityKey {
 
 export interface ProtocolSpecDTO {
   code: string;
+  script_id?: string;
   modality: ModalityKey;
   execution_mode?: 'sync' | 'async';
   icon_brand?: string;
@@ -261,34 +262,28 @@ export interface GenTaskDTO {
 }
 
 export const FALLBACK_PROTOCOLS: ProtocolSpecDTO[] = [
-  { code: 'openai_chat', modality: 'text', name: 'OpenAI Chat Completions 协议', endpoint_hint: 'POST {base_url}/chat/completions', description: '通用对话与分镜生成协议，兼容 OpenAI / DeepSeek / 火山 / 百炼 / 硅基流动 / New API' },
-  { code: 'openai_responses', modality: 'text', name: 'OpenAI Responses 协议', endpoint_hint: 'POST {base_url}/responses', description: 'OpenAI 新一代原生推理响应协议' },
-  { code: 'anthropic_messages', modality: 'text', name: 'Anthropic Messages 协议', endpoint_hint: 'POST {base_url}/messages', description: 'Claude 原生 Messages 接口' },
-  { code: 'gemini_generate', modality: 'text', name: 'Google Gemini GenerateContent 协议', endpoint_hint: 'POST {base_url}/models/{model}:generateContent', description: 'Google Gemini 原生文本接口' },
-  { code: 'openai_images', modality: 'image', name: 'OpenAI Images 通用生图协议', endpoint_hint: 'POST {base_url}/images/generations', description: '兼容 GPT-Image / Flux 兼容网关 / New API' },
-  { code: 'volc_seedream_image', modality: 'image', name: '字节火山（即梦 / 豆包生图）协议', endpoint_hint: 'POST {base_url}/images/generations', description: '火山方舟豆包即梦生图协议' },
-  { code: 'aliyun_wanx_image', modality: 'image', name: '阿里百炼（通义万相生图）协议', endpoint_hint: 'POST {base_url}/services/aigc/text2image/image-synthesis', description: '阿里百炼万相异步生图接口' },
-  { code: 'gemini_image', modality: 'image', name: 'Google Gemini / Imagen 生图协议', endpoint_hint: 'POST {base_url}/models/{model}:generateContent', description: 'Google Gemini 原生图文接口' },
-  { code: 'flux_image', modality: 'image', name: 'Black Forest Labs Flux 原生协议', endpoint_hint: 'POST {base_url}/flux-kontext-pro', description: 'BFL Flux Kontext 官方接口' },
-  { code: 'volc_seedance', modality: 'video', name: '字节火山方舟 Seedance 视频协议', endpoint_hint: 'POST {base_url}/contents/generations/tasks', description: '豆包 Seedance 异步视频协议（文生/首尾帧/多参考）' },
-  { code: 'aliyun_wan_video', modality: 'video', name: '阿里百炼通义万相 Wan 视频协议', endpoint_hint: 'POST {base_url}/services/aigc/video-generation/video-synthesis', description: '阿里百炼万相 Wan 异步视频协议' },
-  { code: 'kling_video', modality: 'video', name: '快手可灵 Kling 视频协议', endpoint_hint: 'POST {base_url}/videos/{text2video|image2video}', description: '快手可灵开放平台视频协议' },
-  { code: 'vidu_video', modality: 'video', name: '生数 Vidu 视频协议', endpoint_hint: 'POST {base_url}/ent/v2/{text2video|img2video}', description: '生数 Vidu 多参考视频协议' },
-  { code: 'minimax_hailuo_video', modality: 'video', name: 'MiniMax 海螺视频协议', endpoint_hint: 'POST {base_url}/video_generation', description: 'MiniMax 海螺异步视频协议' },
-  { code: 'openai_sora_video', modality: 'video', name: 'OpenAI Videos (Sora) 通用视频协议', endpoint_hint: 'POST {base_url}/videos', description: 'OpenAI Sora 及统一 /v1/videos 协议' },
-  { code: 'gemini_veo_video', modality: 'video', name: 'Google Veo 视频协议', endpoint_hint: 'POST {base_url}/models/{model}:predictLongRunning', description: 'Google Veo 异步视频协议' },
-  { code: 'openai_speech', modality: 'tts', execution_mode: 'sync', icon_brand: 'openai', name: 'OpenAI Speech 通用 TTS 协议', endpoint_hint: 'POST {base_url}/audio/speech', description: '通用 /v1/audio/speech 语音合成协议' },
-  { code: 'minimax_tts', modality: 'tts', execution_mode: 'sync', icon_brand: 'minimax', name: 'MiniMax Speech T2A 配音与复刻协议', endpoint_hint: 'POST {base_url}/t2a_v2', description: 'MiniMax Speech-02-HD / 2.8 接口' },
-  { code: 'aliyun_cosyvoice', modality: 'tts', execution_mode: 'sync', icon_brand: 'qwen', name: '阿里百炼 CosyVoice / Qwen-TTS 协议', endpoint_hint: 'POST {base_url}/services/aigc/text2audio/generation', description: '阿里云百炼 CosyVoice 语音合成' },
-  { code: 'volc_openspeech', modality: 'tts', execution_mode: 'sync', icon_brand: 'doubao', name: '字节火山豆包语音合成协议', endpoint_hint: 'POST {base_url}/tts', description: '字节火山语音开放平台接口' },
-  { code: 'elevenlabs_tts', modality: 'tts', execution_mode: 'sync', icon_brand: 'elevenlabs', name: 'ElevenLabs Text-to-Speech 协议', endpoint_hint: 'POST {base_url}/text-to-speech/{voice_id}', description: 'ElevenLabs 影视级多语种配音协议' },
-  { code: 'suno_music', modality: 'music', execution_mode: 'async', icon_brand: 'suno', name: 'Suno 音乐生成异步协议', endpoint_hint: 'POST {base_url}/suno/submit/music', description: 'Suno v4 歌曲与配乐异步生成协议' },
-  { code: 'minimax_music', modality: 'music', execution_mode: 'async', icon_brand: 'minimax', name: 'MiniMax Music 配乐生成协议', endpoint_hint: 'POST {base_url}/music_generation', description: 'MiniMax Music 配乐生成接口' },
-  { code: 'elevenlabs_sfx', modality: 'music', execution_mode: 'async', icon_brand: 'elevenlabs', name: 'ElevenLabs Sound Effects 音效生成协议', endpoint_hint: 'POST {base_url}/sound-generation', description: 'ElevenLabs 影视环境音效生成接口' },
-  { code: 'fal_audio_gen', modality: 'music', execution_mode: 'async', icon_brand: 'stability', name: 'Fal.ai / Stable Audio 通用音频生成协议', endpoint_hint: 'POST {base_url}/fal-ai/stable-audio', description: 'Stable Audio 2.0 通用音频生成接口' },
-  { code: 'openai_transcriptions', modality: 'asr', execution_mode: 'sync', icon_brand: 'openai', name: 'OpenAI Transcriptions 通用语音识别协议', endpoint_hint: 'POST {base_url}/audio/transcriptions', description: '通用 Whisper / SenseVoice 语音转字幕协议' },
-  { code: 'aliyun_paraformer_asr', modality: 'asr', execution_mode: 'async', icon_brand: 'qwen', name: '阿里百炼 SenseVoice / Paraformer 语音识别协议', endpoint_hint: 'POST {base_url}/services/audio/asr/transcription', description: '阿里百炼长音视频语音转写协议' },
-  { code: 'volc_auc_asr', modality: 'asr', execution_mode: 'async', icon_brand: 'doubao', name: '字节火山大模型录音识别协议', endpoint_hint: 'POST {base_url}/auc/bigmodel/submit', description: '字节火山大模型字幕提取协议' },
+  { code: 'openai_chat', script_id: 'openai-chat-text', modality: 'text', execution_mode: 'sync', icon_brand: 'openai', name: 'Chat Completions 协议文本 (openai-chat-text)', endpoint_hint: 'POST /v1/chat/completions', description: '无限画布原生 Chat Completions 协议，兼容 OpenAI / DeepSeek / 火山 / 百炼 / 硅基流动 / New API' },
+  { code: 'openai_responses', script_id: 'openai-text', modality: 'text', execution_mode: 'sync', icon_brand: 'openai', name: 'Responses 协议文本 (openai-text)', endpoint_hint: 'POST /v1/responses', description: '无限画布原生 OpenAI Responses 推理与工具调用协议' },
+  { code: 'anthropic_messages', script_id: 'anthropic-text', modality: 'text', execution_mode: 'sync', icon_brand: 'claude', name: 'Anthropic Messages 协议文本 (anthropic-text)', endpoint_hint: 'POST /v1/messages', description: '无限画布原生 Claude Messages 协议' },
+  { code: 'gemini_generate', script_id: 'gemini-text', modality: 'text', execution_mode: 'sync', icon_brand: 'gemini', name: 'Google Gemini 协议文本 (gemini-text)', endpoint_hint: 'POST /v1beta/models/{model}:streamGenerateContent?alt=sse', description: '无限画布原生 Gemini 文本协议' },
+  { code: 'openai_images', script_id: 'openai-image', modality: 'image', execution_mode: 'sync', icon_brand: 'openai', name: 'OpenAI Images 协议生图/编辑 (openai-image)', endpoint_hint: 'POST /v1/images/generations & /v1/images/edits', description: '无限画布原生 Images 生图与多图编辑协议，兼容 GPT-Image / 豆包 Seedream / Flux / New API' },
+  { code: 'gemini_image', script_id: 'gemini-image', modality: 'image', execution_mode: 'sync', icon_brand: 'gemini', name: 'Google Gemini 协议生图 (gemini-image)', endpoint_hint: 'POST /v1beta/models/{model}:generateContent', description: '无限画布原生 Gemini 生图协议（14 种比例与 512/1K/2K/4K）' },
+  { code: 'grok_image', script_id: 'grok-image', modality: 'image', execution_mode: 'sync', icon_brand: 'grok', name: 'xAI Grok 协议生图 (grok-image)', endpoint_hint: 'POST /v1/images/generations & /v1/images/edits', description: '无限画布原生 xAI Grok JSON 生图协议' },
+  { code: 'openai_chat_image', script_id: 'openai-chat-image', modality: 'image', execution_mode: 'sync', icon_brand: 'openai', name: 'Chat Completions 协议生图 (openai-chat-image)', endpoint_hint: 'POST /v1/chat/completions', description: '无限画布原生聊天生图协议' },
+  { code: 'openai_responses_image', script_id: 'openai-responses-image', modality: 'image', execution_mode: 'sync', icon_brand: 'openai', name: 'Responses 协议生图 (openai-responses-image)', endpoint_hint: 'POST /v1/responses', description: '无限画布原生 Responses image_generation 工具生图协议' },
+  { code: 'volc_seedance', script_id: 'seedance-video', modality: 'video', execution_mode: 'async', icon_brand: 'doubao', name: '火山方舟 Seedance 协议视频 (seedance-video)', endpoint_hint: 'POST /api/v3/contents/generations/tasks', description: '无限画布原生豆包 Seedance 视频协议（首尾帧/多模态参考/音效）' },
+  { code: 'aliyun_wan_video', script_id: 'wan-video', modality: 'video', execution_mode: 'async', icon_brand: 'wan', name: '阿里百炼万相 Wan 协议视频 (wan-video)', endpoint_hint: 'POST /api/v1/services/aigc/{service}/video-synthesis', description: '无限画布原生万相 Wan 视频协议（首尾帧/语音驱动/多参考）' },
+  { code: 'kling_video', script_id: 'kling-video', modality: 'video', execution_mode: 'async', icon_brand: 'kling', name: '快手可灵 Kling 协议视频 (kling-video)', endpoint_hint: 'POST /v1/videos/{text2video|image2video}', description: '无限画布原生可灵 Kling 视频协议' },
+  { code: 'vidu_video', script_id: 'vidu-video', modality: 'video', execution_mode: 'async', icon_brand: 'vidu', name: '生数 Vidu 协议视频 (vidu-video)', endpoint_hint: 'POST /ent/v2/{text2video|img2video|start-end2video|reference2video}', description: '无限画布原生 Vidu 多主体参考视频协议' },
+  { code: 'minimax_hailuo_video', script_id: 'hailuo-video', modality: 'video', execution_mode: 'async', icon_brand: 'hailuo', name: 'MiniMax 海螺协议视频 (hailuo-video)', endpoint_hint: 'POST /v1/video_generation', description: '无限画布原生海螺 Hailuo 视频协议' },
+  { code: 'gemini_veo_video', script_id: 'gemini-video', modality: 'video', execution_mode: 'async', icon_brand: 'gemini', name: 'Google Veo 协议视频 (gemini-video)', endpoint_hint: 'POST /v1beta/models/{model}:predictLongRunning', description: '无限画布原生 Google Veo 视频协议' },
+  { code: 'openai_sora_video', script_id: 'openai-video', modality: 'video', execution_mode: 'async', icon_brand: 'openai', name: 'OpenAI Videos 协议视频 (openai-video)', endpoint_hint: 'POST /v1/videos', description: '无限画布原生 OpenAI Sora 视频协议' },
+  { code: 'openai_multimodal_video', script_id: 'openai-multimodal-video', modality: 'video', execution_mode: 'async', icon_brand: 'openai', name: 'OpenAI Videos 多模态扩展协议 (openai-multimodal-video)', endpoint_hint: 'POST /v1/videos', description: '无限画布原生扩展 /v1/videos 多模态视频协议' },
+  { code: 'grok_video', script_id: 'grok-video-generations', modality: 'video', execution_mode: 'async', icon_brand: 'grok', name: 'xAI Grok 协议视频 (grok-video-generations)', endpoint_hint: 'POST /v1/videos/generations', description: '无限画布原生 xAI Grok 视频协议' },
+  { code: 'grok2api_video', script_id: 'grok2api-video', modality: 'video', execution_mode: 'async', icon_brand: 'grok', name: 'Grok2API 协议视频 (grok2api-video)', endpoint_hint: 'POST /v1/videos/generations', description: '无限画布原生 Grok2API 兼容视频协议' },
+  { code: 'openai_speech', script_id: 'openai-audio', modality: 'tts', execution_mode: 'sync', icon_brand: 'openai', name: 'OpenAI Speech 协议音频 (openai-audio)', endpoint_hint: 'POST /v1/audio/speech', description: '无限画布原生 /v1/audio/speech 语音合成协议' },
+  { code: 'openai_chat_audio', script_id: 'openai-chat-audio', modality: 'music', execution_mode: 'sync', icon_brand: 'openai', name: 'Chat Completions 协议音频 (openai-chat-audio)', endpoint_hint: 'POST /v1/chat/completions', description: '无限画布原生 /v1/chat/completions 音频输出与音乐链接协议' },
+  { code: 'openai_transcriptions', modality: 'asr', execution_mode: 'sync', icon_brand: 'openai', name: 'OpenAI Transcriptions 语音识别协议', endpoint_hint: 'POST /v1/audio/transcriptions', description: '标准 Whisper / SenseVoice /v1/audio/transcriptions 语音转写协议' },
 ];
 
 export function formatPriceSourceLabel(src?: string): { text: string; color: string } {

@@ -2,8 +2,6 @@ package modelgw
 
 import (
 	"context"
-	"errors"
-	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -62,12 +60,6 @@ type ProviderResult struct {
 	CostFactor       decimal.Decimal `json:"cost_factor"`
 	RouteAttempts    []RouteAttempt  `json:"route_attempts,omitempty"`
 	Raw              map[string]any  `json:"raw,omitempty"`
-}
-
-// ModelProvider defines the pluggable protocol adapter interface (Open-Closed Principle).
-type ModelProvider interface {
-	Code() string
-	Execute(ctx context.Context, account ProviderAccount, decryptedKey string, req UnifiedGenRequest) (*ProviderResult, error)
 }
 
 type ProviderAccount struct {
@@ -154,6 +146,7 @@ type ModelCatalogItem struct {
 	ProviderAccountID       string              `json:"provider_account_id"`
 	ProviderCode            string              `json:"provider_code"`
 	Protocol                string              `json:"protocol"`
+	ScriptID                string              `json:"script_id"`
 	UpstreamModelID         string              `json:"upstream_model_id"`
 	MinTierLevel            int                 `json:"min_tier_level"`
 	AllowedPlanCodes        []string            `json:"allowed_plan_codes"`
@@ -195,9 +188,9 @@ type ChatRouteCandidate struct {
 }
 
 type Contract interface {
-	RegisterProvider(p ModelProvider)
 	ListModelsForUser(ctx context.Context, locale string, userTier int, userPlanCode string) ([]ModelCatalogItem, error)
 	ListAllModelsAdmin(ctx context.Context) ([]ModelCatalogItem, error)
+	GetModel(ctx context.Context, modelKey string) (*ModelCatalogItem, bool)
 	UpsertModel(ctx context.Context, item ModelCatalogItem) (ModelCatalogItem, error)
 	DeleteModel(ctx context.Context, modelKey string) error
 	ListProvidersAdmin(ctx context.Context) ([]ProviderAccount, error)
@@ -206,9 +199,8 @@ type Contract interface {
 	ProbeProvider(ctx context.Context, id string) (*ProviderProbeResult, error)
 	EstimateAndAuthorize(ctx context.Context, req UnifiedGenRequest, userTier int, userPlanCode, discountRate string) (*PriceEstimate, error)
 	SettleTokenCharge(ctx context.Context, modelKey, discountRate string, promptTokens, completionTokens int) (*PriceEstimate, error)
-	InvokeProvider(ctx context.Context, req UnifiedGenRequest) (*ProviderResult, error)
-	ResolveChatUpstream(ctx context.Context, modelKey string) (baseURL, plainAPIKey, upstreamModelID string, isLive bool, err error)
-	ResolveChatRoutes(ctx context.Context, modelKey string) ([]ChatRouteCandidate, error)
+	ResolveRoutes(ctx context.Context, modelKey string) ([]ChatRouteCandidate, error)
+	ResolveChannelByID(ctx context.Context, channelID string) (*ChatRouteCandidate, bool)
 	RecordRouteOutcome(channelID string, succeeded bool, latencyMs int)
 	GetPresets(modality string) PresetsCatalog
 	ListPublicBenchmarks(modality string) []PublicModelBenchmark
@@ -226,112 +218,6 @@ func dec(raw string) decimal.Decimal {
 	return d
 }
 
-type declarativeProvider struct {
-	code              string
-	mediaHost         string
-	storage           *storage.Registry
-	allowDemoFallback bool
-}
-
-func (p *declarativeProvider) Code() string { return p.code }
-
-func (p *declarativeProvider) Execute(ctx context.Context, acc ProviderAccount, decryptedKey string, req UnifiedGenRequest) (*ProviderResult, error) {
-	isLiveKey := decryptedKey != "" && decryptedKey != "sk-seed-placeholder-configure-in-admin" && strings.HasPrefix(acc.BaseURL, "http")
-	if isLiveKey {
-		liveRes, liveOK, hardErr := p.tryLiveHTTPInvoke(ctx, acc, decryptedKey, req)
-		if hardErr != nil {
-			return nil, hardErr
-		}
-		if liveOK {
-			return liveRes, nil
-		}
-		if !p.allowDemoFallback {
-			return nil, errors.New("upstream channel returned no media result for protocol " + p.code)
-		}
-	} else if !p.allowDemoFallback {
-		return nil, errors.New("MODEL_CHANNEL_UNCONFIGURED: 官方模型通道「" + acc.Name + "」尚未在运营后台填入真实上游 API Key，本次调用不扣费")
-	}
-
-	taskID := p.code + "_" + uuid.NewString()[:12]
-	ext := "mp4"
-	switch NormalizeModality(req.MediaType) {
-	case "image":
-		ext = "png"
-	case "asr":
-		outText := "已通过哈喽官方云端完成语音识别：" + req.Prompt
-		return &ProviderResult{
-			UpstreamTaskID:   taskID,
-			TextOutput:       outText,
-			PromptTokens:     max(1, utf8.RuneCountInString(strings.TrimSpace(req.Prompt))),
-			CompletionTokens: max(1, utf8.RuneCountInString(outText)),
-			Raw:              map[string]any{"provider": p.code, "status": "succeeded"},
-		}, nil
-	case "music":
-		durSec := req.DurationSec
-		if durSec <= 0 {
-			durSec = 30
-		}
-		durMs := durSec * 1000
-		return &ProviderResult{
-			UpstreamTaskID: taskID,
-			MediaURL:       p.mediaHost + "/demo-asset/sample.mp3?task=" + taskID + "&dur_ms=" + strconv.Itoa(durMs),
-			DurationMs:     durMs,
-			Raw:            map[string]any{"provider": p.code, "modality": "music"},
-		}, nil
-	case "tts":
-		ext = "wav"
-		charCount := max(1, utf8.RuneCountInString(strings.TrimSpace(req.Prompt)))
-		spd := req.Speed
-		if spd < 0.5 || spd > 2.0 {
-			spd = 1.0
-		}
-		durMs := int(math.Max(1500, math.Min(25000, (float64(charCount)/(4.2*spd))*1000)))
-		return &ProviderResult{
-			UpstreamTaskID: taskID,
-			MediaURL:       p.mediaHost + "/demo-asset/sample." + ext + "?task=" + taskID + "&dur_ms=" + strconv.Itoa(durMs),
-			DurationMs:     durMs,
-			Raw:            map[string]any{"provider": p.code, "voice": req.Voice},
-		}, nil
-	case "text":
-		outText := "已通过哈喽官方云端完成处理：" + req.Prompt
-		return &ProviderResult{
-			UpstreamTaskID:   taskID,
-			TextOutput:       outText,
-			PromptTokens:     max(1, utf8.RuneCountInString(strings.TrimSpace(req.Prompt))),
-			CompletionTokens: max(1, utf8.RuneCountInString(outText)),
-			Raw:              map[string]any{"provider": p.code, "status": "succeeded"},
-		}, nil
-	}
-	return &ProviderResult{
-		UpstreamTaskID: taskID,
-		MediaURL:       p.mediaHost + "/demo-asset/sample." + ext + "?task=" + taskID,
-		ThumbnailURL:   p.mediaHost + "/demo-asset/sample.png?task=" + taskID,
-		DurationMs:     max(req.DurationSec, 4) * 1000,
-		Raw:            map[string]any{"provider": p.code, "resolution": req.Resolution},
-	}, nil
-}
-
-func (p *declarativeProvider) tryLiveHTTPInvoke(ctx context.Context, acc ProviderAccount, apiKey string, req UnifiedGenRequest) (*ProviderResult, bool, error) {
-	base := strings.TrimRight(acc.BaseURL, "/")
-
-	switch NormalizeModality(req.MediaType) {
-	case "text":
-		return p.invokeLiveText(ctx, base, apiKey, req)
-	case "image":
-		return p.invokeLiveImage(ctx, base, apiKey, req)
-	case "video":
-		return p.invokeLiveVideo(ctx, base, apiKey, req)
-	case "music":
-		return p.invokeLiveMusic(ctx, base, apiKey, req)
-	case "tts":
-		return p.invokeLiveTTS(ctx, base, apiKey, req)
-	case "asr":
-		return p.invokeLiveASR(ctx, base, apiKey, req)
-	default:
-		return nil, false, nil
-	}
-}
-
 type Service struct {
 	mu                sync.RWMutex
 	db                *gorm.DB
@@ -339,7 +225,6 @@ type Service struct {
 	allowDemoFallback bool
 	vault             *crypto.AESVault
 	mediaHost         string
-	providers         map[string]ModelProvider
 	accounts          map[string]*ProviderAccount
 	models            map[string]*ModelCatalogItem
 	benchmarks        map[string]PublicModelBenchmark
@@ -352,13 +237,6 @@ func (s *Service) SetStorageAndDemoMode(reg *storage.Registry, allowDemoFallback
 	defer s.mu.Unlock()
 	s.storage = reg
 	s.allowDemoFallback = allowDemoFallback
-	for k, prov := range s.providers {
-		if dp, ok := prov.(*declarativeProvider); ok {
-			dp.storage = reg
-			dp.allowDemoFallback = allowDemoFallback
-			s.providers[k] = dp
-		}
-	}
 }
 
 func NewService(vault *crypto.AESVault, publicMediaBase string) *Service {
@@ -366,7 +244,6 @@ func NewService(vault *crypto.AESVault, publicMediaBase string) *Service {
 	s := &Service{
 		vault:      vault,
 		mediaHost:  cleanMedia,
-		providers:  make(map[string]ModelProvider),
 		accounts:   make(map[string]*ProviderAccount),
 		models:     make(map[string]*ModelCatalogItem),
 		benchmarks: make(map[string]PublicModelBenchmark),
@@ -375,22 +252,8 @@ func NewService(vault *crypto.AESVault, publicMediaBase string) *Service {
 	for _, b := range initialPublicBenchmarks() {
 		s.benchmarks[strings.ToLower(b.ModelKey)] = b
 	}
-	for _, p := range BuiltinProtocols {
-		s.RegisterProvider(&declarativeProvider{code: p.Code, mediaHost: cleanMedia})
-	}
-	for _, legacy := range []string{"openai_compat", "flux_image", "volc_seedance", "kling_video", "minimax_tts", "sensevoice_asr"} {
-		if _, exists := s.providers[legacy]; !exists {
-			s.RegisterProvider(&declarativeProvider{code: legacy, mediaHost: cleanMedia})
-		}
-	}
 	s.seedDefaultCatalog()
 	return s
-}
-
-func (s *Service) RegisterProvider(p ModelProvider) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.providers[p.Code()] = p
 }
 
 func splitPlainKeys(raw string) []string {
@@ -491,27 +354,27 @@ func (s *Service) seedDefaultCatalog() {
 		IsActive:        true, AvgLatencyMs: 18500, HealthStatus: "healthy", encryptedAPIKey: encKey,
 	}
 	fluxAcc := &ProviderAccount{
-		ID: uuid.NewString(), Modality: "image", ProviderCode: "flux_image", Protocol: "flux_image",
-		VendorPreset: "image_flux_bfl", Name: "Flux 图像生成通道", BaseURL: "https://api.bfl.ai/v1",
+		ID: uuid.NewString(), Modality: "image", ProviderCode: "openai_images", Protocol: "openai_images",
+		VendorPreset: "image_openai_gpt", Name: "Flux 图像生成通道", BaseURL: "https://api.siliconflow.cn/v1",
 		MaskedAPIKey: "sk-s****dmin", KeyCount: 1, Priority: 10, Weight: 100, QPSLimit: 30, CostFactor: dec("1.00"),
 		SupportedModels: []string{"flux-kontext-pro"},
 		ModelMapping:    map[string]string{},
 		IsActive:        true, AvgLatencyMs: 3100, HealthStatus: "healthy", encryptedAPIKey: encKey,
 	}
 	ttsAcc := &ProviderAccount{
-		ID: uuid.NewString(), Modality: "tts", ProviderCode: "minimax_tts", Protocol: "minimax_tts",
-		VendorPreset: "tts_minimax_speech", Name: "MiniMax Speech 2.8 配音通道", BaseURL: "https://api.minimax.chat/v1",
+		ID: uuid.NewString(), Modality: "tts", ProviderCode: "openai_speech", Protocol: "openai_speech",
+		VendorPreset: "tts_openai_speech", Name: "OpenAI Speech 通用配音通道", BaseURL: "https://api.openai.com/v1",
 		MaskedAPIKey: "sk-s****dmin", KeyCount: 1, Priority: 10, Weight: 100, QPSLimit: 30, CostFactor: dec("1.00"),
 		SupportedModels: []string{"minimax-speech-2.8"},
-		ModelMapping:    map[string]string{"minimax-speech-2.8": "speech-02-hd"},
+		ModelMapping:    map[string]string{"minimax-speech-2.8": "gpt-4o-mini-tts"},
 		IsActive:        true, AvgLatencyMs: 920, HealthStatus: "healthy", encryptedAPIKey: encKey,
 	}
 	musicAcc := &ProviderAccount{
-		ID: uuid.NewString(), Modality: "music", ProviderCode: "suno_music", Protocol: "suno_music",
-		VendorPreset: "music_suno", Name: "Suno v4 配乐与音效通道", BaseURL: "https://api.suno.example.com",
+		ID: uuid.NewString(), Modality: "music", ProviderCode: "openai_chat_audio", Protocol: "openai_chat_audio",
+		VendorPreset: "music_chat_audio", Name: "音频与配乐生成通道", BaseURL: "https://api.openai.com/v1",
 		MaskedAPIKey: "sk-s****dmin", KeyCount: 1, Priority: 10, Weight: 100, QPSLimit: 15, CostFactor: dec("1.00"),
 		SupportedModels: []string{"suno-v4"},
-		ModelMapping:    map[string]string{"suno-v4": "chirp-v4"},
+		ModelMapping:    map[string]string{"suno-v4": "gpt-4o-audio-preview"},
 		IsActive:        true, AvgLatencyMs: 24500, HealthStatus: "healthy", encryptedAPIKey: encKey,
 	}
 	asrAcc := &ProviderAccount{
@@ -723,6 +586,7 @@ func (s *Service) decorateModelLocked(m *ModelCatalogItem, now time.Time) ModelC
 	} else {
 		cp.Protocol = cp.ProviderCode
 	}
+	cp.ScriptID = NativeScriptID(cp.Protocol, cp.MediaType)
 	return cp
 }
 
@@ -1062,15 +926,6 @@ func (s *Service) UpsertProvider(_ context.Context, acc ProviderAccount, plainAP
 	}
 	if acc.ModelMapping == nil {
 		acc.ModelMapping = make(map[string]string)
-	}
-
-	if _, ok := s.providers[acc.ProviderCode]; !ok && acc.ProviderCode != "" {
-		s.providers[acc.ProviderCode] = &declarativeProvider{
-			code:              acc.ProviderCode,
-			mediaHost:         s.mediaHost,
-			storage:           s.storage,
-			allowDemoFallback: s.allowDemoFallback,
-		}
 	}
 
 	cleanModels := make([]string, 0, len(acc.SupportedModels))
@@ -1510,114 +1365,24 @@ func (s *Service) RecordRouteOutcome(channelID string, succeeded bool, latencyMs
 	}
 }
 
-func (s *Service) InvokeProvider(ctx context.Context, req UnifiedGenRequest) (*ProviderResult, error) {
-	now := time.Now().UTC()
+func (s *Service) GetModel(_ context.Context, modelKey string) (*ModelCatalogItem, bool) {
+	cleanKey := strings.TrimPrefix(strings.TrimSpace(modelKey), "models/")
 	s.mu.RLock()
-	item, ok := s.models[req.ModelKey]
-	if !ok {
-		s.mu.RUnlock()
-		return nil, errs.NotFound()
+	defer s.mu.RUnlock()
+	m, ok := s.models[cleanKey]
+	if !ok || m == nil || !m.IsActive {
+		return nil, false
 	}
-	itemCopy := *item
-	candidates := s.selectLoadBalancedAccountsLocked(item, now)
-	accCopies := make([]*ProviderAccount, 0, len(candidates))
-	for _, c := range candidates {
-		accCopies = append(accCopies, c)
-	}
-	s.mu.RUnlock()
-
-	if len(accCopies) == 0 {
-		return nil, errs.NotFound()
-	}
-
-	attempts := make([]RouteAttempt, 0, len(accCopies))
-	var lastErr error
-
-	for _, accPtr := range accCopies {
-		s.mu.RLock()
-		accSnap := *accPtr
-		prov, provOK := s.providers[accSnap.ProviderCode]
-		if !provOK {
-			prov = &declarativeProvider{
-				code:              accSnap.ProviderCode,
-				mediaHost:         s.mediaHost,
-				storage:           s.storage,
-				allowDemoFallback: s.allowDemoFallback,
-			}
-		}
-		s.mu.RUnlock()
-
-		plainKey, kErr := s.nextDecryptedKey(accPtr)
-		if kErr != nil {
-			lastErr = kErr
-			continue
-		}
-
-		upModel := resolveUpstreamModelID(&itemCopy, &accSnap)
-		upstreamReq := req
-		upstreamReq.ModelKey = upModel
-
-		start := time.Now()
-		res, execErr := prov.Execute(ctx, accSnap, plainKey, upstreamReq)
-		lat := max(1, int(time.Since(start).Milliseconds()))
-
-		if execErr == nil && res != nil {
-			s.RecordRouteOutcome(accSnap.ID, true, lat)
-			attempts = append(attempts, RouteAttempt{
-				ChannelID:   accSnap.ID,
-				ChannelName: accSnap.Name,
-				Protocol:    accSnap.ProviderCode,
-				Priority:    accSnap.Priority,
-				Weight:      accSnap.Weight,
-				Status:      "succeeded",
-				LatencyMs:   lat,
-			})
-			cf := accSnap.CostFactor
-			if !cf.IsPositive() {
-				cf = dec("1.00")
-			}
-			res.ChannelID = accSnap.ID
-			res.ChannelName = accSnap.Name
-			res.Protocol = accSnap.ProviderCode
-			res.UpstreamModelID = upModel
-			res.CostFactor = cf
-			res.LatencyMs = lat
-			res.RouteAttempts = attempts
-			return res, nil
-		}
-
-		errMsg := "upstream invoke failed"
-		if execErr != nil {
-			errMsg = execErr.Error()
-			if lastErr == nil || !strings.HasPrefix(errMsg, "MODEL_CHANNEL_UNCONFIGURED:") {
-				lastErr = execErr
-			}
-		}
-		s.RecordRouteOutcome(accSnap.ID, false, lat)
-		attempts = append(attempts, RouteAttempt{
-			ChannelID:   accSnap.ID,
-			ChannelName: accSnap.Name,
-			Protocol:    accSnap.ProviderCode,
-			Priority:    accSnap.Priority,
-			Weight:      accSnap.Weight,
-			Status:      "failed",
-			LatencyMs:   lat,
-			Error:       errMsg,
-		})
-	}
-
-	if lastErr == nil {
-		lastErr = errs.NotFound()
-	}
-	return nil, lastErr
+	cp := s.decorateModelLocked(m, time.Now().UTC())
+	return &cp, true
 }
 
-func (s *Service) ResolveChatRoutes(_ context.Context, modelKey string) ([]ChatRouteCandidate, error) {
+func (s *Service) ResolveRoutes(_ context.Context, modelKey string) ([]ChatRouteCandidate, error) {
 	now := time.Now().UTC()
 	cleanKey := strings.TrimPrefix(strings.TrimSpace(modelKey), "models/")
 	s.mu.RLock()
 	item, ok := s.models[cleanKey]
-	if !ok {
+	if !ok && cleanKey == "" {
 		item = s.models["deepseek-v3-storyboard"]
 	}
 	if item == nil || !item.IsActive {
@@ -1657,13 +1422,33 @@ func (s *Service) ResolveChatRoutes(_ context.Context, modelKey string) ([]ChatR
 	return out, nil
 }
 
-func (s *Service) ResolveChatUpstream(ctx context.Context, modelKey string) (string, string, string, bool, error) {
-	routes, err := s.ResolveChatRoutes(ctx, modelKey)
-	if err != nil || len(routes) == 0 {
-		return "", "", "", false, errs.NotFound()
+func (s *Service) ResolveChannelByID(_ context.Context, channelID string) (*ChatRouteCandidate, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	acc, ok := s.accounts[strings.TrimSpace(channelID)]
+	if !ok || acc == nil {
+		return nil, false
 	}
-	top := routes[0]
-	return top.BaseURL, top.APIKey, top.UpstreamModelID, top.IsLive, nil
+	plainKey, err := s.nextDecryptedKey(acc)
+	if err != nil {
+		return nil, false
+	}
+	isLive := plainKey != "" && plainKey != "sk-seed-placeholder-configure-in-admin" && strings.HasPrefix(acc.BaseURL, "http")
+	cf := acc.CostFactor
+	if !cf.IsPositive() {
+		cf = dec("1.00")
+	}
+	return &ChatRouteCandidate{
+		ChannelID:   acc.ID,
+		ChannelName: acc.Name,
+		Protocol:    acc.ProviderCode,
+		Priority:    acc.Priority,
+		Weight:      acc.Weight,
+		BaseURL:     strings.TrimRight(acc.BaseURL, "/"),
+		APIKey:      plainKey,
+		CostFactor:  cf,
+		IsLive:      isLive,
+	}, true
 }
 
 func (s *Service) GetPresets(modality string) PresetsCatalog {

@@ -27,7 +27,7 @@ test('Main and Renderer connect to vendor/infinite-canvas strictly via ESM impor
   assert.match(rendererBootstrap, /@infinite-canvas\/workbench/);
 });
 
-test('MuseCanvas full feature modules (FFmpeg composition, Replica, Publisher, VoiceClone, Pool, 7 plugins, 16 presets) exist', () => {
+test('MuseCanvas full feature modules (FFmpeg composition, Replica, Publisher, VoiceClone, Pool, 7 plugins, builtin call-scripts) exist', () => {
   const requiredFiles = [
     'src/main/media/FfmpegStudioService.ts',
     'src/main/media/ReplicaService.ts',
@@ -35,9 +35,9 @@ test('MuseCanvas full feature modules (FFmpeg composition, Replica, Publisher, V
     'src/main/studio/VoiceCloneService.ts',
     'src/main/studio/PoolAndBackupService.ts',
     'src/main/studio/mountHaloStudioRoutes.ts',
-    'src/renderer/src/studio/haloModelPresets.ts',
     'src/renderer/src/studio/haloAgentTools.ts',
     'src/renderer/src/studio/HaloStudioPage.tsx',
+    'vendor/infinite-canvas/packages/model-runtime/src/call-scripts/builtin.ts',
     'vendor/infinite-canvas/packages/workbench/public/plugins/index.json',
   ];
   for (const rel of requiredFiles) {

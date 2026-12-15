@@ -1,29 +1,29 @@
-// Package storage implements the unified multi-driver object storage registry (local | cos | oss)
-// using pure Go standard library signatures (zero heavy cloud SDK dependencies):
-//  1. `local` driver is ALWAYS mounted with strict path-traversal guards and HMAC-signed local URLs.
-//  2. `cos` driver implements Tencent Cloud COS `q-sign-algorithm=sha1` signing.
-//  3. `oss` driver implements Alibaba Cloud OSS V1 `HMAC-SHA1` query/URL signing.
+// Package storage implements the unified multi-driver object storage registry (local | cos | oss):
+//  1. `local` driver is always mounted with strict path-traversal guards and HMAC-signed local URLs.
+//  2. `cos` & `oss` drivers share a unified AWS S3 Signature V4 implementation powered by github.com/minio/minio-go/v7
+//     (compatible with Tencent Cloud COS, Alibaba Cloud OSS, Cloudflare R2, MinIO, and AWS S3).
 package storage
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
-	"crypto/sha1"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/halocanvas/halo-canvas/backend/internal/pkg/config"
+	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
 type Driver interface {
@@ -58,10 +58,14 @@ func NewRegistry(appBaseURL string, up config.UploadConfig, cosCfg config.COSCon
 		linkSecret: up.LinkSecret,
 	}
 	if cosCfg.Configured() {
-		reg.drivers["cos"] = newCOSDriver(cosCfg, "")
+		if drv, err := newCOSDriver(cosCfg, ""); err == nil {
+			reg.drivers["cos"] = drv
+		}
 	}
 	if ossCfg.Configured() {
-		reg.drivers["oss"] = newOSSDriver(ossCfg, "")
+		if drv, err := newOSSDriver(ossCfg, ""); err == nil {
+			reg.drivers["oss"] = drv
+		}
 	}
 	def := strings.ToLower(strings.TrimSpace(up.Mode))
 	if _, ok := reg.drivers[def]; !ok {
@@ -91,7 +95,7 @@ func (r *Registry) For(name string) (Driver, error) {
 }
 
 // BuildASCIIObjectKey constructs a collision-free, pure-ASCII object key `{scene}/{yyyyMM}/{phone}/{randHex}.{ext}`
-// so Tencent COS and Alibaba OSS signatures never fail on UTF-8 paths.
+// so cloud object storage signatures never fail on UTF-8 paths.
 func BuildASCIIObjectKey(scene, userPhone, randHex, filename string) string {
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), ".")
 	var safeExt strings.Builder
@@ -255,341 +259,176 @@ func SafeLocalPath(root, key string) (string, error) {
 	return full, nil
 }
 
-// ---------------- 2. Tencent Cloud COS Driver (Stdlib q-sign-algorithm=sha1) ----------------
+// ---------------- 2. Unified S3 V4 Driver (minio-go/v7 for Tencent COS, Alibaba OSS, R2, MinIO, AWS S3) ----------------
 
-type cosDriver struct {
-	secretID        string
-	secretKey       string
-	bucket          string
-	region          string
-	expireSec       int
-	endpointBaseURL string // optional override for testing
-	httpc           *http.Client
+const maxS3PresignTTL = 7 * 24 * time.Hour
+
+type s3Driver struct {
+	name      string
+	bucket    string
+	defaultEx time.Duration
+	client    *minio.Client
 }
 
-func newCOSDriver(cfg config.COSConfig, endpointBaseURL string) *cosDriver {
-	exp := cfg.ExpireSeconds
-	if exp <= 0 {
-		exp = 3600
+func newS3Driver(name, rawEndpoint, accessKey, secretKey, bucket, region string, expireSec int) (*s3Driver, error) {
+	hostPort, useSSL, pathStyle := parseS3Endpoint(rawEndpoint)
+	reg := strings.TrimSpace(region)
+	if reg == "" {
+		reg = "us-east-1"
 	}
-	return &cosDriver{
-		secretID:        cfg.SecretID,
-		secretKey:       cfg.SecretKey,
-		bucket:          cfg.Bucket,
-		region:          cfg.Region,
-		expireSec:       exp,
-		endpointBaseURL: strings.TrimRight(endpointBaseURL, "/"),
-		httpc:           &http.Client{Timeout: 20 * time.Second},
+	lookup := minio.BucketLookupDNS
+	if pathStyle {
+		lookup = minio.BucketLookupPath
 	}
+	cli, err := minio.New(hostPort, &minio.Options{
+		Creds:        credentials.NewStaticV4(accessKey, secretKey, ""),
+		Secure:       useSSL,
+		Region:       reg,
+		BucketLookup: lookup,
+	})
+	if err != nil {
+		return nil, err
+	}
+	defTTL := time.Duration(expireSec) * time.Second
+	if defTTL <= 0 {
+		defTTL = time.Hour
+	}
+	return &s3Driver{
+		name:      name,
+		bucket:    strings.TrimSpace(bucket),
+		defaultEx: defTTL,
+		client:    cli,
+	}, nil
 }
 
-func (d *cosDriver) Name() string { return "cos" }
-
-func (d *cosDriver) host() string {
-	if d.endpointBaseURL != "" {
-		if u, err := url.Parse(d.endpointBaseURL); err == nil && u.Host != "" {
-			return u.Host
-		}
+func newCOSDriver(cfg config.COSConfig, endpointOverride string) (*s3Driver, error) {
+	ep := strings.TrimSpace(endpointOverride)
+	if ep == "" {
+		ep = fmt.Sprintf("https://cos.%s.myqcloud.com", strings.TrimSpace(cfg.Region))
 	}
-	return fmt.Sprintf("%s.cos.%s.myqcloud.com", d.bucket, d.region)
+	return newS3Driver("cos", ep, cfg.SecretID, cfg.SecretKey, cfg.Bucket, cfg.Region, cfg.ExpireSeconds)
 }
 
-func (d *cosDriver) objectURL(key string) *url.URL {
-	cleanPath := "/" + strings.TrimPrefix(key, "/")
-	if d.endpointBaseURL != "" {
-		if u, err := url.Parse(d.endpointBaseURL); err == nil {
-			u.Path = strings.TrimRight(u.Path, "/") + cleanPath
-			return u
-		}
+func newOSSDriver(cfg config.OSSConfig, endpointOverride string) (*s3Driver, error) {
+	ep := strings.TrimSpace(endpointOverride)
+	if ep == "" {
+		ep = strings.TrimSpace(cfg.Endpoint)
 	}
-	return &url.URL{
-		Scheme: "https",
-		Host:   d.host(),
-		Path:   cleanPath,
-	}
+	reg := inferOSSRegion(cfg.Endpoint)
+	return newS3Driver("oss", ep, cfg.AccessKeyID, cfg.AccessKeySecret, cfg.Bucket, reg, cfg.ExpireSeconds)
 }
 
-func (d *cosDriver) SignedGetURL(key string, ttl time.Duration) (string, bool) {
-	if !validObjectKey(key) || d.secretID == "" || d.secretKey == "" {
+func parseS3Endpoint(raw string) (hostPort string, useSSL bool, pathStyle bool) {
+	trimmed := strings.TrimSpace(raw)
+	useSSL = true
+	if strings.HasPrefix(trimmed, "http://") {
+		useSSL = false
+		trimmed = strings.TrimPrefix(trimmed, "http://")
+	} else if strings.HasPrefix(trimmed, "https://") {
+		useSSL = true
+		trimmed = strings.TrimPrefix(trimmed, "https://")
+	}
+	hostPort = strings.TrimRight(trimmed, "/")
+	if idx := strings.IndexByte(hostPort, '/'); idx > 0 {
+		hostPort = hostPort[:idx]
+	}
+	hostOnly := hostPort
+	if h, _, err := net.SplitHostPort(hostPort); err == nil {
+		hostOnly = h
+	}
+	// Use path-style addressing for IP/localhost endpoints (e.g. MinIO or httptest); virtual-hosted for cloud domains.
+	if net.ParseIP(hostOnly) != nil || strings.EqualFold(hostOnly, "localhost") {
+		pathStyle = true
+	}
+	return hostPort, useSSL, pathStyle
+}
+
+func inferOSSRegion(endpoint string) string {
+	h := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(endpoint), "https://"), "http://")
+	if parts := strings.Split(h, "."); len(parts) > 0 && parts[0] != "" {
+		return strings.TrimPrefix(parts[0], "oss-")
+	}
+	return "cn-hangzhou"
+}
+
+func (d *s3Driver) clampTTL(ttl time.Duration) time.Duration {
+	if ttl <= 0 {
+		ttl = d.defaultEx
+	}
+	if ttl > maxS3PresignTTL {
+		return maxS3PresignTTL
+	}
+	return ttl
+}
+
+func (d *s3Driver) Name() string { return d.name }
+
+func (d *s3Driver) Put(key, contentType string, r io.Reader) error {
+	if !validObjectKey(key) {
+		return fmt.Errorf("invalid storage key")
+	}
+	raw, err := io.ReadAll(io.LimitReader(r, 200<<20))
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	_, err = d.client.PutObject(ctx, d.bucket, key, bytes.NewReader(raw), int64(len(raw)), minio.PutObjectOptions{
+		ContentType:          contentType,
+		DisableContentSha256: true,
+	})
+	return err
+}
+
+func (d *s3Driver) Read(key string) ([]byte, error) {
+	if !validObjectKey(key) {
+		return nil, fmt.Errorf("invalid storage key")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	obj, err := d.client.GetObject(ctx, d.bucket, key, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, err
+	}
+	defer obj.Close()
+	return io.ReadAll(io.LimitReader(obj, 200<<20))
+}
+
+func (d *s3Driver) Delete(key string) error {
+	if !validObjectKey(key) {
+		return fmt.Errorf("invalid storage key")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return d.client.RemoveObject(ctx, d.bucket, key, minio.RemoveObjectOptions{})
+}
+
+func (d *s3Driver) SignedGetURL(key string, ttl time.Duration) (string, bool) {
+	if !validObjectKey(key) {
 		return "", false
 	}
-	u := d.objectURL(key)
-	now := time.Now()
-	u.RawQuery = d.signQuery(http.MethodGet, u.EscapedPath(), now, now.Add(ttl)).Encode()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	u, err := d.client.PresignedGetObject(ctx, d.bucket, key, d.clampTTL(ttl), nil)
+	if err != nil || u == nil {
+		return "", false
+	}
 	return u.String(), true
 }
 
-func (d *cosDriver) PresignPut(key, contentType string, ttl time.Duration) (string, map[string]string, bool) {
-	if !validObjectKey(key) || d.secretID == "" || d.secretKey == "" {
+func (d *s3Driver) PresignPut(key, contentType string, ttl time.Duration) (string, map[string]string, bool) {
+	if !validObjectKey(key) {
 		return "", nil, false
 	}
-	u := d.objectURL(key)
-	now := time.Now()
-	u.RawQuery = d.signQuery(http.MethodPut, u.EscapedPath(), now, now.Add(ttl)).Encode()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	u, err := d.client.PresignedPutObject(ctx, d.bucket, key, d.clampTTL(ttl))
+	if err != nil || u == nil {
+		return "", nil, false
+	}
 	headers := map[string]string{}
 	if contentType != "" {
 		headers["Content-Type"] = contentType
 	}
 	return u.String(), headers, true
-}
-
-func (d *cosDriver) Put(key, contentType string, r io.Reader) error {
-	putURL, headers, ok := d.PresignPut(key, contentType, time.Duration(d.expireSec)*time.Second)
-	if !ok {
-		return fmt.Errorf("invalid COS key or credentials")
-	}
-	data, err := io.ReadAll(r)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequest(http.MethodPut, putURL, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := d.httpc.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return fmt.Errorf("COS put failed: %s %s", resp.Status, strings.TrimSpace(string(body)))
-	}
-	return nil
-}
-
-func (d *cosDriver) Read(key string) ([]byte, error) {
-	getURL, ok := d.SignedGetURL(key, time.Duration(d.expireSec)*time.Second)
-	if !ok {
-		return nil, fmt.Errorf("invalid COS key")
-	}
-	resp, err := d.httpc.Get(getURL)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return nil, fmt.Errorf("COS read failed: %s %s", resp.Status, strings.TrimSpace(string(body)))
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, 100<<20))
-}
-
-func (d *cosDriver) Delete(key string) error {
-	if !validObjectKey(key) {
-		return fmt.Errorf("invalid COS key")
-	}
-	u := d.objectURL(key)
-	now := time.Now()
-	u.RawQuery = d.signQuery(http.MethodDelete, u.EscapedPath(), now, now.Add(5*time.Minute)).Encode()
-	req, err := http.NewRequest(http.MethodDelete, u.String(), nil)
-	if err != nil {
-		return err
-	}
-	resp, err := d.httpc.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {
-		return fmt.Errorf("COS delete failed: %s", resp.Status)
-	}
-	return nil
-}
-
-func (d *cosDriver) signQuery(method, escapedPath string, start, end time.Time) url.Values {
-	keyTime := fmt.Sprintf("%d;%d", start.Unix(), end.Unix())
-	signKeyMac := hmac.New(sha1.New, []byte(d.secretKey))
-	_, _ = signKeyMac.Write([]byte(keyTime))
-	signKey := hex.EncodeToString(signKeyMac.Sum(nil))
-
-	headers := map[string]string{"host": d.host()}
-	headerKeys := make([]string, 0, len(headers))
-	for k := range headers {
-		headerKeys = append(headerKeys, k)
-	}
-	sort.Strings(headerKeys)
-
-	var headerList, headerString strings.Builder
-	for i, k := range headerKeys {
-		if i > 0 {
-			headerList.WriteByte(';')
-			headerString.WriteByte('&')
-		}
-		headerList.WriteString(k)
-		headerString.WriteString(k)
-		headerString.WriteByte('=')
-		headerString.WriteString(url.QueryEscape(headers[k]))
-	}
-
-	httpString := fmt.Sprintf("%s\n%s\n\n%s\n", strings.ToLower(method), escapedPath, headerString.String())
-	httpHash := sha1.Sum([]byte(httpString))
-	stringToSign := fmt.Sprintf("sha1\n%s\n%s\n", keyTime, hex.EncodeToString(httpHash[:]))
-
-	sigMac := hmac.New(sha1.New, []byte(signKey))
-	_, _ = sigMac.Write([]byte(stringToSign))
-	signature := hex.EncodeToString(sigMac.Sum(nil))
-
-	q := url.Values{}
-	q.Set("q-sign-algorithm", "sha1")
-	q.Set("q-ak", d.secretID)
-	q.Set("q-sign-time", keyTime)
-	q.Set("q-key-time", keyTime)
-	q.Set("q-header-list", headerList.String())
-	q.Set("q-url-param-list", "")
-	q.Set("q-signature", signature)
-	return q
-}
-
-// ---------------- 3. Alibaba Cloud OSS Driver (Stdlib HMAC-SHA1 V1 Signature) ----------------
-
-type ossDriver struct {
-	accessKeyID     string
-	accessKeySecret string
-	bucket          string
-	endpoint        string
-	expireSec       int
-	endpointBaseURL string // optional override for testing
-	httpc           *http.Client
-}
-
-func newOSSDriver(cfg config.OSSConfig, endpointBaseURL string) *ossDriver {
-	exp := cfg.ExpireSeconds
-	if exp <= 0 {
-		exp = 3600
-	}
-	cleanEp := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(cfg.Endpoint), "https://"), "http://")
-	cleanEp = strings.TrimRight(cleanEp, "/")
-	return &ossDriver{
-		accessKeyID:     cfg.AccessKeyID,
-		accessKeySecret: cfg.AccessKeySecret,
-		bucket:          cfg.Bucket,
-		endpoint:        cleanEp,
-		expireSec:       exp,
-		endpointBaseURL: strings.TrimRight(endpointBaseURL, "/"),
-		httpc:           &http.Client{Timeout: 20 * time.Second},
-	}
-}
-
-func (d *ossDriver) Name() string { return "oss" }
-
-func (d *ossDriver) objectURL(key string) *url.URL {
-	cleanPath := "/" + strings.TrimPrefix(key, "/")
-	if d.endpointBaseURL != "" {
-		if u, err := url.Parse(d.endpointBaseURL); err == nil {
-			u.Path = strings.TrimRight(u.Path, "/") + cleanPath
-			return u
-		}
-	}
-	return &url.URL{
-		Scheme: "https",
-		Host:   fmt.Sprintf("%s.%s", d.bucket, d.endpoint),
-		Path:   cleanPath,
-	}
-}
-
-func (d *ossDriver) signURL(method, key, contentType string, expiresUnix int64) string {
-	cleanKey := strings.TrimPrefix(key, "/")
-	canonicalResource := fmt.Sprintf("/%s/%s", d.bucket, cleanKey)
-	stringToSign := fmt.Sprintf("%s\n\n%s\n%d\n%s", strings.ToUpper(method), contentType, expiresUnix, canonicalResource)
-	mac := hmac.New(sha1.New, []byte(d.accessKeySecret))
-	_, _ = mac.Write([]byte(stringToSign))
-	sig := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-
-	u := d.objectURL(cleanKey)
-	q := url.Values{}
-	q.Set("OSSAccessKeyId", d.accessKeyID)
-	q.Set("Expires", strconv.FormatInt(expiresUnix, 10))
-	q.Set("Signature", sig)
-	u.RawQuery = q.Encode()
-	return u.String()
-}
-
-func (d *ossDriver) SignedGetURL(key string, ttl time.Duration) (string, bool) {
-	if !validObjectKey(key) || d.accessKeyID == "" || d.accessKeySecret == "" {
-		return "", false
-	}
-	exp := time.Now().Add(ttl).Unix()
-	return d.signURL(http.MethodGet, key, "", exp), true
-}
-
-func (d *ossDriver) PresignPut(key, contentType string, ttl time.Duration) (string, map[string]string, bool) {
-	if !validObjectKey(key) || d.accessKeyID == "" || d.accessKeySecret == "" {
-		return "", nil, false
-	}
-	exp := time.Now().Add(ttl).Unix()
-	headers := map[string]string{}
-	if contentType != "" {
-		headers["Content-Type"] = contentType
-	}
-	return d.signURL(http.MethodPut, key, contentType, exp), headers, true
-}
-
-func (d *ossDriver) Put(key, contentType string, r io.Reader) error {
-	putURL, headers, ok := d.PresignPut(key, contentType, time.Duration(d.expireSec)*time.Second)
-	if !ok {
-		return fmt.Errorf("invalid OSS key or credentials")
-	}
-	data, err := io.ReadAll(r)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequest(http.MethodPut, putURL, bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := d.httpc.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return fmt.Errorf("OSS put failed: %s %s", resp.Status, strings.TrimSpace(string(body)))
-	}
-	return nil
-}
-
-func (d *ossDriver) Read(key string) ([]byte, error) {
-	getURL, ok := d.SignedGetURL(key, time.Duration(d.expireSec)*time.Second)
-	if !ok {
-		return nil, fmt.Errorf("invalid OSS key")
-	}
-	resp, err := d.httpc.Get(getURL)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return nil, fmt.Errorf("OSS read failed: %s %s", resp.Status, strings.TrimSpace(string(body)))
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, 100<<20))
-}
-
-func (d *ossDriver) Delete(key string) error {
-	if !validObjectKey(key) {
-		return fmt.Errorf("invalid OSS key")
-	}
-	exp := time.Now().Add(5 * time.Minute).Unix()
-	delURL := d.signURL(http.MethodDelete, key, "", exp)
-	req, err := http.NewRequest(http.MethodDelete, delURL, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := d.httpc.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {
-		return fmt.Errorf("OSS delete failed: %s", resp.Status)
-	}
-	return nil
 }
