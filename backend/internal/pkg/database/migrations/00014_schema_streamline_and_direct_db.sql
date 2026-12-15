@@ -14,47 +14,35 @@ DROP TABLE IF EXISTS device_rebind_logs;
 ALTER TABLE users
     ADD COLUMN IF NOT EXISTS role_code VARCHAR(32) NOT NULL DEFAULT 'user';
 
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'sys_user_roles') THEN
-        UPDATE users u
-        SET role_code = ur.role_code
-        FROM sys_user_roles ur
-        WHERE u.phone = ur.user_phone;
-    END IF;
+UPDATE users u
+SET role_code = ur.role_code
+FROM sys_user_roles ur
+WHERE u.phone = ur.user_phone;
 
-    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'admin_users') THEN
-        INSERT INTO users (phone, password_hash, nickname, preferred_locale, status, role_code, created_at, updated_at)
-        SELECT a.phone,
-               a.password_hash,
-               COALESCE(NULLIF(a.name, ''), '系统管理员'),
-               'zh-CN',
-               CASE WHEN a.is_active THEN 'active' ELSE 'disabled' END,
-               COALESCE(NULLIF(a.role, ''), 'admin'),
-               a.created_at,
-               a.created_at
-        FROM admin_users a
-        ON CONFLICT (phone) DO UPDATE
-        SET role_code     = EXCLUDED.role_code,
-            password_hash = CASE WHEN users.password_hash = '' THEN EXCLUDED.password_hash ELSE users.password_hash END;
-    END IF;
-END $$;
+INSERT INTO users (phone, password_hash, nickname, preferred_locale, status, role_code, created_at, updated_at)
+SELECT a.phone,
+       a.password_hash,
+       COALESCE(NULLIF(a.name, ''), '系统管理员'),
+       'zh-CN',
+       CASE WHEN a.is_active THEN 'active' ELSE 'disabled' END,
+       COALESCE(NULLIF(a.role, ''), 'admin'),
+       a.created_at,
+       a.created_at
+FROM admin_users a
+ON CONFLICT (phone) DO UPDATE
+SET role_code     = CASE WHEN users.role_code <> 'user' THEN users.role_code ELSE EXCLUDED.role_code END,
+    password_hash = CASE WHEN users.password_hash = '' THEN EXCLUDED.password_hash ELSE users.password_hash END;
 
 CREATE INDEX IF NOT EXISTS idx_users_role_code ON users(role_code);
 
 ALTER TABLE sys_roles
     ADD COLUMN IF NOT EXISTS permissions JSONB NOT NULL DEFAULT '[]'::jsonb;
 
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'sys_role_perms') THEN
-        UPDATE sys_roles r
-        SET permissions = COALESCE(
-            (SELECT jsonb_agg(rp.perm_code ORDER BY rp.perm_code) FROM sys_role_perms rp WHERE rp.role_code = r.code),
-            '[]'::jsonb
-        );
-    END IF;
-END $$;
+UPDATE sys_roles r
+SET permissions = COALESCE(
+    (SELECT jsonb_agg(rp.perm_code ORDER BY rp.perm_code) FROM sys_role_perms rp WHERE rp.role_code = r.code),
+    '[]'::jsonb
+);
 
 DROP TABLE IF EXISTS sys_user_roles;
 DROP TABLE IF EXISTS sys_role_perms;
@@ -106,7 +94,7 @@ ALTER TABLE generation_tasks
 
 UPDATE generation_tasks
 SET call_mode      = CASE WHEN id LIKE 'chat_%' OR id LIKE 'call_%' THEN 'sync' ELSE 'async' END,
-    prompt_preview = COALESCE(request_payload->>'prompt', ''),
+    prompt_preview = LEFT(COALESCE(request_payload->>'prompt', ''), 2000),
     media_url      = COALESCE(result_payload->>'media_url', ''),
     aux_lookup_id  = COALESCE(result_payload->'raw'->>'aux_lookup_id', '');
 
