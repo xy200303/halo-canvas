@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const desktopRoot = resolve(import.meta.dirname, '..');
@@ -15,6 +15,9 @@ const pluginNames = [
   'webdav-sync',
   'template',
 ];
+
+// Clean existing output directory first to avoid Windows EPERM on directory rename when generation hash matches
+rmSync(publicPluginsDir, { recursive: true, force: true });
 
 const builtEntries = [];
 

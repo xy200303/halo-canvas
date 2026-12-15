@@ -1,0 +1,122 @@
+name: CI Quality Gates
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-and-cli:
+    name: Backend & Native CLI Gates (Go 1.26)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: |
+            backend/go.sum
+            cli/go.sum
+
+      - name: Backend vet, architecture gates, unit tests & build
+        working-directory: backend
+        run: |
+          go vet ./...
+          go test ./...
+          go build -trimpath -ldflags="-s -w" -o /tmp/halocanvas-server ./cmd/server
+
+      - name: Native halo CLI vet, unit tests & build
+        working-directory: cli
+        run: |
+          go vet ./...
+          go test ./...
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/halo ./cmd/halo
+
+  web-admin:
+    name: Web Admin Console Gates
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund --include=optional || npm install --no-audit --no-fund
+
+      - name: Check i18n parity, lint, typecheck, golden tests & build
+        run: |
+          npm run check:i18n
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build
+
+  desktop-client:
+    name: Desktop Client Gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go (for bundled native halo CLI)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+
+      - name: Setup pnpm 10
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Install desktop workspace dependencies
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Build builtin canvas plugins, check i18n, lint, typecheck, golden tests & bundle
+        working-directory: desktop
+        run: |
+          pnpm run plugins:build
+          pnpm run check:i18n
+          pnpm run lint
+          pnpm run typecheck
+          pnpm test
+          pnpm run cli:build
+          pnpm run build
+
+  docker-image:
+    name: Production Docker Image Build Check
+    runs-on: ubuntu-latest
+    needs: [backend-and-cli, web-admin]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify production multi-stage Dockerfile build
+        run: docker build -f deploy/Dockerfile -t halocanvas-prod-verify:ci .
