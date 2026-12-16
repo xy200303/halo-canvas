@@ -31,7 +31,7 @@ const year = new Date().getFullYear();
 ---
 
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -42,7 +42,7 @@ const year = new Date().getFullYear();
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="alternate icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#060b18" />
+    <meta name="theme-color" content="#0a0a0c" />
     <meta name="format-detection" content="telephone=no" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content={SITE_META.siteName} />
@@ -56,10 +56,10 @@ const year = new Date().getFullYear();
     </script>
     {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
   </head>
-  <body class="flex min-h-dvh flex-col overflow-x-hidden bg-white">
+  <body class="flex min-h-dvh flex-col overflow-x-hidden bg-obsidian text-ink">
     <a
       href="#main"
-      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-ink focus:shadow-lg"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-lg focus:border focus:border-white/15 focus:bg-card focus:px-4 focus:py-2 focus:text-white focus:shadow-xl"
     >
       跳到正文
     </a>
@@ -67,28 +67,26 @@ const year = new Date().getFullYear();
     <header
       data-header
       data-scrolled="false"
-      class="group/header fixed inset-x-0 top-0 z-40 border-b border-transparent transition-colors duration-300 data-[scrolled=true]:border-slate-200/70 data-[scrolled=true]:bg-white/85 data-[scrolled=true]:backdrop-blur-xl"
+      class="fixed inset-x-0 top-0 z-40 border-b border-transparent transition-colors duration-300 data-[scrolled=true]:border-white/[0.08] data-[scrolled=true]:bg-[#0a0a0c]/84 data-[scrolled=true]:backdrop-blur-xl"
     >
       <div class="site-container flex h-16 items-center justify-between gap-4">
         <a href="/" class="flex shrink-0 items-center gap-2.5" aria-label={`${SITE_META.siteName} 首页`}>
-          <img src="/brand/logo.svg" alt="" width="32" height="32" class="size-8 rounded-[9px] ring-1 ring-white/20" />
-          <span class="text-base font-bold tracking-tight text-white transition-colors group-data-[scrolled=true]/header:text-ink">
+          <img src="/brand/logo.svg" alt="" width="30" height="30" class="size-[30px] rounded-[8px] ring-1 ring-white/15" />
+          <span class="text-base font-bold tracking-tight text-white">
             {SITE_META.shortName}
           </span>
-          <span
-            class="hidden border-l border-white/15 pl-2.5 text-[13px] text-slate-400 transition-colors group-data-[scrolled=true]/header:border-slate-200 group-data-[scrolled=true]/header:text-ink-3 sm:inline"
-          >
+          <span class="hidden border-l border-white/12 pl-2.5 text-[13px] text-zinc-400 sm:inline">
             {SITE_META.subtitle}
           </span>
         </a>
 
-        <nav class="hidden items-center gap-1 md:flex" aria-label="主导航">
+        <nav class="hidden items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.025] p-1 md:flex" aria-label="主导航">
           {
             nav.map((item) => (
               <a
                 href={item.href}
                 aria-current={active === item.id ? 'page' : undefined}
-                class="rounded-full px-3.5 py-1.5 text-sm text-slate-300 transition hover:text-white aria-[current=page]:bg-white/10 aria-[current=page]:text-white group-data-[scrolled=true]/header:text-ink-2 group-data-[scrolled=true]/header:hover:text-brand-600 group-data-[scrolled=true]/header:aria-[current=page]:bg-brand-500/10 group-data-[scrolled=true]/header:aria-[current=page]:text-brand-600"
+                class="rounded-full px-3.5 py-1.5 text-sm text-zinc-400 transition hover:text-white aria-[current=page]:bg-white/[0.1] aria-[current=page]:font-medium aria-[current=page]:text-white"
               >
                 {item.label}
               </a>
@@ -101,14 +99,14 @@ const year = new Date().getFullYear();
             href={SITE_META.githubRepoUrl}
             target="_blank"
             rel="noopener"
-            class="hidden items-center gap-1 rounded-full px-3 py-1.5 text-sm text-slate-300 transition hover:text-white group-data-[scrolled=true]/header:text-ink-2 group-data-[scrolled=true]/header:hover:text-brand-600 lg:inline-flex"
+            class="hidden items-center gap-1 rounded-full px-3 py-1.5 text-sm text-zinc-400 transition hover:text-white lg:inline-flex"
           >
             GitHub
             <ArrowUpRight className="size-3.5" />
           </a>
           <a
             href={SITE_META.consoleUrl}
-            class="hidden items-center gap-1 rounded-full px-3 py-1.5 text-sm text-slate-300 transition hover:text-white group-data-[scrolled=true]/header:text-ink-2 group-data-[scrolled=true]/header:hover:text-brand-600 xl:inline-flex"
+            class="hidden items-center gap-1 rounded-full px-3 py-1.5 text-sm text-zinc-400 transition hover:text-white xl:inline-flex"
           >
             {SITE_META.consoleLabel}
             <ArrowUpRight className="size-3.5" />
@@ -120,12 +118,12 @@ const year = new Date().getFullYear();
 
           <details data-mobile-menu class="relative md:hidden">
             <summary
-              class="flex size-10 list-none items-center justify-center rounded-full text-white transition-colors hover:bg-white/10 group-data-[scrolled=true]/header:text-ink group-data-[scrolled=true]/header:hover:bg-surface [&::-webkit-details-marker]:hidden"
+              class="flex size-10 list-none items-center justify-center rounded-full text-zinc-200 transition-colors hover:bg-white/10 [&::-webkit-details-marker]:hidden"
               aria-label="打开导航菜单"
             >
               <Menu className="size-5" />
             </summary>
-            <div class="absolute top-12 right-0 w-60 animate-rise rounded-2xl border border-line bg-white p-2 shadow-2xl shadow-navy-950/20">
+            <div class="studio-card absolute top-12 right-0 w-60 animate-rise rounded-2xl p-2 backdrop-blur-xl">
               {
                 nav.map((item) => (
                   <a
@@ -133,18 +131,26 @@ const year = new Date().getFullYear();
                     aria-current={active === item.id ? 'page' : undefined}
                     class:list={[
                       'block rounded-xl px-3.5 py-3 text-[15px]',
-                      active === item.id ? 'bg-brand-500/10 font-semibold text-brand-600' : 'text-ink',
+                      active === item.id ? 'bg-white/[0.1] font-semibold text-white' : 'text-zinc-300 hover:bg-white/[0.05] hover:text-white',
                     ]}
                   >
                     {item.label}
                   </a>
                 ))
               }
-              <div class="mt-1 border-t border-line pt-1.5">
-                <a href={SITE_META.githubRepoUrl} target="_blank" rel="noopener" class="block rounded-xl px-3.5 py-2.5 text-[15px] text-ink-2">
+              <div class="mt-1 border-t border-white/[0.08] pt-1.5">
+                <a
+                  href={SITE_META.githubRepoUrl}
+                  target="_blank"
+                  rel="noopener"
+                  class="block rounded-xl px-3.5 py-2.5 text-[15px] text-zinc-400 hover:bg-white/[0.05] hover:text-white"
+                >
                   GitHub 仓库
                 </a>
-                <a href={SITE_META.consoleUrl} class="block rounded-xl px-3.5 py-2.5 text-[15px] text-ink-2">
+                <a
+                  href={SITE_META.consoleUrl}
+                  class="block rounded-xl px-3.5 py-2.5 text-[15px] text-zinc-400 hover:bg-white/[0.05] hover:text-white"
+                >
                   {SITE_META.consoleLabel}
                 </a>
               </div>
@@ -155,7 +161,7 @@ const year = new Date().getFullYear();
 
       <div
         data-progress
-        class="absolute inset-x-0 bottom-0 h-0.5 origin-left scale-x-0 bg-gradient-to-r from-sky via-brand-500 to-violet"
+        class="absolute inset-x-0 bottom-0 h-[1.5px] origin-left scale-x-0 bg-gradient-to-r from-white/50 via-brand-400 to-brand-500"
         aria-hidden="true"
       >
       </div>
@@ -165,10 +171,9 @@ const year = new Date().getFullYear();
       <slot />
     </main>
 
-    <footer class="bg-noise relative overflow-hidden bg-navy-950 text-slate-400">
-      <div class="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-brand-500/50 to-transparent" aria-hidden="true"></div>
+    <footer class="bg-noise relative overflow-hidden border-t border-white/[0.08] bg-[#070709] text-zinc-400">
       <div
-        class="pointer-events-none absolute -top-40 left-1/2 h-80 w-[60rem] -translate-x-1/2 rounded-full bg-brand-500/12 blur-[110px]"
+        class="pointer-events-none absolute -top-40 left-1/2 h-72 w-[54rem] -translate-x-1/2 rounded-full bg-brand-500/[0.07] blur-[120px]"
         aria-hidden="true"
       >
       </div>
@@ -176,15 +181,15 @@ const year = new Date().getFullYear();
       <div class="site-container relative grid gap-10 py-16 sm:grid-cols-2 lg:grid-cols-[1.55fr_1fr_1fr_1.15fr]">
         <div>
           <div class="flex items-center gap-3">
-            <img src="/brand/logo.svg" alt="" width="36" height="36" class="size-9 rounded-[10px] ring-1 ring-white/15" />
+            <img src="/brand/logo.svg" alt="" width="34" height="34" class="size-[34px] rounded-[9px] ring-1 ring-white/15" />
             <div>
               <p class="text-base font-semibold text-white">{SITE_META.siteName}</p>
-              <p class="text-xs text-slate-500">v{SITE_META.currentVersion} · Win / macOS / Linux</p>
+              <p class="font-mono text-xs text-zinc-500">v{SITE_META.currentVersion} · Win / macOS / Linux</p>
             </div>
           </div>
-          <p class="mt-4 max-w-xs text-sm leading-7">{SITE_META.tagline}</p>
+          <p class="mt-4 max-w-xs text-sm leading-7 text-zinc-400">{SITE_META.tagline}</p>
           <div class="mt-6 flex flex-wrap items-center gap-3">
-            <a href="/download" class="btn btn-outline-dark h-10 px-5 text-sm">
+            <a href="/download" class="btn btn-outline h-10 px-5 text-sm">
               下载桌面端
               <ArrowRight />
             </a>
@@ -194,10 +199,10 @@ const year = new Date().getFullYear();
         <nav aria-label="产品">
           <p class="text-sm font-semibold text-white">产品与下载</p>
           <ul class="mt-4 space-y-3 text-sm">
-            <li><a href="/features" class="transition-colors hover:text-sky">产品功能详解</a></li>
-            <li><a href="/download" class="transition-colors hover:text-sky">Windows / macOS / Linux 下载</a></li>
-            <li><a href="/download#cli" class="transition-colors hover:text-sky">原生 halo CLI 与 Agent Skill</a></li>
-            <li><a href="/changelog" class="transition-colors hover:text-sky">版本更新记录</a></li>
+            <li><a href="/features" class="transition-colors hover:text-white">产品功能详解</a></li>
+            <li><a href="/download" class="transition-colors hover:text-white">Windows / macOS / Linux 下载</a></li>
+            <li><a href="/download#cli" class="transition-colors hover:text-white">原生 halo CLI 与 Agent Skill</a></li>
+            <li><a href="/changelog" class="transition-colors hover:text-white">版本更新记录</a></li>
           </ul>
         </nav>
 
@@ -205,44 +210,44 @@ const year = new Date().getFullYear();
           <p class="text-sm font-semibold text-white">开发与管理</p>
           <ul class="mt-4 space-y-3 text-sm">
             <li>
-              <a href={SITE_META.githubRepoUrl} target="_blank" rel="noopener" class="transition-colors hover:text-sky">
+              <a href={SITE_META.githubRepoUrl} target="_blank" rel="noopener" class="transition-colors hover:text-white">
                 GitHub 开源与发布仓库
               </a>
             </li>
             <li>
-              <a href={SITE_META.githubReleaseUrl} target="_blank" rel="noopener" class="transition-colors hover:text-sky">
+              <a href={SITE_META.githubReleaseUrl} target="_blank" rel="noopener" class="transition-colors hover:text-white">
                 GitHub Releases (v{SITE_META.currentVersion})
               </a>
             </li>
             <li>
-              <a href={SITE_META.skillFileUrl} target="_blank" rel="noopener" class="transition-colors hover:text-sky">
+              <a href={SITE_META.skillFileUrl} target="_blank" rel="noopener" class="transition-colors hover:text-white">
                 SKILL.md (MCP 智能体技能)
               </a>
             </li>
-            <li><a href={SITE_META.consoleUrl} class="transition-colors hover:text-sky">{SITE_META.consoleLabel}</a></li>
+            <li><a href={SITE_META.consoleUrl} class="transition-colors hover:text-white">{SITE_META.consoleLabel}</a></li>
           </ul>
         </nav>
 
         <div>
           <p class="text-sm font-semibold text-white">协议与支持</p>
           <ul class="mt-4 space-y-3 text-sm">
-            <li><a href="/privacy" class="transition-colors hover:text-sky">隐私与本地数据政策</a></li>
-            <li><a href="/terms" class="transition-colors hover:text-sky">用户服务协议</a></li>
+            <li><a href="/privacy" class="transition-colors hover:text-white">隐私与本地数据政策</a></li>
+            <li><a href="/terms" class="transition-colors hover:text-white">用户服务协议</a></li>
             <li>
               技术支持：
-              <a href={`mailto:${SITE_META.supportEmail}`} class="transition-colors hover:text-sky">
+              <a href={`mailto:${SITE_META.supportEmail}`} class="transition-colors hover:text-white">
                 {SITE_META.supportEmail}
               </a>
             </li>
-            <li class="text-slate-500">{SITE_META.companyName}</li>
+            <li class="text-zinc-500">{SITE_META.companyName}</li>
           </ul>
         </div>
       </div>
 
-      <div class="border-t border-white/10">
-        <div class="site-container flex flex-col gap-2 py-6 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
+      <div class="border-t border-white/[0.06]">
+        <div class="site-container flex flex-col gap-2 py-6 text-xs text-zinc-500 sm:flex-row sm:items-center sm:justify-between">
           <p>© {year} {SITE_META.companyName} · {SITE_META.siteName} All rights reserved.</p>
-          <p class="font-mono text-[11px] text-slate-500">Local Gateway 127.0.0.1:19527 · Streamable HTTP MCP</p>
+          <p class="font-mono text-[11px] text-zinc-500">Local Gateway 127.0.0.1:19527 · Streamable HTTP MCP</p>
         </div>
       </div>
     </footer>

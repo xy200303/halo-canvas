@@ -46,7 +46,7 @@ function mount(canvas: HTMLCanvasElement): void {
     for (const p of points) {
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(134, 178, 255, ${alpha})`;
+      ctx.fillStyle = `rgba(228, 234, 248, ${alpha})`;
       ctx.fill();
     }
   };
@@ -76,7 +76,7 @@ function mount(canvas: HTMLCanvasElement): void {
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
-        ctx.strokeStyle = `rgba(98, 184, 251, ${(1 - d2 / LINK_DISTANCE_SQ) * 0.28})`;
+        ctx.strokeStyle = `rgba(148, 176, 230, ${(1 - d2 / LINK_DISTANCE_SQ) * 0.18})`;
         ctx.lineWidth = 0.7;
         ctx.stroke();
       }

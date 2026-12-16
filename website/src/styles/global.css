@@ -3,46 +3,52 @@
 @import './site.css';
 
 @theme {
-  --color-brand-50: #f2f6ff;
-  --color-brand-100: #e6edff;
-  --color-brand-200: #cfdcfe;
-  --color-brand-300: #abc3fd;
-  --color-brand-400: #7ea4fd;
-  --color-brand-500: #5688fc;
-  --color-brand-600: #3b6cf8;
-  --color-brand-700: #2c56d8;
-  --color-brand-800: #2646ad;
-  --color-brand-900: #223d88;
+  /* Halo Crescent Brand Accents (matched to desktop/resources/logo.svg) */
+  --color-brand-50: #eef5ff;
+  --color-brand-100: #d9e8ff;
+  --color-brand-200: #bcd7ff;
+  --color-brand-300: #8ebdff;
+  --color-brand-400: #6ca5ff;
+  --color-brand-500: #5b9bff;
+  --color-brand-600: #3b76f6;
+  --color-brand-700: #2e6ae6;
+  --color-brand-800: #2352b8;
+  --color-brand-900: #1d4391;
 
-  --color-sky: #62b8fb;
-  --color-violet: #5856f9;
+  /* Node & Wire Semantic Accents (matched to docs/ui-design.md) */
+  --color-sky: #5cc2ff;
+  --color-violet: #a78bfa;
+  --color-emerald: #34d399;
+  --color-amber: #fbbf24;
 
-  --color-navy-50: #f3f6fb;
-  --color-navy-100: #e9eef7;
-  --color-navy-200: #d3dcec;
-  --color-navy-300: #a7b5cf;
-  --color-navy-400: #7385a6;
-  --color-navy-500: #4a5b7c;
-  --color-navy-600: #2d3d5f;
-  --color-navy-700: #1b2a49;
-  --color-navy-800: #121d36;
-  --color-navy-900: #0b1426;
-  --color-navy-950: #060b18;
+  /* HaloCanvas Obsidian Dark Studio Surfaces (matched to HaloAuthGate & Infinite Canvas Dark Mode) */
+  --color-obsidian: #0a0a0c;
+  --color-slab: #0f1014;
+  --color-card: #15161b;
+  --color-card-2: #1b1c23;
+  --color-code: #07080a;
 
-  --color-ink: #0c1a35;
-  --color-ink-2: #3d4a63;
-  --color-ink-3: #64718b;
-  --color-line: #e2e8f0;
-  --color-surface: #f6f8fc;
+  /* Legacy navy aliases mapped to neutral studio obsidian so no blueish mismatch remains */
+  --color-navy-800: #1e2029;
+  --color-navy-900: #131419;
+  --color-navy-950: #0a0a0c;
 
-  --color-ok: #2ba471;
-  --color-warn: #ed7b2f;
-  --color-danger: #d54941;
+  /* Dark-First Typography & Hairlines */
+  --color-ink: #f4f4f6;
+  --color-ink-2: #a1a1aa;
+  --color-ink-3: #71717a;
+  --color-line: rgba(255, 255, 255, 0.08);
+  --color-line-strong: rgba(255, 255, 255, 0.16);
+  --color-surface: #121318;
+
+  --color-ok: #34d399;
+  --color-warn: #fbbf24;
+  --color-danger: #f87171;
 
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-soft: cubic-bezier(0.21, 0.6, 0.35, 1);
 
-  --animate-aurora: aurora 22s ease-in-out infinite;
+  --animate-aurora: aurora 24s ease-in-out infinite;
   --animate-float: float-y 9s ease-in-out infinite;
   --animate-float-rev: float-rev 11s ease-in-out infinite;
   --animate-scroll-hint: scroll-hint 1.8s ease-in-out infinite;
@@ -53,13 +59,10 @@
 @keyframes aurora {
   0%,
   100% {
-    transform: translate(0, 0) scale(1) rotate(0deg);
+    transform: translate(0, 0) scale(1);
   }
-  33% {
-    transform: translate(6%, -8%) scale(1.14) rotate(36deg);
-  }
-  66% {
-    transform: translate(-7%, 6%) scale(0.92) rotate(-28deg);
+  50% {
+    transform: translate(4%, -5%) scale(1.08);
   }
 }
 
@@ -69,7 +72,7 @@
     transform: translateY(0);
   }
   50% {
-    transform: translateY(-12px);
+    transform: translateY(-10px);
   }
 }
 
@@ -79,7 +82,7 @@
     transform: translateY(0);
   }
   50% {
-    transform: translateY(10px);
+    transform: translateY(8px);
   }
 }
 
@@ -150,6 +153,9 @@
 
 @layer base {
   html {
+    color-scheme: dark;
+    background-color: #0a0a0c;
+    color: #f4f4f6;
     font-family:
       'Geist Variable',
       'PingFang SC',
@@ -161,6 +167,11 @@
     scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background: rgba(91, 155, 255, 0.28);
+    color: #ffffff;
   }
 
   code,

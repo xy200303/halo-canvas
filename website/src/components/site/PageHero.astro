@@ -14,9 +14,9 @@ const hasAside = Astro.slots.has('aside');
 const heading = splitTitle(title);
 ---
 
-<section class="bg-noise relative overflow-hidden bg-navy-950 text-white">
+<section class="bg-noise relative overflow-hidden border-b border-white/[0.08] bg-obsidian text-white">
   <Backdrop particles={!compact} />
-  <div class="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-b from-transparent to-navy-950" aria-hidden="true"></div>
+  <div class="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-b from-transparent to-obsidian" aria-hidden="true"></div>
 
   <div
     class:list={[
@@ -28,24 +28,24 @@ const heading = splitTitle(title);
     <div>
       {
         eyebrow && (
-          <p class="enter glass inline-flex items-center gap-2.5 rounded-full px-4 py-1.5 text-xs font-medium tracking-wide text-slate-300">
+          <p class="enter glass inline-flex items-center gap-2.5 rounded-full px-4 py-1.5 text-xs font-medium tracking-wide text-zinc-300">
             <span class="relative flex size-1.5">
-              <span class="absolute inline-flex size-full animate-ping rounded-full bg-sky opacity-75" />
-              <span class="relative inline-flex size-1.5 rounded-full bg-sky" />
+              <span class="absolute inline-flex size-full animate-ping rounded-full bg-brand-400 opacity-75" />
+              <span class="relative inline-flex size-1.5 rounded-full bg-brand-400" />
             </span>
             {eyebrow}
           </p>
         )
       }
       <h1
-        class:list={['enter font-bold tracking-tight', eyebrow && 'mt-6', compact ? 'text-3xl sm:text-4xl' : 'text-4xl leading-tight sm:text-[3.15rem]']}
+        class:list={['enter font-bold tracking-tight text-white', eyebrow && 'mt-6', compact ? 'text-3xl sm:text-4xl' : 'text-4xl leading-tight sm:text-[3.15rem]']}
         style="--delay: 100ms"
       >
         {heading.lead}{heading.accent && <span class="text-gradient">{heading.accent}</span>}
       </h1>
       {
         lead && (
-          <p class="enter mt-5 max-w-2xl text-base leading-8 text-slate-400 sm:text-lg" style="--delay: 200ms">
+          <p class="enter mt-5 max-w-2xl text-base leading-8 text-zinc-400 sm:text-lg" style="--delay: 200ms">
             {lead}
           </p>
         )
@@ -60,5 +60,4 @@ const heading = splitTitle(title);
       )
     }
   </div>
-  <div class="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-brand-500/50 to-transparent" aria-hidden="true"></div>
 </section>

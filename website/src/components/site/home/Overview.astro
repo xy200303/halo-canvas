@@ -6,7 +6,7 @@ import SectionTitle from '../SectionTitle.astro';
 const cardIcons = [Layers, Sparkles, Film, Share2, Mic, KeyRound];
 ---
 
-<section class="site-section bg-white">
+<section class="site-section border-b border-white/[0.08] bg-obsidian">
   <div class="site-container">
     <SectionTitle
       eyebrow="五步成片管线"
@@ -17,7 +17,7 @@ const cardIcons = [Layers, Sparkles, Film, Share2, Mic, KeyRound];
     <div class="relative mt-16">
       <div
         data-reveal="draw-x"
-        class="pointer-events-none absolute top-6 right-[10%] left-[10%] hidden h-px bg-gradient-to-r from-brand-500/20 via-brand-500 to-violet/40 lg:block"
+        class="pointer-events-none absolute top-6 right-[10%] left-[10%] hidden h-px bg-gradient-to-r from-white/10 via-brand-400/60 to-violet/45 lg:block"
         aria-hidden="true"
       >
       </div>
@@ -25,11 +25,11 @@ const cardIcons = [Layers, Sparkles, Film, Share2, Mic, KeyRound];
         {
           WORKFLOW_STEPS.map((step, i) => (
             <li data-reveal style={`--delay: ${i * 90}ms`} class="relative flex flex-col items-start lg:items-center lg:text-center">
-              <span class="flex size-12 items-center justify-center rounded-2xl border border-brand-500/25 bg-white font-mono text-sm font-bold text-brand-600 shadow-sm ring-8 ring-white">
+              <span class="flex size-12 items-center justify-center rounded-2xl border border-white/14 bg-[#15161b] font-mono text-sm font-bold text-brand-300 shadow-lg ring-8 ring-[#0a0a0c]">
                 0{i + 1}
               </span>
-              <h3 class="mt-4 text-base font-semibold text-ink">{step.title}</h3>
-              <p class="mt-2 text-sm leading-6 text-ink-2">{step.desc}</p>
+              <h3 class="mt-4 text-base font-semibold text-white">{step.title}</h3>
+              <p class="mt-2 text-sm leading-6 text-zinc-400">{step.desc}</p>
             </li>
           ))
         }
@@ -38,7 +38,7 @@ const cardIcons = [Layers, Sparkles, Film, Share2, Mic, KeyRound];
   </div>
 </section>
 
-<section class="site-section border-t border-line bg-surface/60">
+<section class="site-section border-b border-white/[0.08] bg-slab">
   <div class="site-container">
     <SectionTitle
       eyebrow="核心能力矩阵"
@@ -55,21 +55,21 @@ const cardIcons = [Layers, Sparkles, Film, Share2, Mic, KeyRound];
               data-reveal
               style={`--delay: ${i * 70}ms`}
               class:list={[
-                'spotlight flex flex-col justify-between rounded-3xl border border-line bg-white p-7 shadow-xs transition duration-300 hover:-translate-y-0.5 hover:border-brand-500/35 hover:shadow-lg',
-                card.featured && 'md:col-span-2 lg:col-span-2 bg-gradient-to-br from-white via-white to-brand-50/60',
+                'studio-card spotlight flex flex-col justify-between rounded-3xl p-7 transition duration-300 hover:-translate-y-0.5 hover:border-white/20',
+                card.featured && 'md:col-span-2 lg:col-span-2 bg-[radial-gradient(640px_circle_at_100%_0%,rgba(91,155,255,0.12),transparent_65%)]',
               ]}
             >
               <div>
-                <div class="flex size-11 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-600">
+                <div class="flex size-11 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-brand-400">
                   <Icon className="size-5" />
                 </div>
-                <h3 class="mt-5 text-xl font-bold tracking-tight text-ink">{card.title}</h3>
-                <p class="mt-3 text-[15px] leading-7 text-ink-2">{card.desc}</p>
+                <h3 class="mt-5 text-xl font-bold tracking-tight text-white">{card.title}</h3>
+                <p class="mt-3 text-[15px] leading-7 text-zinc-400">{card.desc}</p>
               </div>
               {card.tags.length > 0 && (
                 <ul class="mt-6 flex flex-wrap gap-2">
                   {card.tags.map((tag) => (
-                    <li class="rounded-full border border-brand-500/20 bg-brand-500/6 px-3 py-1 text-xs font-medium text-brand-600">
+                    <li class="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs font-medium text-zinc-300">
                       {tag}
                     </li>
                   ))}

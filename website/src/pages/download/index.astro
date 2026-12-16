@@ -40,23 +40,23 @@ const linuxRel = PLATFORM_RELEASES.find((p) => p.platform === 'linux')!;
         <Download />
         <span data-smart-download-label>下载 Windows x64 版 v{SITE_META.currentVersion}</span>
       </a>
-      <a href="#all-platforms" class="btn btn-outline-dark btn-lg">
+      <a href="#all-platforms" class="btn btn-outline btn-lg">
         查看全部系统与校验值
       </a>
     </div>
-    <p data-smart-download-meta class="mt-3 font-mono text-xs text-slate-400">
+    <p data-smart-download-meta class="mt-3 font-mono text-xs text-zinc-500">
       Windows 10/11 x64 · macOS 13+ Apple Silicon · Linux x86_64 AppImage
     </p>
 
-    <div slot="aside" class="glass rounded-3xl p-6 text-left">
+    <div slot="aside" class="studio-card rounded-3xl p-6 text-left">
       <div class="flex items-center gap-3">
-        <img src="/brand/logo.svg" alt="" width="44" height="44" class="size-11 rounded-xl ring-1 ring-white/20" />
+        <img src="/brand/logo.svg" alt="" width="44" height="44" class="size-11 rounded-xl ring-1 ring-white/15" />
         <div>
           <p class="text-base font-bold text-white">HaloCanvas Desktop Suite</p>
-          <p class="font-mono text-xs text-sky">Release v{SITE_META.currentVersion} · 9 项官方构建资产</p>
+          <p class="font-mono text-xs text-brand-300">Release v{SITE_META.currentVersion} · 9 项官方构建资产</p>
         </div>
       </div>
-      <ul class="mt-5 space-y-2.5 text-xs leading-6 text-slate-300">
+      <ul class="mt-5 space-y-2.5 text-xs leading-6 text-zinc-300">
         <li class="flex items-center gap-2">
           <Check className="size-3.5 shrink-0 text-emerald" />
           安装包已内置原生 <code class="font-mono text-white">halo</code> CLI 与单端口 <code class="font-mono text-white">:19527/mcp</code>
@@ -70,12 +70,12 @@ const linuxRel = PLATFORM_RELEASES.find((p) => p.platform === 'linux')!;
           登录即享官方云端多模态直出，会员解锁本地 BYOK 0 抽成
         </li>
       </ul>
-      <div class="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-4 text-xs">
-        <a href={SITE_META.githubReleaseUrl} target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-sky hover:underline">
+      <div class="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] pt-4 text-xs">
+        <a href={SITE_META.githubReleaseUrl} target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-brand-300 hover:text-white hover:underline">
           GitHub Release 发行页
           <ArrowUpRight className="size-3.5" />
         </a>
-        <a href={SITE_META.sha256SumsUrl} target="_blank" rel="noopener" class="font-mono text-slate-400 hover:text-white">
+        <a href={SITE_META.sha256SumsUrl} target="_blank" rel="noopener" class="font-mono text-zinc-400 hover:text-white">
           SHA256SUMS.txt
         </a>
       </div>
@@ -83,7 +83,7 @@ const linuxRel = PLATFORM_RELEASES.find((p) => p.platform === 'linux')!;
   </PageHero>
 
   {/* 三大桌面操作系统下载卡片 */}
-  <section id="all-platforms" class="site-section bg-surface/65">
+  <section id="all-platforms" class="site-section border-b border-white/[0.08] bg-slab">
     <div class="site-container">
       <SectionTitle
         eyebrow="全平台桌面安装包"
@@ -100,28 +100,28 @@ const linuxRel = PLATFORM_RELEASES.find((p) => p.platform === 'linux')!;
               data-default-version={item.version}
               data-default-file={item.fileName}
               data-recommended="false"
-              class="group flex flex-col justify-between rounded-3xl border border-line bg-white p-7 shadow-xs transition duration-300 data-[recommended=true]:border-brand-500 data-[recommended=true]:ring-2 data-[recommended=true]:ring-brand-500/20 hover:shadow-lg"
+              class="studio-card group flex flex-col justify-between rounded-3xl p-7 transition duration-300 hover:border-white/20 data-[recommended=true]:border-brand-500/65 data-[recommended=true]:bg-[radial-gradient(480px_circle_at_50%_0%,rgba(91,155,255,0.14),rgba(21,22,27,0.96)_70%)] data-[recommended=true]:ring-1 data-[recommended=true]:ring-brand-500/35"
             >
               <div>
                 <div class="flex items-center justify-between gap-2">
-                  <span class="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1 font-mono text-xs font-semibold text-ink">
-                    <Cpu className="size-3.5 text-brand-500" />
+                  <span class="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 font-mono text-xs font-semibold text-zinc-200">
+                    <Cpu className="size-3.5 text-brand-400" />
                     <span data-release-version>v{item.version}</span>
                   </span>
                   <span
                     data-os-match-badge
                     hidden
-                    class="rounded-full bg-brand-500/12 px-3 py-1 text-xs font-semibold text-brand-600"
+                    class="rounded-full border border-brand-400/35 bg-brand-500/15 px-3 py-1 text-xs font-semibold text-brand-300"
                   >
                     当前系统推荐
                   </span>
                 </div>
 
-                <h2 class="mt-5 text-2xl font-bold tracking-tight text-ink">{item.label}</h2>
-                <p class="mt-1 text-sm font-medium text-brand-600">{item.archLabel}</p>
-                <p class="mt-1 text-xs text-ink-3">{item.sysReq}</p>
+                <h2 class="mt-5 text-2xl font-bold tracking-tight text-white">{item.label}</h2>
+                <p class="mt-1 text-sm font-medium text-brand-300">{item.archLabel}</p>
+                <p class="mt-1 text-xs text-zinc-500">{item.sysReq}</p>
 
-                <p data-release-note class="mt-4 text-sm leading-6 text-ink-2">
+                <p data-release-note class="mt-4 text-sm leading-6 text-zinc-400">
                   {item.note}
                 </p>
 
@@ -135,7 +135,7 @@ const linuxRel = PLATFORM_RELEASES.find((p) => p.platform === 'linux')!;
                       <Download className="size-4" />
                       下载主安装包
                     </span>
-                    <span class="font-mono text-xs opacity-90">{item.sizeText}</span>
+                    <span class="font-mono text-xs opacity-75">{item.sizeText}</span>
                   </a>
 
                   {item.altDownloadUrl && item.altFileName && (
@@ -144,26 +144,26 @@ const linuxRel = PLATFORM_RELEASES.find((p) => p.platform === 'linux')!;
                       class="btn btn-outline h-10 w-full justify-between px-5 text-xs"
                     >
                       <span>下载免安装 ZIP 压缩包</span>
-                      <span class="font-mono text-ink-3">{item.altSizeText}</span>
+                      <span class="font-mono text-zinc-400">{item.altSizeText}</span>
                     </a>
                   )}
                 </div>
               </div>
 
               {/* 文件名与 SHA-256 校验栏 */}
-              <div class="mt-6 border-t border-line pt-4 text-xs">
-                <div class="flex items-center justify-between gap-2 text-ink-2">
+              <div class="mt-6 border-t border-white/[0.08] pt-4 text-xs">
+                <div class="flex items-center justify-between gap-2 text-zinc-300">
                   <span class="truncate font-mono text-[11px]" title={item.fileName}>{item.fileName}</span>
-                  <span class="shrink-0 text-[11px] text-ink-3">{item.publishedAt}</span>
+                  <span class="shrink-0 font-mono text-[11px] text-zinc-500">{item.publishedAt}</span>
                 </div>
-                <div class="mt-2 flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2">
-                  <span class="truncate font-mono text-[11px] text-ink-3" title={`SHA256: ${item.sha256}`}>
+                <div class="mt-2 flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-code px-3 py-2">
+                  <span class="truncate font-mono text-[11px] text-zinc-400" title={`SHA256: ${item.sha256}`}>
                     SHA256: {item.sha256.slice(0, 16)}…{item.sha256.slice(-8)}
                   </span>
                   <button
                     type="button"
                     data-copy={item.sha256}
-                    class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-line bg-white px-2 py-0.5 text-[11px] font-medium text-ink-2 transition hover:border-brand-500/40 hover:text-brand-600"
+                    class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-white/12 bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-200 transition hover:border-white/30 hover:text-white"
                   >
                     <Copy className="size-3" />
                     <span data-copy-label>复制校验</span>
@@ -178,7 +178,7 @@ const linuxRel = PLATFORM_RELEASES.find((p) => p.platform === 'linux')!;
   </section>
 
   {/* 独立原生 halo CLI 与 Agent Skill 下载专区 */}
-  <section id="cli" class="site-section border-t border-line bg-white">
+  <section id="cli" class="site-section border-b border-white/[0.08] bg-obsidian">
     <div class="site-container">
       <div class="grid items-start gap-10 lg:grid-cols-[1fr_1.15fr]">
         <div>
@@ -191,25 +191,25 @@ const linuxRel = PLATFORM_RELEASES.find((p) => p.platform === 'linux')!;
 
           <div class="mt-7 flex flex-wrap items-center gap-3">
             <a href={SITE_META.skillFileUrl} download="SKILL.md" class="btn btn-outline h-10 px-5 text-sm">
-              <FileCheck2 className="size-4 text-brand-600" />
+              <FileCheck2 className="size-4 text-brand-400" />
               下载官方 SKILL.md
             </a>
             <a href={SITE_META.sha256SumsUrl} target="_blank" rel="noopener" class="btn btn-outline h-10 px-5 text-sm">
-              <ShieldCheck className="size-4 text-brand-600" />
+              <ShieldCheck className="size-4 text-emerald" />
               查看完整 SHA256SUMS.txt
             </a>
           </div>
         </div>
 
-        <div class="rounded-3xl border border-line bg-surface/60 p-6 sm:p-8">
-          <div class="flex items-center justify-between border-b border-line pb-4">
+        <div class="studio-card rounded-3xl p-6 sm:p-8">
+          <div class="flex items-center justify-between border-b border-white/[0.08] pb-4">
             <div class="flex items-center gap-2.5">
-              <span class="flex size-9 items-center justify-center rounded-xl bg-navy-950 text-sky">
+              <span class="flex size-9 items-center justify-center rounded-xl border border-emerald/25 bg-emerald/10 text-emerald">
                 <Terminal className="size-4.5" />
               </span>
               <div>
-                <h3 class="text-base font-bold text-ink">halo 原生命令行工具 v{SITE_META.currentVersion}</h3>
-                <p class="text-xs text-ink-3">Go 1.26 纯标准库编译 · 单文件零外部依赖</p>
+                <h3 class="text-base font-bold text-white">halo 原生命令行工具 v{SITE_META.currentVersion}</h3>
+                <p class="text-xs text-zinc-500">Go 1.26 纯标准库编译 · 单文件零外部依赖</p>
               </div>
             </div>
           </div>
@@ -217,13 +217,15 @@ const linuxRel = PLATFORM_RELEASES.find((p) => p.platform === 'linux')!;
           <ul class="mt-5 space-y-3">
             {
               PLATFORM_RELEASES.map((item) => (
-                <li class="flex flex-col gap-2 rounded-2xl border border-line bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+                <li class="flex flex-col gap-2 rounded-2xl border border-white/[0.07] bg-[#0d0e12] p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div class="min-w-0">
                     <div class="flex items-center gap-2">
-                      <span class="font-mono text-sm font-semibold text-ink">{item.cliFileName}</span>
-                      <span class="rounded-md bg-surface px-2 py-0.5 font-mono text-[11px] text-ink-3">{item.cliSizeText}</span>
+                      <span class="font-mono text-sm font-semibold text-white">{item.cliFileName}</span>
+                      <span class="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-zinc-400">
+                        {item.cliSizeText}
+                      </span>
                     </div>
-                    <p class="mt-1 truncate font-mono text-[11px] text-ink-3" title={item.cliSha256}>
+                    <p class="mt-1 truncate font-mono text-[11px] text-zinc-500" title={item.cliSha256}>
                       SHA256: {item.cliSha256}
                     </p>
                   </div>
@@ -231,14 +233,14 @@ const linuxRel = PLATFORM_RELEASES.find((p) => p.platform === 'linux')!;
                     <button
                       type="button"
                       data-copy={item.cliSha256}
-                      class="inline-flex cursor-pointer items-center gap-1 rounded-full border border-line px-3 py-1.5 text-xs text-ink-2 transition hover:border-brand-500/40 hover:text-brand-600"
+                      class="inline-flex cursor-pointer items-center gap-1 rounded-full border border-white/12 bg-white/[0.04] px-3 py-1.5 text-xs text-zinc-300 transition hover:border-white/28 hover:text-white"
                     >
                       <Copy className="size-3" />
                       <span data-copy-label>SHA256</span>
                     </button>
                     <a
                       href={item.cliDownloadUrl}
-                      class="inline-flex items-center gap-1.5 rounded-full bg-navy-950 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-brand-600"
+                      class="inline-flex items-center gap-1.5 rounded-full bg-[#f4f4f6] px-3.5 py-1.5 text-xs font-semibold text-[#0a0a0c] transition hover:bg-white"
                     >
                       <Download className="size-3.5" />
                       下载
@@ -254,7 +256,7 @@ const linuxRel = PLATFORM_RELEASES.find((p) => p.platform === 'linux')!;
   </section>
 
   {/* 三步安装与首次运行说明 */}
-  <section class="site-section border-t border-line bg-surface/50">
+  <section class="site-section bg-slab">
     <div class="site-container">
       <SectionTitle
         eyebrow="安装与校验指南"
@@ -262,34 +264,35 @@ const linuxRel = PLATFORM_RELEASES.find((p) => p.platform === 'linux')!;
       />
 
       <div class="mt-12 grid gap-6 md:grid-cols-3">
-        <div class="rounded-3xl border border-line bg-white p-6">
-          <div class="flex items-center gap-2.5 text-sm font-bold text-ink">
-            <span class="flex size-7 items-center justify-center rounded-lg bg-brand-500/10 font-mono text-xs text-brand-600">01</span>
+        <div class="studio-card rounded-3xl p-6">
+          <div class="flex items-center gap-2.5 text-sm font-bold text-white">
+            <span class="flex size-7 items-center justify-center rounded-lg border border-brand-500/30 bg-brand-500/12 font-mono text-xs text-brand-300">01</span>
             核对校验并完成安装
           </div>
-          <p class="mt-3 text-sm leading-6 text-ink-2">
-            Windows 双击 <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-xs">.exe</code> 按向导选择安装目录；macOS 将应用拖入 <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-xs">Applications</code>（如遇未公证拦截执行 <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-xs">xattr -cr "/Applications/哈喽画布.app"</code>）；Linux 执行 <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-xs">chmod +x *.AppImage</code> 直接启动。
+          <p class="mt-3 text-sm leading-6 text-zinc-400">
+            Windows 双击 <code class="rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-zinc-200">.exe</code> 按向导选择安装目录；macOS 将应用拖入 <code class="rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-zinc-200">Applications</code>（如遇未公证拦截执行 <code class="rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-zinc-200">xattr -cr "/Applications/哈喽画布.app"</code>）；Linux 执行 <code class="rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-zinc-200">chmod +x *.AppImage</code> 直接启动。
           </p>
         </div>
 
-        <div class="rounded-3xl border border-line bg-white p-6">
-          <div class="flex items-center gap-2.5 text-sm font-bold text-ink">
-            <span class="flex size-7 items-center justify-center rounded-lg bg-brand-500/10 font-mono text-xs text-brand-600">02</span>
+        <div class="studio-card rounded-3xl p-6">
+          <div class="flex items-center gap-2.5 text-sm font-bold text-white">
+            <span class="flex size-7 items-center justify-center rounded-lg border border-brand-500/30 bg-brand-500/12 font-mono text-xs text-brand-300">02</span>
             手机号登录或挂载自有密钥
           </div>
-          <p class="mt-3 text-sm leading-6 text-ink-2">
-            启动后默认进入全屏沉浸工作台（按 <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-xs">F11</code> 可随时切换窗口化）。注册登录即享新客体验算力直连官方六模态网关；会员用户可在模型设置中一键导入 16 款本地 BYOK 预设。
+          <p class="mt-3 text-sm leading-6 text-zinc-400">
+            启动后默认进入全屏沉浸工作台（按 <code class="rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-zinc-200">F11</code> 可随时切换窗口化）。注册登录即享新客体验算力直连官方六模态网关；会员用户可在模型设置中一键导入 16 款本地 BYOK 预设。
           </p>
         </div>
 
-        <div class="rounded-3xl border border-line bg-white p-6">
-          <div class="flex items-center gap-2.5 text-sm font-bold text-ink">
-            <HardDrive className="size-4 text-brand-600" />
-            <span class="font-mono text-xs text-brand-600">03</span>
+        <div class="studio-card rounded-3xl p-6">
+          <div class="flex items-center gap-2.5 text-sm font-bold text-white">
+            <span class="flex size-7 items-center justify-center rounded-lg border border-emerald/30 bg-emerald/12 font-mono text-xs text-emerald">
+              <HardDrive className="size-3.5" />
+            </span>
             连接 Agent MCP（可选）
           </div>
-          <p class="mt-3 text-sm leading-6 text-ink-2">
-            客户端运行期间会自动在本机监听 <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-xs">127.0.0.1:19527/mcp</code>。在终端运行 <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-xs">halo skill install</code>，即可让你的 AI 编程助手直接创建分镜节点、排版画布与合成视频。
+          <p class="mt-3 text-sm leading-6 text-zinc-400">
+            客户端运行期间会自动在本机监听 <code class="rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-zinc-200">127.0.0.1:19527/mcp</code>。在终端运行 <code class="rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-xs text-zinc-200">halo skill install</code>，即可让你的 AI 编程助手直接创建分镜节点、排版画布与合成视频。
           </p>
         </div>
       </div>

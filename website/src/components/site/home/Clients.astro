@@ -7,11 +7,10 @@ import SectionTitle from '../SectionTitle.astro';
 const mcpSnippet = `{"mcpServers":{"halocanvas":{"type":"streamable-http","url":"http://127.0.0.1:19527/mcp"}}}`;
 ---
 
-<section class="site-section bg-noise relative bg-navy-950 text-white">
+<section class="site-section bg-noise relative border-b border-white/[0.08] bg-obsidian text-white">
   <Backdrop soft />
   <div class="site-container relative">
     <SectionTitle
-      dark
       eyebrow="桌面工作站 + 原生 Agent 工具链"
       title="人类在全屏画布里创作，Agent 从单端口直连协同"
       desc="同一个桌面安装包，既提供 38px 无边框沉浸式无限画布，又在本地 127.0.0.1:19527 原生挂载 Streamable HTTP MCP 网关与零依赖 Go 二进制 halo CLI。"
@@ -19,31 +18,31 @@ const mcpSnippet = `{"mcpServers":{"halocanvas":{"type":"streamable-http","url":
 
     <div class="mt-14 grid gap-7 lg:grid-cols-2">
       {/* 左卡：三端桌面工作站 */}
-      <div data-reveal class="glass flex flex-col justify-between rounded-3xl p-7 sm:p-9">
+      <div data-reveal class="studio-card flex flex-col justify-between rounded-3xl p-7 sm:p-9">
         <div>
           <div class="flex items-center justify-between gap-3">
-            <span class="inline-flex items-center gap-2 rounded-full border border-sky/30 bg-sky/10 px-3.5 py-1 text-xs font-medium text-sky">
+            <span class="inline-flex items-center gap-2 rounded-full border border-brand-500/30 bg-brand-500/10 px-3.5 py-1 text-xs font-medium text-brand-300">
               <Monitor className="size-3.5" />
               原生桌面客户端
             </span>
-            <span class="font-mono text-xs text-slate-400">Electron 45 · node:sqlite WAL</span>
+            <span class="font-mono text-xs text-zinc-500">Electron 45 · node:sqlite WAL</span>
           </div>
           <h3 class="mt-5 text-2xl font-bold tracking-tight text-white">Windows · macOS · Linux 全平台覆盖</h3>
-          <p class="mt-3 text-sm leading-7 text-slate-300">
+          <p class="mt-3 text-sm leading-7 text-zinc-400">
             启动默认全屏沉浸，进入画布自动隐藏侧边导航栏。所有高清原片、配音干声与 14 天自动快照保存在本机硬盘，断网也可随时打开工程或校验离线永久会员凭证。
           </p>
 
           <ul class="mt-6 space-y-3">
             {
               PLATFORM_RELEASES.map((rel) => (
-                <li class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm">
+                <li class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/[0.07] bg-[#0d0e12] px-4 py-3 text-sm transition hover:border-white/18">
                   <div>
                     <span class="font-medium text-white">{rel.label}</span>
-                    <span class="ml-2 text-xs text-slate-400">{rel.archLabel}</span>
+                    <span class="ml-2 text-xs text-zinc-500">{rel.archLabel}</span>
                   </div>
                   <a
                     href={rel.downloadUrl}
-                    class="inline-flex items-center gap-1.5 font-mono text-xs text-sky transition hover:text-white"
+                    class="inline-flex items-center gap-1.5 font-mono text-xs text-brand-300 transition hover:text-white"
                   >
                     <Download className="size-3.5" />
                     {rel.sizeText}
@@ -59,49 +58,49 @@ const mcpSnippet = `{"mcpServers":{"halocanvas":{"type":"streamable-http","url":
             前往下载中心
             <ArrowRight />
           </a>
-          <span class="text-xs text-slate-400">均附带 SHA-256 完整性校验值</span>
+          <span class="text-xs text-zinc-500">均附带 SHA-256 完整性校验值</span>
         </div>
       </div>
 
       {/* 右卡：单端口 MCP 与原生 halo CLI */}
-      <div data-reveal style="--delay: 100ms" class="glass flex flex-col justify-between rounded-3xl p-7 sm:p-9">
+      <div data-reveal style="--delay: 100ms" class="studio-card flex flex-col justify-between rounded-3xl p-7 sm:p-9">
         <div>
           <div class="flex items-center justify-between gap-3">
             <span class="inline-flex items-center gap-2 rounded-full border border-emerald/30 bg-emerald/10 px-3.5 py-1 text-xs font-medium text-emerald">
               <Terminal className="size-3.5" />
               Agent-First 工具链
             </span>
-            <span class="font-mono text-xs text-slate-400">Go 1.26 纯标准库零依赖</span>
+            <span class="font-mono text-xs text-zinc-500">Go 1.26 纯标准库零依赖</span>
           </div>
           <h3 class="mt-5 text-2xl font-bold tracking-tight text-white">单端口 :19527 MCP 与 halo 命令行</h3>
-          <p class="mt-3 text-sm leading-7 text-slate-300">
-            无需在电脑上额外配置 Node.js 或 Python 运行时。装好客户端即可在终端调用 <code class="font-mono text-sky">halo</code> 命令，或把本地 MCP 地址接入 Claude Code、Cursor 与 Codex。
+          <p class="mt-3 text-sm leading-7 text-zinc-400">
+            无需在电脑上额外配置 Node.js 或 Python 运行时。装好客户端即可在终端调用 <code class="font-mono text-brand-300">halo</code> 命令，或把本地 MCP 地址接入 Claude Code、Cursor 与 Codex。
           </p>
 
-          <div class="mt-6 rounded-2xl border border-white/10 bg-[#050811] p-4 font-mono text-xs leading-6 text-slate-300">
-            <div class="flex items-center justify-between border-b border-white/10 pb-2.5 text-[11px] text-slate-400">
+          <div class="mt-6 rounded-2xl border border-white/[0.08] bg-code p-4 font-mono text-xs leading-6 text-zinc-300">
+            <div class="flex items-center justify-between border-b border-white/[0.08] pb-2.5 text-[11px] text-zinc-500">
               <span>终端快速体验 & MCP 接入</span>
               <button
                 type="button"
                 data-copy={mcpSnippet}
-                class="inline-flex cursor-pointer items-center gap-1 rounded-md border border-white/12 bg-white/6 px-2 py-0.5 text-[11px] text-slate-200 transition hover:border-sky/50 hover:text-sky"
+                class="inline-flex cursor-pointer items-center gap-1 rounded-md border border-white/12 bg-white/[0.05] px-2 py-0.5 text-[11px] text-zinc-200 transition hover:border-white/30 hover:text-white"
               >
                 <Copy className="size-3" />
                 <span data-copy-label>复制 MCP 配置</span>
               </button>
             </div>
-            <pre class="mt-3 overflow-x-auto text-[12px] leading-6 text-slate-300"><code><span class="text-slate-500"># 1. 自动向本机 AI 编程助手注册画布技能</span>
-<span class="text-sky">$</span> halo skill install
+            <pre class="mt-3 overflow-x-auto text-[12px] leading-6 text-zinc-300"><code><span class="text-zinc-500"># 1. 自动向本机 AI 编程助手注册画布技能</span>
+<span class="text-brand-400">$</span> halo skill install
 
-<span class="text-slate-500"># 2. 查看本地 :19527 网关、钱包与会员状态</span>
-<span class="text-sky">$</span> halo status
+<span class="text-zinc-500"># 2. 查看本地 :19527 网关、钱包与会员状态</span>
+<span class="text-brand-400">$</span> halo status
 
-<span class="text-slate-500"># 3. 创建项目并在无限画布内自动排版节点</span>
-<span class="text-sky">$</span> halo project create --name "悬疑短剧第一集"
-<span class="text-sky">$</span> halo layout tidy --project proj_01</code></pre>
+<span class="text-zinc-500"># 3. 创建项目并在无限画布内自动排版节点</span>
+<span class="text-brand-400">$</span> halo project create --name "悬疑短剧第一集"
+<span class="text-brand-400">$</span> halo layout tidy --project proj_01</code></pre>
           </div>
 
-          <ul class="mt-5 grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
+          <ul class="mt-5 grid gap-2 text-xs text-zinc-400 sm:grid-cols-2">
             <li class="flex items-center gap-1.5">
               <Check className="size-3.5 text-emerald" />
               自动写入 ~/.halocanvas/runtime.json
@@ -114,11 +113,11 @@ const mcpSnippet = `{"mcpServers":{"halocanvas":{"type":"streamable-http","url":
         </div>
 
         <div class="mt-7 flex flex-wrap items-center gap-3">
-          <a href="/download#cli" class="btn btn-outline-dark">
+          <a href="/download#cli" class="btn btn-outline">
             单独下载 halo CLI 与 SKILL.md
             <ArrowRight />
           </a>
-          <a href={SITE_META.githubRepoUrl} target="_blank" rel="noopener" class="text-xs text-slate-400 underline-offset-4 hover:text-sky hover:underline">
+          <a href={SITE_META.githubRepoUrl} target="_blank" rel="noopener" class="text-xs text-zinc-500 underline-offset-4 hover:text-white hover:underline">
             查看源码与契约文档
           </a>
         </div>

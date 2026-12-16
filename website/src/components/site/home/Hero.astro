@@ -14,23 +14,23 @@ const macUrl = PLATFORM_RELEASES.find((p) => p.platform === 'darwin')?.downloadU
 const linuxUrl = PLATFORM_RELEASES.find((p) => p.platform === 'linux')?.downloadUrl ?? '/download';
 ---
 
-<section class="bg-noise relative overflow-hidden bg-navy-950 pt-32 pb-20 text-white sm:pt-40 sm:pb-28">
+<section class="bg-noise relative overflow-hidden border-b border-white/[0.08] bg-obsidian pt-32 pb-20 text-white sm:pt-40 sm:pb-28">
   <Backdrop particles />
-  <div class="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-b from-transparent to-navy-950" aria-hidden="true"></div>
+  <div class="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-b from-transparent to-obsidian" aria-hidden="true"></div>
 
   <div class="site-container relative text-center">
     <a
       href="/changelog"
-      class="enter glass inline-flex items-center gap-2.5 rounded-full px-4 py-1.5 text-xs font-medium tracking-wide text-slate-200 transition hover:border-sky/40 hover:text-white"
+      class="enter glass inline-flex items-center gap-2.5 rounded-full px-4 py-1.5 text-xs font-medium tracking-wide text-zinc-200 transition hover:border-white/25 hover:text-white"
     >
       <span class="relative flex size-1.5">
-        <span class="absolute inline-flex size-full animate-ping rounded-full bg-sky opacity-75"></span>
-        <span class="relative inline-flex size-1.5 rounded-full bg-sky"></span>
+        <span class="absolute inline-flex size-full animate-ping rounded-full bg-brand-400 opacity-75"></span>
+        <span class="relative inline-flex size-1.5 rounded-full bg-brand-400"></span>
       </span>
       {HERO_DATA.badge}
     </a>
 
-    <h1 class="mx-auto mt-7 max-w-4xl text-4xl leading-[1.16] font-bold tracking-tight sm:text-6xl sm:leading-[1.14]">
+    <h1 class="mx-auto mt-7 max-w-4xl text-4xl leading-[1.16] font-bold tracking-tight text-white sm:text-6xl sm:leading-[1.14]">
       {
         leadChars.map((ch, i) => (
           <span class="split-char" style={`--delay: ${80 + i * 28}ms`}>
@@ -51,7 +51,7 @@ const linuxUrl = PLATFORM_RELEASES.find((p) => p.platform === 'linux')?.download
       }
     </h1>
 
-    <p class="enter mx-auto mt-6 max-w-2xl text-base leading-8 text-slate-400 sm:text-lg" style="--delay: 420ms">
+    <p class="enter mx-auto mt-6 max-w-2xl text-base leading-8 text-zinc-400 sm:text-lg" style="--delay: 420ms">
       {HERO_DATA.subtitle}
     </p>
 
@@ -67,21 +67,21 @@ const linuxUrl = PLATFORM_RELEASES.find((p) => p.platform === 'linux')?.download
         <Download />
         <span data-smart-download-label>下载桌面版 v{SITE_META.currentVersion}</span>
       </a>
-      <a href="/download" class="btn btn-outline-dark btn-lg">
+      <a href="/download" class="btn btn-outline btn-lg">
         全部平台与 halo CLI
         <ArrowRight />
       </a>
     </div>
 
-    <p data-smart-download-meta class="enter mt-3 text-xs text-slate-500" style="--delay: 560ms">
+    <p data-smart-download-meta class="enter mt-3 font-mono text-xs text-zinc-500" style="--delay: 560ms">
       支持 Windows 10/11 (x64) · macOS Apple Silicon (DMG/ZIP) · Linux (AppImage)
     </p>
 
-    <ul class="enter mt-7 flex flex-wrap items-center justify-center gap-x-7 gap-y-2 text-xs text-slate-400 sm:text-[13px]" style="--delay: 600ms">
+    <ul class="enter mt-7 flex flex-wrap items-center justify-center gap-x-7 gap-y-2 text-xs text-zinc-400 sm:text-[13px]" style="--delay: 600ms">
       {
         HERO_DATA.highlights.map((item) => (
           <li class="flex items-center gap-1.5">
-            <Check className="size-3.5 text-sky" />
+            <Check className="size-3.5 text-brand-400" />
             {item}
           </li>
         ))
@@ -92,11 +92,11 @@ const linuxUrl = PLATFORM_RELEASES.find((p) => p.platform === 'linux')?.download
       <CanvasStagePreview />
     </div>
 
-    <dl class="mx-auto mt-14 grid max-w-4xl grid-cols-2 gap-6 border-t border-white/10 pt-10 sm:mt-16 sm:grid-cols-4">
+    <dl class="mx-auto mt-14 grid max-w-4xl grid-cols-2 gap-6 border-t border-white/[0.08] pt-10 sm:mt-16 sm:grid-cols-4">
       {
         HERO_DATA.stats.map((stat, i) => (
           <div data-reveal style={`--delay: ${i * 70}ms`}>
-            <dt class="order-2 mt-1.5 text-xs text-slate-400 sm:text-[13px]">{stat.label}</dt>
+            <dt class="order-2 mt-1.5 text-xs text-zinc-500 sm:text-[13px]">{stat.label}</dt>
             <dd data-count={stat.value} class="text-2xl font-bold tracking-tight text-white tabular-nums sm:text-3xl">
               {stat.value}
             </dd>
@@ -105,6 +105,4 @@ const linuxUrl = PLATFORM_RELEASES.find((p) => p.platform === 'linux')?.download
       }
     </dl>
   </div>
-
-  <div class="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-brand-500/50 to-transparent" aria-hidden="true"></div>
 </section>

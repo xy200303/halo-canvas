@@ -1,25 +1,37 @@
 ---
 interface Props {
-  grid?: boolean;
+  dots?: boolean;
   particles?: boolean;
   soft?: boolean;
 }
 
-const { grid = true, particles = false, soft = false } = Astro.props;
+const { dots = true, particles = false, soft = false } = Astro.props;
 ---
 
 <div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-  <div class:list={['aurora-blob -top-[20%] -left-[10%] h-[520px] w-[520px]', soft ? 'bg-brand-500/20' : 'bg-brand-500/35']}></div>
+  {/* Overhead Monochrome & Crescent-Blue Studio Spotlight (matched to HaloCanvas Desktop) */}
   <div
-    class:list={['aurora-blob top-[10%] -right-[8%] h-[460px] w-[460px]', soft ? 'bg-violet/18' : 'bg-violet/30']}
-    style="animation-delay: -7s; animation-duration: 26s"
+    class:list={[
+      'absolute inset-x-0 top-0 mx-auto h-[520px] w-[760px] rounded-full blur-[120px]',
+      soft ? 'bg-white/[0.03]' : 'bg-white/[0.048]',
+    ]}
   >
   </div>
   <div
-    class:list={['aurora-blob bottom-[-25%] left-[30%] h-[420px] w-[420px]', soft ? 'bg-sky/12' : 'bg-sky/20']}
-    style="animation-delay: -14s; animation-duration: 30s"
+    class:list={[
+      'aurora-blob -top-[18%] left-[18%] h-[420px] w-[540px]',
+      soft ? 'bg-brand-500/[0.07]' : 'bg-brand-500/[0.13]',
+    ]}
+  >
+  </div>
+  <div
+    class:list={[
+      'aurora-blob top-[14%] right-[10%] h-[360px] w-[420px]',
+      soft ? 'bg-sky/[0.05]' : 'bg-sky/[0.08]',
+    ]}
+    style="animation-delay: -9s; animation-duration: 28s"
   >
   </div>
 </div>
-{grid && <div class:list={['bg-grid absolute inset-0', soft && 'opacity-60']} aria-hidden="true" />}
-{particles && <canvas data-particles class="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" />}
+{dots && <div class:list={['bg-canvas-dots absolute inset-0', soft && 'opacity-65']} aria-hidden="true" />}
+{particles && <canvas data-particles class="pointer-events-none absolute inset-0 h-full w-full opacity-70" aria-hidden="true" />}

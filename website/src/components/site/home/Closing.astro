@@ -5,7 +5,7 @@ import DownloadCta from '../DownloadCta.astro';
 import SectionTitle from '../SectionTitle.astro';
 ---
 
-<section class="site-section bg-white">
+<section class="site-section border-b border-white/[0.08] bg-slab">
   <div class="site-container max-w-4xl">
     <SectionTitle
       eyebrow="常见问题"
@@ -13,17 +13,17 @@ import SectionTitle from '../SectionTitle.astro';
       desc="关于官方云端与本地 BYOK 的边界、永久授权权益、本地文件存储位置以及安装校验说明。"
     />
 
-    <div class="mt-12 divide-y divide-line rounded-3xl border border-line bg-surface/40 px-6 sm:px-8">
+    <div class="studio-card mt-12 divide-y divide-white/[0.07] rounded-3xl px-6 sm:px-8">
       {
         FAQ_ITEMS.map((item, idx) => (
           <details class="faq-item py-5" open={idx === 0}>
-            <summary class="flex items-center justify-between gap-4 text-left text-base font-semibold text-ink">
+            <summary class="flex items-center justify-between gap-4 text-left text-base font-semibold text-zinc-100 transition hover:text-white">
               <span>{item.q}</span>
-              <span class="faq-icon flex size-7 shrink-0 items-center justify-center rounded-full border border-line bg-white text-ink-2 transition-transform duration-300">
+              <span class="faq-icon flex size-7 shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/[0.04] text-zinc-300 transition-transform duration-300">
                 <Plus className="size-4" />
               </span>
             </summary>
-            <p class="pt-3 pr-8 text-[15px] leading-7 text-ink-2">{item.a}</p>
+            <p class="pt-3 pr-8 text-[15px] leading-7 text-zinc-400">{item.a}</p>
           </details>
         ))
       }

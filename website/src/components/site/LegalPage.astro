@@ -13,9 +13,9 @@ const { title, updatedAt, lead } = Astro.props;
 
 <SiteLayout title={title} description={lead}>
   <PageHero compact eyebrow={`生效与更新日期：${updatedAt}`} title={title} lead={lead} />
-  <section class="py-16 sm:py-24">
+  <section class="bg-obsidian py-16 sm:py-24">
     <div class="site-container max-w-3xl">
-      <article class="prose-doc rounded-3xl border border-line bg-white p-7 shadow-xs sm:p-11">
+      <article class="studio-card prose-doc rounded-3xl p-7 sm:p-11">
         <slot />
       </article>
     </div>

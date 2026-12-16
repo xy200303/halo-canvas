@@ -23,7 +23,10 @@ import { FEATURE_MODULES, SITE_META } from '../shared/site-data';
       </a>
       {
         FEATURE_MODULES.map((m) => (
-          <a href={`#${m.id}`} class="rounded-full border border-white/15 bg-white/5 px-3.5 py-2 text-xs text-slate-300 transition hover:border-sky/50 hover:text-white">
+          <a
+            href={`#${m.id}`}
+            class="rounded-full border border-white/12 bg-white/[0.04] px-3.5 py-2 text-xs text-zinc-300 transition hover:border-white/28 hover:text-white"
+          >
             {m.eyebrow}
           </a>
         ))
@@ -31,27 +34,27 @@ import { FEATURE_MODULES, SITE_META } from '../shared/site-data';
     </div>
   </PageHero>
 
-  <div class="divide-y divide-line">
+  <div class="divide-y divide-white/[0.08]">
     {
       FEATURE_MODULES.map((mod, idx) => {
         const reversed = idx % 2 === 1;
         return (
-          <section id={mod.id} class:list={['site-section', idx % 2 === 1 ? 'bg-surface/65' : 'bg-white']}>
+          <section id={mod.id} class:list={['site-section', idx % 2 === 1 ? 'bg-slab' : 'bg-obsidian']}>
             <div class="site-container grid items-center gap-10 lg:grid-cols-2 lg:gap-16">
               <div data-reveal class:list={[reversed && 'lg:order-2']}>
-                <p class="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.18em] text-brand-500">
-                  <span class="h-px w-6 bg-brand-500/50" />
+                <p class="inline-flex items-center gap-2 font-mono text-xs font-semibold tracking-[0.18em] text-brand-400">
+                  <span class="h-px w-6 bg-brand-400/55" />
                   0{idx + 1} · {mod.eyebrow}
                 </p>
-                <h2 class="mt-4 text-2xl leading-snug font-bold tracking-tight text-ink sm:text-4xl sm:leading-[1.22]">
+                <h2 class="mt-4 text-2xl leading-snug font-bold tracking-tight text-white sm:text-4xl sm:leading-[1.22]">
                   {mod.title}
                 </h2>
-                <p class="mt-4 text-base leading-8 text-ink-2">{mod.desc}</p>
+                <p class="mt-4 text-base leading-8 text-zinc-400">{mod.desc}</p>
 
                 <ul class="mt-6 space-y-3.5">
                   {mod.points.map((pt) => (
-                    <li class="flex items-start gap-2.5 text-[15px] leading-7 text-ink">
-                      <span class="mt-1.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-brand-500/12 text-brand-600">
+                    <li class="flex items-start gap-2.5 text-[15px] leading-7 text-zinc-200">
+                      <span class="mt-1.5 flex size-5 shrink-0 items-center justify-center rounded-full border border-brand-500/30 bg-brand-500/12 text-brand-300">
                         <Check className="size-3.5" />
                       </span>
                       <span>{pt}</span>
@@ -61,17 +64,17 @@ import { FEATURE_MODULES, SITE_META } from '../shared/site-data';
               </div>
 
               <div data-reveal style="--delay: 120ms" class:list={[reversed && 'lg:order-1']}>
-                <div class="bg-noise relative overflow-hidden rounded-3xl border border-navy-800 bg-navy-950 p-6 text-white shadow-xl sm:p-8">
-                  <div class="flex items-center justify-between border-b border-white/10 pb-3.5">
+                <div class="studio-card bg-noise relative overflow-hidden rounded-3xl p-6 text-white sm:p-8">
+                  <div class="flex items-center justify-between border-b border-white/[0.08] pb-3.5">
                     <div class="flex items-center gap-2">
-                      <span class="size-2.5 rounded-full bg-white/20" />
-                      <span class="size-2.5 rounded-full bg-white/20" />
-                      <span class="size-2.5 rounded-full bg-sky/70" />
-                      <span class="ml-1.5 text-xs font-medium text-slate-300">{mod.codeTitle}</span>
+                      <span class="size-2.5 rounded-full bg-white/18" />
+                      <span class="size-2.5 rounded-full bg-white/18" />
+                      <span class="size-2.5 rounded-full bg-brand-400/80" />
+                      <span class="ml-1.5 text-xs font-medium text-zinc-300">{mod.codeTitle}</span>
                     </div>
-                    <span class="font-mono text-[11px] text-sky">HaloCanvas v{SITE_META.currentVersion}</span>
+                    <span class="font-mono text-[11px] text-brand-300">HaloCanvas v{SITE_META.currentVersion}</span>
                   </div>
-                  <pre class="mt-4 overflow-x-auto font-mono text-xs leading-7 text-slate-200 sm:text-[13px]"><code>{mod.codeLines.join('\n')}</code></pre>
+                  <pre class="mt-4 overflow-x-auto rounded-2xl border border-white/[0.06] bg-code p-4 font-mono text-xs leading-7 text-zinc-200 sm:text-[13px]"><code>{mod.codeLines.join('\n')}</code></pre>
                 </div>
               </div>
             </div>
@@ -81,7 +84,7 @@ import { FEATURE_MODULES, SITE_META } from '../shared/site-data';
     }
   </div>
 
-  <section class="py-16">
+  <section class="border-t border-white/[0.08] bg-slab py-14">
     <div class="site-container text-center">
       <a href={SITE_META.githubRepoUrl} target="_blank" rel="noopener" class="btn btn-outline">
         在 GitHub 查看完整架构规范与 OpenAPI 契约

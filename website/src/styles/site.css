@@ -7,8 +7,16 @@
     @apply relative overflow-hidden py-24 sm:py-32;
   }
 
+  .studio-card {
+    background-color: rgba(21, 22, 27, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow:
+      0 1px 0 0 rgba(255, 255, 255, 0.05) inset,
+      0 24px 60px -20px rgba(0, 0, 0, 0.72);
+  }
+
   .btn {
-    @apply inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full px-6 text-[15px] font-medium whitespace-nowrap transition-all duration-300 outline-none focus-visible:ring-[3px] focus-visible:ring-brand-500/50;
+    @apply inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full px-6 text-[15px] font-medium whitespace-nowrap transition-all duration-200 outline-none focus-visible:ring-[3px] focus-visible:ring-brand-500/50;
   }
 
   .btn-lg {
@@ -16,37 +24,46 @@
   }
 
   .btn > svg {
-    @apply size-4 shrink-0 transition-transform duration-300;
+    @apply size-4 shrink-0 transition-transform duration-200;
   }
 
   .btn:hover > svg:last-child {
     @apply translate-x-0.5;
   }
 
+  /* High-contrast Studio White Primary CTA (matches HaloCanvas Desktop Auth & Studio Primary Action) */
   .btn-primary {
-    @apply bg-brand-500 text-white shadow-[0_10px_32px_-10px_rgb(86_136_252/0.8)] hover:bg-brand-600;
+    @apply bg-[#f4f4f6] font-semibold text-[#0a0a0c] shadow-[0_1px_0_rgba(255,255,255,0.6)_inset,0_12px_32px_-10px_rgba(255,255,255,0.25)] hover:bg-white;
   }
 
-  .btn-outline {
-    @apply border border-line bg-white text-ink hover:border-brand-500/40 hover:text-brand-600;
+  .btn-brand {
+    @apply bg-brand-600 font-medium text-white shadow-[0_10px_28px_-10px_rgba(59,118,246,0.65)] hover:bg-brand-500;
   }
 
+  .btn-outline,
   .btn-outline-dark {
-    @apply border border-white/20 text-white hover:border-sky/60 hover:bg-white/5 hover:text-sky;
+    @apply border border-white/14 bg-white/[0.04] text-ink hover:border-white/28 hover:bg-white/[0.08] hover:text-white;
+  }
+
+  /* Authentic 18px Infinite Canvas Radial Dot Stage (matches HaloAuthGate.tsx) */
+  .bg-canvas-dots {
+    background-image: radial-gradient(rgba(250, 250, 249, 0.13) 1px, transparent 1px);
+    background-size: 18px 18px;
+    mask-image: radial-gradient(ellipse 76% 66% at 50% 38%, #000 22%, transparent 88%);
   }
 
   .bg-grid {
     background-image:
-      linear-gradient(rgb(86 136 252 / 0.08) 1px, transparent 1px),
-      linear-gradient(90deg, rgb(86 136 252 / 0.08) 1px, transparent 1px);
+      linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
     background-size: 48px 48px;
-    mask-image: radial-gradient(ellipse 80% 65% at 50% 35%, #000 25%, transparent 78%);
+    mask-image: radial-gradient(ellipse 80% 65% at 50% 35%, #000 20%, transparent 78%);
   }
 
   .bg-dots {
-    background-image: radial-gradient(rgb(86 136 252 / 0.16) 1px, transparent 1px);
-    background-size: 24px 24px;
-    mask-image: radial-gradient(ellipse 70% 60% at 50% 50%, #000 20%, transparent 80%);
+    background-image: radial-gradient(rgba(250, 250, 249, 0.1) 1px, transparent 1px);
+    background-size: 20px 20px;
+    mask-image: radial-gradient(ellipse 74% 62% at 50% 50%, #000 18%, transparent 82%);
   }
 
   .bg-noise::after {
@@ -54,26 +71,27 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
-    opacity: 0.035;
+    opacity: 0.028;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
   .aurora-blob {
     position: absolute;
     border-radius: 9999px;
-    filter: blur(90px);
+    filter: blur(110px);
     will-change: transform;
-    animation: aurora 22s ease-in-out infinite;
+    animation: aurora 24s ease-in-out infinite;
   }
 
   .glass {
-    background: rgb(255 255 255 / 0.05);
-    border: 1px solid rgb(255 255 255 / 0.1);
-    backdrop-filter: blur(14px);
+    background: rgba(21, 22, 27, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.05) inset;
+    backdrop-filter: blur(16px);
   }
 
   .text-gradient {
-    background-image: linear-gradient(110deg, var(--color-sky), var(--color-brand-500) 45%, var(--color-violet));
+    background-image: linear-gradient(110deg, #ffffff 5%, #8ebdff 52%, #5b9bff 100%);
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
@@ -81,21 +99,21 @@
 
   .js [data-reveal] {
     opacity: 0;
-    transform: translateY(22px);
+    transform: translateY(20px);
     transition:
-      opacity 0.7s var(--ease-soft),
-      transform 0.7s var(--ease-soft);
+      opacity 0.65s var(--ease-soft),
+      transform 0.65s var(--ease-soft);
     transition-delay: var(--delay, 0ms);
   }
 
   .js [data-reveal='scale'] {
-    transform: scale(0.96);
+    transform: scale(0.97);
   }
 
   .js [data-reveal='draw-x'],
   .js [data-reveal='draw-y'] {
     opacity: 1;
-    transition: transform 1.5s var(--ease-soft);
+    transition: transform 1.4s var(--ease-soft);
     transition-delay: var(--delay, 0ms);
   }
 
@@ -117,13 +135,13 @@
   .split-char {
     display: inline-block;
     opacity: 0;
-    animation: char-in 0.65s var(--ease-soft) forwards;
+    animation: char-in 0.62s var(--ease-soft) forwards;
     animation-delay: var(--delay, 0ms);
   }
 
   .enter {
     opacity: 0;
-    animation: fade-up 0.75s var(--ease-soft) forwards;
+    animation: fade-up 0.7s var(--ease-soft) forwards;
     animation-delay: var(--delay, 0ms);
   }
 
@@ -138,7 +156,11 @@
     inset: 0;
     z-index: -1;
     border-radius: inherit;
-    background: radial-gradient(420px circle at var(--x, 50%) var(--y, 50%), var(--spot, rgb(86 136 252 / 0.1)), transparent 45%);
+    background: radial-gradient(
+      420px circle at var(--x, 50%) var(--y, 50%),
+      var(--spot, rgba(91, 155, 255, 0.11)),
+      transparent 45%
+    );
     opacity: 0;
     transition: opacity 0.35s;
   }
@@ -173,7 +195,7 @@
   }
 
   .back-to-top {
-    @apply pointer-events-none fixed right-5 bottom-6 z-30 flex size-11 translate-y-3 cursor-pointer items-center justify-center rounded-full border border-line bg-white text-ink opacity-0 shadow-lg shadow-navy-950/10 transition-all duration-300 outline-none hover:border-brand-500/40 hover:text-brand-600 focus-visible:ring-[3px] focus-visible:ring-brand-500/50;
+    @apply pointer-events-none fixed right-5 bottom-6 z-30 flex size-11 translate-y-3 cursor-pointer items-center justify-center rounded-full border border-white/12 bg-[#16171d] text-zinc-200 opacity-0 shadow-xl shadow-black/60 transition-all duration-300 outline-none hover:border-white/28 hover:bg-[#1f2029] hover:text-white focus-visible:ring-[3px] focus-visible:ring-brand-500/50;
   }
 
   .back-to-top[data-show='true'] {
@@ -185,7 +207,23 @@
   }
 
   .prose-doc h2 {
-    @apply mt-10 mb-3 text-lg font-semibold text-ink;
+    @apply mt-10 mb-3 text-lg font-semibold text-white;
+  }
+
+  .prose-doc h2:first-child {
+    @apply mt-0;
+  }
+
+  .prose-doc strong {
+    @apply font-semibold text-zinc-100;
+  }
+
+  .prose-doc code {
+    @apply rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[13px] text-brand-300;
+  }
+
+  .prose-doc a {
+    @apply text-brand-400 underline-offset-4 hover:text-brand-300 hover:underline;
   }
 
   .prose-doc p {

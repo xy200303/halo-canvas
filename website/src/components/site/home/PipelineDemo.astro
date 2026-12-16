@@ -11,7 +11,7 @@ const toneClasses = {
 } as const;
 ---
 
-<section class="site-section bg-surface">
+<section class="site-section border-b border-white/[0.08] bg-slab">
   <div class="bg-dots pointer-events-none absolute inset-0" aria-hidden="true"></div>
   <div class="site-container relative" data-pipeline-demo>
     <SectionTitle
@@ -27,7 +27,7 @@ const toneClasses = {
             type="button"
             data-scene-tab={index}
             aria-pressed={index === 0 ? 'true' : 'false'}
-            class="cursor-pointer rounded-full border border-line bg-white px-5 py-2 text-sm font-medium text-ink-2 transition hover:border-brand-500/40 hover:text-brand-600 aria-pressed:border-brand-500 aria-pressed:bg-brand-500 aria-pressed:text-white aria-pressed:shadow-[0_10px_28px_-10px_rgb(86_136_252/0.8)]"
+            class="cursor-pointer rounded-full border border-white/10 bg-[#15161b] px-5 py-2 text-sm font-medium text-zinc-400 transition hover:border-white/25 hover:text-white aria-pressed:border-white aria-pressed:bg-[#f4f4f6] aria-pressed:font-semibold aria-pressed:text-[#0a0a0c] aria-pressed:shadow-[0_10px_28px_-10px_rgba(255,255,255,0.3)]"
           >
             {scene.tab}
           </button>
@@ -42,51 +42,51 @@ const toneClasses = {
           hidden={index !== 0}
           class="mt-10 grid items-stretch gap-6 lg:grid-cols-[1.08fr_0.92fr]"
         >
-          {/* 左侧：无限画布节点拓扑 */}
-          <div class="rounded-3xl border border-line bg-white p-6 shadow-sm sm:p-8">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-4">
+          {/* 左侧：无限画布节点拓扑（深色节点卡） */}
+          <div class="studio-card rounded-3xl p-6 sm:p-8">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-4">
               <div class="flex items-center gap-2.5">
-                <span class="flex size-9 items-center justify-center rounded-xl bg-brand-500/10 text-brand-600">
+                <span class="flex size-9 items-center justify-center rounded-xl border border-brand-500/25 bg-brand-500/12 text-brand-400">
                   <Layers className="size-4.5" />
                 </span>
                 <div>
-                  <h3 class="text-base font-semibold text-ink">{scene.canvasTitle}</h3>
-                  <p class="text-xs text-ink-3">{scene.canvasSub}</p>
+                  <h3 class="text-base font-semibold text-white">{scene.canvasTitle}</h3>
+                  <p class="text-xs text-zinc-500">{scene.canvasSub}</p>
                 </div>
               </div>
-              <span class="rounded-full bg-surface px-3 py-1 text-xs font-medium text-ink-2">{scene.actor}</span>
+              <span class="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs font-medium text-zinc-300">{scene.actor}</span>
             </div>
 
             <ol class="mt-5 space-y-3.5">
               {scene.leftNodes.map((node) => (
-                <li class="rounded-2xl border border-line/80 bg-surface/65 p-4 transition hover:border-brand-500/35 hover:bg-white">
+                <li class="rounded-2xl border border-white/[0.07] bg-[#0d0e12] p-4 transition hover:border-white/18 hover:bg-[#111218]">
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="flex items-center gap-2">
-                      <span class="font-mono text-xs font-semibold text-ink-3">{node.id}</span>
+                      <span class="font-mono text-xs font-semibold text-zinc-500">{node.id}</span>
                       <span class:list={['rounded-full border px-2.5 py-0.5 text-[11px] font-medium', toneClasses[node.tone]]}>
                         {node.badge}
                       </span>
                     </div>
-                    <span class="font-mono text-xs text-ink-3">{node.metric}</span>
+                    <span class="font-mono text-xs text-zinc-500">{node.metric}</span>
                   </div>
-                  <p class="mt-2 text-[15px] font-semibold text-ink">{node.title}</p>
-                  <p class="mt-1 text-sm leading-6 text-ink-2">{node.detail}</p>
+                  <p class="mt-2 text-[15px] font-semibold text-zinc-100">{node.title}</p>
+                  <p class="mt-1 text-sm leading-6 text-zinc-400">{node.detail}</p>
                 </li>
               ))}
             </ol>
           </div>
 
           {/* 右侧：单端口 :19527 网关与双轨调度日志 */}
-          <div class="bg-noise relative flex flex-col justify-between overflow-hidden rounded-3xl bg-navy-950 p-6 text-white shadow-xl sm:p-8">
+          <div class="bg-noise relative flex flex-col justify-between overflow-hidden rounded-3xl border border-white/[0.08] bg-[#08090c] p-6 text-white shadow-2xl sm:p-8">
             <div>
-              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-4">
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-4">
                 <div class="flex items-center gap-2.5">
-                  <span class="flex size-9 items-center justify-center rounded-xl bg-sky/15 text-sky">
+                  <span class="flex size-9 items-center justify-center rounded-xl border border-sky/25 bg-sky/12 text-sky">
                     <Activity className="size-4.5" />
                   </span>
                   <div>
                     <h3 class="text-base font-semibold text-white">{scene.gatewayTitle}</h3>
-                    <p class="text-xs text-slate-400">{scene.gatewaySub}</p>
+                    <p class="text-xs text-zinc-500">{scene.gatewaySub}</p>
                   </div>
                 </div>
                 <span class="rounded-full border border-emerald/30 bg-emerald/10 px-2.5 py-0.5 font-mono text-[11px] text-emerald">
@@ -96,21 +96,21 @@ const toneClasses = {
 
               <ul class="mt-5 space-y-3.5">
                 {scene.rightEvents.map((ev) => (
-                  <li class="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+                  <li class="rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4">
                     <div class="flex items-center justify-between gap-2 font-mono text-xs">
-                      <span class="truncate text-sky">{ev.route}</span>
-                      <span class="shrink-0 rounded-md bg-white/8 px-2 py-0.5 text-[11px] text-emerald">{ev.status}</span>
+                      <span class="truncate text-brand-300">{ev.route}</span>
+                      <span class="shrink-0 rounded-md bg-emerald/12 px-2 py-0.5 text-[11px] text-emerald">{ev.status}</span>
                     </div>
-                    <p class="mt-2 text-sm leading-6 text-slate-300">{ev.summary}</p>
-                    <p class="mt-1 font-mono text-[11px] text-slate-500">+{ev.time}</p>
+                    <p class="mt-2 text-sm leading-6 text-zinc-300">{ev.summary}</p>
+                    <p class="mt-1 font-mono text-[11px] text-zinc-500">+{ev.time}</p>
                   </li>
                 ))}
               </ul>
             </div>
 
-            <div class="mt-6 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-black/25 px-4 py-3 text-xs text-slate-400">
-              <span>本地原片存储：<code class="font-mono text-slate-200">~/.halocanvas/assets</code></span>
-              <span class="font-mono text-sky">node:sqlite WAL</span>
+            <div class="mt-6 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-[#0e0f13] px-4 py-3 text-xs text-zinc-400">
+              <span>本地原片存储：<code class="font-mono text-zinc-200">~/.halocanvas/assets</code></span>
+              <span class="font-mono text-emerald">node:sqlite WAL</span>
             </div>
           </div>
         </div>
