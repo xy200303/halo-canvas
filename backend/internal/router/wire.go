@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -191,25 +192,40 @@ func BuildEngineWithDB(cfg config.Config, db *gorm.DB) (*gin.Engine, *Container,
 	registerClientRoutes(r, ct)
 	registerGatewayRoutes(r, ct)
 	registerAdminRoutes(r, ct)
-	mountSPADist(r, cfg.SPADistPath)
+	mountStaticSites(r, cfg.SiteDistPath, cfg.SPADistPath)
 
 	return r, ct, nil
 }
 
-func mountSPADist(r *gin.Engine, distDir string) {
-	trimmed := strings.TrimSpace(distDir)
+func resolveStaticDir(raw string) (absDir string, cleanPrefix string, ok bool) {
+	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return
+		return "", "", false
 	}
-	absDist, err := filepath.Abs(trimmed)
+	abs, err := filepath.Abs(trimmed)
 	if err != nil {
-		return
+		return "", "", false
 	}
-	indexFile := filepath.Join(absDist, "index.html")
+	indexFile := filepath.Join(abs, "index.html")
 	if info, statErr := os.Stat(indexFile); statErr != nil || info.IsDir() {
+		return "", "", false
+	}
+	return abs, abs + string(filepath.Separator), true
+}
+
+func mountStaticSites(r *gin.Engine, siteDistDir, spaDistDir string) {
+	absSite, sitePrefix, hasSite := resolveStaticDir(siteDistDir)
+	absSPA, spaPrefix, hasSPA := resolveStaticDir(spaDistDir)
+	if !hasSite && !hasSPA {
 		return
 	}
-	cleanPrefix := absDist + string(filepath.Separator)
+
+	var site404Bytes []byte
+	if hasSite {
+		if b, err := os.ReadFile(filepath.Join(absSite, "404.html")); err == nil {
+			site404Bytes = b
+		}
+	}
 
 	r.NoRoute(func(c *gin.Context) {
 		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
@@ -217,25 +233,97 @@ func mountSPADist(r *gin.Engine, distDir string) {
 			return
 		}
 		reqPath := c.Request.URL.Path
-		if strings.HasPrefix(reqPath, "/api/") || strings.HasPrefix(reqPath, "/gw/") || strings.HasPrefix(reqPath, "/webhooks/") {
+		if strings.HasPrefix(reqPath, "/api/") ||
+			strings.HasPrefix(reqPath, "/admin/api/") ||
+			strings.HasPrefix(reqPath, "/gw/") ||
+			strings.HasPrefix(reqPath, "/webhooks/") {
 			response.Fail(c, errs.NotFound())
 			return
 		}
-		rel := strings.TrimPrefix(filepath.Clean("/"+reqPath), "/")
-		rel = strings.TrimPrefix(rel, `\`)
-		if rel != "" && rel != "." {
-			candidate := filepath.Join(absDist, rel)
-			if strings.HasPrefix(candidate, cleanPrefix) {
-				if st, sErr := os.Stat(candidate); sErr == nil && !st.IsDir() {
-					if strings.HasPrefix(reqPath, "/assets/") {
-						c.Header("Cache-Control", "public, max-age=31536000, immutable")
-					}
-					c.File(candidate)
-					return
+
+		// 1. Operations Admin Console SPA mounted under /console/ (plus legacy /admin & /login convenience redirects)
+		if hasSPA {
+			if reqPath == "/console" || reqPath == "/admin" || reqPath == "/admin/" {
+				c.Redirect(http.StatusFound, "/console/")
+				return
+			}
+			if reqPath == "/login" {
+				target := "/console/login"
+				if rawQ := c.Request.URL.RawQuery; rawQ != "" {
+					target += "?" + rawQ
 				}
+				c.Redirect(http.StatusFound, target)
+				return
+			}
+			if strings.HasPrefix(reqPath, "/console/") {
+				sub := strings.TrimPrefix(reqPath, "/console/")
+				cleanSub := strings.TrimPrefix(path.Clean("/"+sub), "/")
+				if cleanSub != "" && cleanSub != "." {
+					candidate := filepath.Join(absSPA, filepath.FromSlash(cleanSub))
+					if strings.HasPrefix(candidate, spaPrefix) {
+						if st, sErr := os.Stat(candidate); sErr == nil && !st.IsDir() {
+							if strings.HasPrefix(cleanSub, "assets/") {
+								c.Header("Cache-Control", "public, max-age=31536000, immutable")
+							}
+							c.File(candidate)
+							return
+						}
+					}
+				}
+				c.Header("Cache-Control", "no-cache")
+				c.File(filepath.Join(absSPA, "index.html"))
+				return
+			}
+			if !hasSite && reqPath == "/" {
+				c.Redirect(http.StatusFound, "/console/")
+				return
 			}
 		}
-		c.Header("Cache-Control", "no-cache")
-		c.File(indexFile)
+
+		// 2. Astro Official Website static build mounted at /
+		if hasSite {
+			if reqPath == "/" {
+				c.Header("Cache-Control", "no-cache")
+				c.File(filepath.Join(absSite, "index.html"))
+				return
+			}
+			cleanRel := strings.TrimPrefix(path.Clean("/"+reqPath), "/")
+			if cleanRel != "" && cleanRel != "." {
+				fsRel := filepath.FromSlash(cleanRel)
+				exactCandidate := filepath.Join(absSite, fsRel)
+				if strings.HasPrefix(exactCandidate, sitePrefix) {
+					if st, sErr := os.Stat(exactCandidate); sErr == nil && !st.IsDir() {
+						if strings.HasPrefix(cleanRel, "_astro/") {
+							c.Header("Cache-Control", "public, max-age=31536000, immutable")
+						}
+						c.File(exactCandidate)
+						return
+					}
+					dirIndex := filepath.Join(exactCandidate, "index.html")
+					if strings.HasPrefix(dirIndex, sitePrefix) {
+						if st, sErr := os.Stat(dirIndex); sErr == nil && !st.IsDir() {
+							c.Header("Cache-Control", "no-cache")
+							c.File(dirIndex)
+							return
+						}
+					}
+					htmlCandidate := exactCandidate + ".html"
+					if strings.HasPrefix(htmlCandidate, sitePrefix) {
+						if st, sErr := os.Stat(htmlCandidate); sErr == nil && !st.IsDir() {
+							c.Header("Cache-Control", "no-cache")
+							c.File(htmlCandidate)
+							return
+						}
+					}
+				}
+			}
+			if len(site404Bytes) > 0 {
+				c.Header("Cache-Control", "no-cache")
+				c.Data(http.StatusNotFound, "text/html; charset=utf-8", site404Bytes)
+				return
+			}
+		}
+
+		response.Fail(c, errs.NotFound())
 	})
 }

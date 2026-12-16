@@ -174,6 +174,7 @@ type Config struct {
 	AppEnv                string
 	HTTPAddr              string
 	AppBaseURL            string
+	SiteDistPath          string
 	SPADistPath           string
 	DatabaseDSN           string
 	RedisAddr             string
@@ -320,6 +321,7 @@ func LoadFromEnv() (*Config, error) {
 		AppEnv:                appEnv,
 		HTTPAddr:              getEnv("HTTP_ADDR", ":8080"),
 		AppBaseURL:            appBaseURL,
+		SiteDistPath:          strings.TrimSpace(os.Getenv("SITE_DIST_PATH")),
 		SPADistPath:           strings.TrimSpace(os.Getenv("SPA_DIST_PATH")),
 		DatabaseDSN:           getEnv("DATABASE_DSN", os.Getenv("POSTGRES_DSN")),
 		RedisAddr:             strings.TrimSpace(os.Getenv("REDIS_ADDR")),

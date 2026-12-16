@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-label="HaloCanvas — 哈喽画布 AI 多媒体无限画布工作站">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#060B18"/>
+      <stop offset="52%" stop-color="#0D162B"/>
+      <stop offset="100%" stop-color="#060A14"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="0.22" cy="0.48" r="0.45">
+      <stop offset="0%" stop-color="#5688FC" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#5688FC" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowSky" cx="0.86" cy="0.22" r="0.42">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tileBg" x1="116" y1="78" x2="264" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#192133"/>
+      <stop offset="100%" stop-color="#0C101B"/>
+    </linearGradient>
+    <linearGradient id="crescent" x1="140" y1="104" x2="242" y2="212" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#68A4FF"/>
+      <stop offset="100%" stop-color="#2E6AE6"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="205" y1="128" x2="205" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E2ECFF"/>
+    </linearGradient>
+    <linearGradient id="wireA" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0"/>
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#5688FC" stop-opacity="0.85"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#94A3B8" fill-opacity="0.16"/>
+    </pattern>
+  </defs>
+
+  <!-- Outer Rounded Slate Canvas -->
+  <rect width="1280" height="320" rx="22" fill="url(#bg)"/>
+  <rect width="1280" height="320" rx="22" fill="url(#dots)"/>
+  <rect width="1280" height="320" rx="22" fill="url(#glowBlue)"/>
+  <rect width="1280" height="320" rx="22" fill="url(#glowSky)"/>
+  <rect x="1" y="1" width="1278" height="318" rx="21" fill="none" stroke="#334155" stroke-opacity="0.55" stroke-width="1.5"/>
+
+  <!-- Subtle Infinite Canvas Topology Wires Left of Tile -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M 36 116 C 72 116, 82 142, 114 142" stroke="url(#wireA)" stroke-width="1.8" stroke-dasharray="5 5"/>
+    <path d="M 48 204 C 78 204, 86 178, 114 178" stroke="url(#wireA)" stroke-width="1.8" stroke-dasharray="5 5"/>
+    <circle cx="44" cy="116" r="3.5" fill="#38BDF8" fill-opacity="0.75"/>
+    <circle cx="54" cy="204" r="3.5" fill="#A78BFA" fill-opacity="0.75"/>
+  </g>
+
+  <!-- HaloCanvas Brand Tile (Scaled from official logo.svg) -->
+  <g transform="translate(116, 84) scale(2.375)">
+    <rect x="1.5" y="1.5" width="61" height="61" rx="14.2" fill="url(#tileBg)" stroke="#93C5FD" stroke-opacity="0.28" stroke-width="0.9"/>
+    <path d="M48.8 20.7A20.2 20.2 0 1 0 48.8 43.3A16 16 0 1 1 48.8 20.7Z" fill="url(#crescent)"/>
+    <path d="M36.6 22.6Q38.8 20.4 41 22.6L48.2 29.8Q50.4 32 48.2 34.2L41 41.4Q38.8 43.6 36.6 41.4L29.4 34.2Q27.2 32 29.4 29.8Z" fill="url(#spark)"/>
+  </g>
+
+  <!-- Typography & Architecture Badges -->
+  <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+    <text x="316" y="128" font-size="54" font-weight="800" letter-spacing="2.5" fill="#F8FAFC">HALOCANVAS</text>
+
+    <!-- Version Pill -->
+    <rect x="742" y="94" width="76" height="28" rx="14" fill="#172554" stroke="#3B82F6" stroke-opacity="0.6" stroke-width="1"/>
+    <text x="780" y="113" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#93C5FD">v1.0.0</text>
+
+    <text x="318" y="172" font-size="22" font-weight="600" fill="#93C5FD">哈喽画布 · AI 多媒体无限画布工作站</text>
+    <text x="318" y="204" font-size="15.5" font-weight="400" fill="#94A3B8">把分镜编剧、六类多模态生成、零样本配音与本机 FFmpeg 口播合成放进同一张本地无限画布</text>
+  </g>
+
+  <!-- Feature Pills -->
+  <g transform="translate(318, 228)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600" letter-spacing="0.5">
+    <rect x="0" y="0" width="218" height="32" rx="16" fill="#0F172A" stroke="#334155" stroke-width="1"/>
+    <circle cx="18" cy="16" r="3.5" fill="#38BDF8"/>
+    <text x="30" y="20" fill="#E2E8F0">INFINITE CANVAS STUDIO</text>
+
+    <rect x="232" y="0" width="224" height="32" rx="16" fill="#0F172A" stroke="#334155" stroke-width="1"/>
+    <circle cx="250" cy="16" r="3.5" fill="#A78BFA"/>
+    <text x="262" y="20" fill="#E2E8F0">CLOUD + 0% FEE BYOK</text>
+
+    <rect x="470" y="0" width="242" height="32" rx="16" fill="#0F172A" stroke="#334155" stroke-width="1"/>
+    <circle cx="488" cy="16" r="3.5" fill="#34D399"/>
+    <text x="500" y="20" fill="#E2E8F0">SINGLE-PORT :19527 MCP</text>
+  </g>
+</svg>

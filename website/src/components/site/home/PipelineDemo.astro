@@ -1,0 +1,120 @@
+---
+import { Activity, Layers } from 'lucide-react';
+import { PIPELINE_SCENES } from '../../../shared/site-data';
+import SectionTitle from '../SectionTitle.astro';
+
+const toneClasses = {
+  sky: 'border-sky/25 bg-sky/10 text-sky',
+  emerald: 'border-emerald/25 bg-emerald/10 text-emerald',
+  violet: 'border-violet/25 bg-violet/10 text-violet',
+  amber: 'border-amber/25 bg-amber/10 text-amber',
+} as const;
+---
+
+<section class="site-section bg-surface">
+  <div class="bg-dots pointer-events-none absolute inset-0" aria-hidden="true"></div>
+  <div class="site-container relative" data-pipeline-demo>
+    <SectionTitle
+      eyebrow="空间化生产流"
+      title="看一条多模态短片，如何在画布里跑通"
+      desc="点击切换三种高频创作场景：从剧本自动拆镜出片、短视频链接防变脸复刻，到使用 Claude Code / Cursor 通过本地 MCP 批量操控画布。"
+    />
+
+    <div data-reveal class="mt-10 flex flex-wrap items-center justify-center gap-2" role="group" aria-label="切换工作流演示场景">
+      {
+        PIPELINE_SCENES.map((scene, index) => (
+          <button
+            type="button"
+            data-scene-tab={index}
+            aria-pressed={index === 0 ? 'true' : 'false'}
+            class="cursor-pointer rounded-full border border-line bg-white px-5 py-2 text-sm font-medium text-ink-2 transition hover:border-brand-500/40 hover:text-brand-600 aria-pressed:border-brand-500 aria-pressed:bg-brand-500 aria-pressed:text-white aria-pressed:shadow-[0_10px_28px_-10px_rgb(86_136_252/0.8)]"
+          >
+            {scene.tab}
+          </button>
+        ))
+      }
+    </div>
+
+    {
+      PIPELINE_SCENES.map((scene, index) => (
+        <div
+          data-scene-panel={index}
+          hidden={index !== 0}
+          class="mt-10 grid items-stretch gap-6 lg:grid-cols-[1.08fr_0.92fr]"
+        >
+          {/* 左侧：无限画布节点拓扑 */}
+          <div class="rounded-3xl border border-line bg-white p-6 shadow-sm sm:p-8">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-4">
+              <div class="flex items-center gap-2.5">
+                <span class="flex size-9 items-center justify-center rounded-xl bg-brand-500/10 text-brand-600">
+                  <Layers className="size-4.5" />
+                </span>
+                <div>
+                  <h3 class="text-base font-semibold text-ink">{scene.canvasTitle}</h3>
+                  <p class="text-xs text-ink-3">{scene.canvasSub}</p>
+                </div>
+              </div>
+              <span class="rounded-full bg-surface px-3 py-1 text-xs font-medium text-ink-2">{scene.actor}</span>
+            </div>
+
+            <ol class="mt-5 space-y-3.5">
+              {scene.leftNodes.map((node) => (
+                <li class="rounded-2xl border border-line/80 bg-surface/65 p-4 transition hover:border-brand-500/35 hover:bg-white">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <span class="font-mono text-xs font-semibold text-ink-3">{node.id}</span>
+                      <span class:list={['rounded-full border px-2.5 py-0.5 text-[11px] font-medium', toneClasses[node.tone]]}>
+                        {node.badge}
+                      </span>
+                    </div>
+                    <span class="font-mono text-xs text-ink-3">{node.metric}</span>
+                  </div>
+                  <p class="mt-2 text-[15px] font-semibold text-ink">{node.title}</p>
+                  <p class="mt-1 text-sm leading-6 text-ink-2">{node.detail}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+
+          {/* 右侧：单端口 :19527 网关与双轨调度日志 */}
+          <div class="bg-noise relative flex flex-col justify-between overflow-hidden rounded-3xl bg-navy-950 p-6 text-white shadow-xl sm:p-8">
+            <div>
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-4">
+                <div class="flex items-center gap-2.5">
+                  <span class="flex size-9 items-center justify-center rounded-xl bg-sky/15 text-sky">
+                    <Activity className="size-4.5" />
+                  </span>
+                  <div>
+                    <h3 class="text-base font-semibold text-white">{scene.gatewayTitle}</h3>
+                    <p class="text-xs text-slate-400">{scene.gatewaySub}</p>
+                  </div>
+                </div>
+                <span class="rounded-full border border-emerald/30 bg-emerald/10 px-2.5 py-0.5 font-mono text-[11px] text-emerald">
+                  READY
+                </span>
+              </div>
+
+              <ul class="mt-5 space-y-3.5">
+                {scene.rightEvents.map((ev) => (
+                  <li class="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+                    <div class="flex items-center justify-between gap-2 font-mono text-xs">
+                      <span class="truncate text-sky">{ev.route}</span>
+                      <span class="shrink-0 rounded-md bg-white/8 px-2 py-0.5 text-[11px] text-emerald">{ev.status}</span>
+                    </div>
+                    <p class="mt-2 text-sm leading-6 text-slate-300">{ev.summary}</p>
+                    <p class="mt-1 font-mono text-[11px] text-slate-500">+{ev.time}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div class="mt-6 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-black/25 px-4 py-3 text-xs text-slate-400">
+              <span>本地原片存储：<code class="font-mono text-slate-200">~/.halocanvas/assets</code></span>
+              <span class="font-mono text-sky">node:sqlite WAL</span>
+            </div>
+          </div>
+        </div>
+      ))
+    }
+  </div>
+</section>

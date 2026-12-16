@@ -1,5 +1,6 @@
 # Dependencies & Build Outputs
 node_modules/
+.astro/
 dist/
 out/
 release/

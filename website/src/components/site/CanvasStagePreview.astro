@@ -1,0 +1,158 @@
+---
+import { Cpu, Film, Mic, Sparkles, Terminal, Wand2 } from 'lucide-react';
+import { SITE_META } from '../../shared/site-data';
+---
+
+<div class="mx-auto max-w-5xl rounded-[22px] border border-white/12 bg-[#0a0e1a]/95 shadow-[0_32px_90px_-20px_rgba(6,11,24,0.92)] backdrop-blur-xl">
+  {/* 38px 无边框自定义标题栏还原 */}
+  <div class="flex h-[38px] items-center justify-between border-b border-white/10 bg-[#070b14] px-3.5 text-xs select-none rounded-t-[22px]">
+    <div class="flex items-center gap-2.5">
+      <img src="/brand/logo.svg" alt="" width="18" height="18" class="size-[18px] rounded-[5px]" />
+      <span class="font-medium text-slate-200">哈喽画布 · 赛博雨夜短剧 EP01.halocanvas</span>
+      <span class="hidden rounded-full border border-emerald/30 bg-emerald/10 px-2 py-0.5 text-[11px] text-emerald sm:inline-flex">
+        已自动保存至本地 SQLite
+      </span>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <span class="hidden items-center gap-1.5 rounded-full border border-sky/25 bg-sky/10 px-2.5 py-0.5 font-mono text-[11px] text-sky md:inline-flex">
+        <span class="size-1.5 rounded-full bg-sky"></span>
+        127.0.0.1:19527/mcp
+      </span>
+      <span class="hidden rounded-full border border-white/12 bg-white/5 px-2 py-0.5 text-[11px] text-slate-300 sm:inline-flex">
+        ⛶ F11 全屏沉浸
+      </span>
+      <div class="ml-1 flex items-center gap-1.5 text-slate-500" aria-hidden="true">
+        <span class="inline-block size-2.5 rounded-full bg-white/12"></span>
+        <span class="inline-block size-2.5 rounded-full bg-white/12"></span>
+        <span class="inline-block size-2.5 rounded-full bg-white/18"></span>
+      </div>
+    </div>
+  </div>
+
+  {/* 无限画布视口区 */}
+  <div
+    class="relative overflow-hidden p-4 sm:p-6 lg:p-7"
+    style="background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px); background-size: 22px 22px;"
+  >
+    {/* 节点连线 SVG（桌面端显示拓扑流向） */}
+    <svg
+      class="pointer-events-none absolute inset-0 hidden h-full w-full lg:block"
+      viewBox="0 0 960 360"
+      fill="none"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      <path d="M 228 115 C 270 115, 270 95, 312 95" stroke="rgba(56, 189, 248, 0.55)" stroke-width="1.8" class="canvas-wire" />
+      <path d="M 228 145 C 275 145, 275 245, 312 245" stroke="rgba(167, 139, 250, 0.55)" stroke-width="1.8" class="canvas-wire" />
+      <path d="M 595 98 C 645 98, 645 162, 692 162" stroke="rgba(52, 211, 153, 0.6)" stroke-width="1.8" class="canvas-wire" />
+      <path d="M 595 248 C 645 248, 645 192, 692 192" stroke="rgba(251, 191, 36, 0.6)" stroke-width="1.8" class="canvas-wire" />
+    </svg>
+
+    <div class="relative grid gap-4 lg:grid-cols-[1fr_1.18fr_1.05fr] lg:items-center">
+      {/* 左列：剧本拆镜节点 */}
+      <div class="rounded-2xl border border-sky/30 bg-[#101729]/92 p-4 text-left shadow-lg">
+        <div class="flex items-center justify-between text-xs">
+          <span class="inline-flex items-center gap-1.5 font-medium text-sky">
+            <Wand2 className="size-3.5" />
+            剧本拆镜节点
+          </span>
+          <span class="font-mono text-[11px] text-slate-400">DeepSeek-V3</span>
+        </div>
+        <p class="mt-2.5 text-[13px] font-semibold text-white">第一场 · 雨夜霓虹出租车内（中近景）</p>
+        <p class="mt-1.5 text-xs leading-5 text-slate-400">
+          台词：“所有的线索，最后都指向城北那座废弃钟楼。” 机位缓慢推近侧脸，车窗霓虹光斑流动。
+        </p>
+        <div class="mt-3 flex flex-wrap gap-1.5 text-[11px]">
+          <span class="rounded-md bg-white/6 px-2 py-0.5 text-slate-300">中近景 35mm</span>
+          <span class="rounded-md bg-sky/12 px-2 py-0.5 text-sky">已输出 6 镜拓扑</span>
+        </div>
+      </div>
+
+      {/* 中列：角色锚点 + 视频与配音并发 */}
+      <div class="space-y-3.5">
+        <div class="rounded-2xl border border-violet/30 bg-[#101729]/92 p-4 text-left shadow-lg">
+          <div class="flex items-center justify-between text-xs">
+            <span class="inline-flex items-center gap-1.5 font-medium text-violet">
+              <Sparkles className="size-3.5" />
+              角色定妆与尾帧锚点
+            </span>
+            <span class="rounded-full bg-violet/15 px-2 py-0.5 text-[10px] text-violet">BYOK 本地直连 · 0 抽成</span>
+          </div>
+          <div class="mt-2.5 grid grid-cols-3 gap-2">
+            <div class="rounded-lg border border-white/10 bg-gradient-to-br from-brand-600/35 via-navy-800 to-violet/30 p-2.5">
+              <p class="text-[10px] text-slate-300">主角正面</p>
+              <p class="mt-1 font-mono text-[10px] text-sky">Anchor #1</p>
+            </div>
+            <div class="rounded-lg border border-white/10 bg-gradient-to-br from-sky/25 via-navy-800 to-brand-500/25 p-2.5">
+              <p class="text-[10px] text-slate-300">雨夜街道</p>
+              <p class="mt-1 font-mono text-[10px] text-emerald">Scene #2</p>
+            </div>
+            <div class="rounded-lg border border-white/10 bg-gradient-to-br from-violet/25 via-navy-800 to-amber/20 p-2.5">
+              <p class="text-[10px] text-slate-300">上一镜尾帧</p>
+              <p class="mt-1 font-mono text-[10px] text-amber">Frame 144</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-emerald/30 bg-[#101729]/92 p-4 text-left shadow-lg">
+          <div class="flex items-center justify-between text-xs">
+            <span class="inline-flex items-center gap-1.5 font-medium text-emerald">
+              <Mic className="size-3.5" />
+              零样本音色克隆 + 视频生成
+            </span>
+            <span class="font-mono text-[11px] text-emerald">6.2s + 0.4s 气口</span>
+          </div>
+          <p class="mt-2 text-xs leading-5 text-slate-300">
+            Seedance 2.0 Pro 1080p 镜头已就绪 · MiniMax 旁白干声与毫秒级字幕轴自动对齐
+          </p>
+          {/* 模拟音频波形条 */}
+          <div class="mt-2.5 flex h-5 items-center gap-1 rounded-lg bg-black/35 px-2.5" aria-hidden="true">
+            {
+              [35, 70, 55, 90, 65, 80, 40, 95, 75, 50, 85, 60, 45, 78, 62, 30, 20, 15].map((h) => (
+                <span class="w-1.5 rounded-full bg-emerald/75" style={`height: ${Math.max(20, Math.round(h * 0.16))}px`} />
+              ))
+            }
+            <span class="ml-auto font-mono text-[10px] text-slate-400">speech-led</span>
+          </div>
+        </div>
+      </div>
+
+      {/* 右列：本地 FFmpeg 合成与 MCP 输出 */}
+      <div class="rounded-2xl border border-amber/35 bg-gradient-to-b from-[#131b30] to-[#0d1323] p-4 text-left shadow-lg">
+        <div class="flex items-center justify-between text-xs">
+          <span class="inline-flex items-center gap-1.5 font-medium text-amber">
+            <Film className="size-3.5" />
+            本地 FFmpeg 合成器
+          </span>
+          <span class="rounded-full bg-emerald/15 px-2 py-0.5 text-[10px] text-emerald">无水印直出</span>
+        </div>
+        <p class="mt-2.5 text-[13px] font-semibold text-white">EP01_Final_1080p.mp4</p>
+        <ul class="mt-2 space-y-1.5 text-xs text-slate-300">
+          <li class="flex items-center justify-between">
+            <span class="text-slate-400">对齐策略</span>
+            <span class="font-mono text-[11px] text-white">口播主导 (+0.4s)</span>
+          </li>
+          <li class="flex items-center justify-between">
+            <span class="text-slate-400">配乐闪避</span>
+            <span class="font-mono text-[11px] text-white">人声期自动 20%</span>
+          </li>
+          <li class="flex items-center justify-between">
+            <span class="text-slate-400">存储位置</span>
+            <span class="font-mono text-[11px] text-emerald">本机硬盘 0 云费</span>
+          </li>
+        </ul>
+        <div class="mt-3.5 flex items-center justify-between rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[11px] text-slate-300">
+          <span class="inline-flex items-center gap-1.5 font-mono text-sky">
+            <Terminal className="size-3.5" />
+            halo status
+          </span>
+          <span class="inline-flex items-center gap-1 text-slate-400">
+            <Cpu className="size-3" />
+            v{SITE_META.currentVersion}
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

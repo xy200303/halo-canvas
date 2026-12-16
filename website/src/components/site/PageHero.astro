@@ -1,0 +1,64 @@
+---
+import { splitTitle } from '../../shared/title';
+import Backdrop from './Backdrop.astro';
+
+interface Props {
+  eyebrow?: string;
+  title: string;
+  lead?: string;
+  compact?: boolean;
+}
+
+const { eyebrow, title, lead, compact = false } = Astro.props;
+const hasAside = Astro.slots.has('aside');
+const heading = splitTitle(title);
+---
+
+<section class="bg-noise relative overflow-hidden bg-navy-950 text-white">
+  <Backdrop particles={!compact} />
+  <div class="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-b from-transparent to-navy-950" aria-hidden="true"></div>
+
+  <div
+    class:list={[
+      'site-container relative grid items-center gap-12',
+      compact ? 'pt-32 pb-14 sm:pt-36 sm:pb-16' : 'pt-32 pb-20 sm:pt-40 sm:pb-28',
+      hasAside && 'lg:grid-cols-[1.18fr_1fr]',
+    ]}
+  >
+    <div>
+      {
+        eyebrow && (
+          <p class="enter glass inline-flex items-center gap-2.5 rounded-full px-4 py-1.5 text-xs font-medium tracking-wide text-slate-300">
+            <span class="relative flex size-1.5">
+              <span class="absolute inline-flex size-full animate-ping rounded-full bg-sky opacity-75" />
+              <span class="relative inline-flex size-1.5 rounded-full bg-sky" />
+            </span>
+            {eyebrow}
+          </p>
+        )
+      }
+      <h1
+        class:list={['enter font-bold tracking-tight', eyebrow && 'mt-6', compact ? 'text-3xl sm:text-4xl' : 'text-4xl leading-tight sm:text-[3.15rem]']}
+        style="--delay: 100ms"
+      >
+        {heading.lead}{heading.accent && <span class="text-gradient">{heading.accent}</span>}
+      </h1>
+      {
+        lead && (
+          <p class="enter mt-5 max-w-2xl text-base leading-8 text-slate-400 sm:text-lg" style="--delay: 200ms">
+            {lead}
+          </p>
+        )
+      }
+      <div class="enter" style="--delay: 300ms"><slot /></div>
+    </div>
+    {
+      hasAside && (
+        <div class="enter" style="--delay: 400ms">
+          <slot name="aside" />
+        </div>
+      )
+    }
+  </div>
+  <div class="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-brand-500/50 to-transparent" aria-hidden="true"></div>
+</section>

@@ -1,0 +1,91 @@
+---
+import { ArrowRight, Film, KeyRound, Layers, Mic, Share2, Sparkles } from 'lucide-react';
+import { CAPABILITY_CARDS, WORKFLOW_STEPS } from '../../../shared/site-data';
+import SectionTitle from '../SectionTitle.astro';
+
+const cardIcons = [Layers, Sparkles, Film, Share2, Mic, KeyRound];
+---
+
+<section class="site-section bg-white">
+  <div class="site-container">
+    <SectionTitle
+      eyebrow="五步成片管线"
+      title="从一句故事梗概，到无水印本地成片"
+      desc="把编剧拆镜、角色锁定、多模态出图出视频、配音配乐和最终剪辑合成串成一条直观流水线，中间每一步都可以随时分叉修改。"
+    />
+
+    <div class="relative mt-16">
+      <div
+        data-reveal="draw-x"
+        class="pointer-events-none absolute top-6 right-[10%] left-[10%] hidden h-px bg-gradient-to-r from-brand-500/20 via-brand-500 to-violet/40 lg:block"
+        aria-hidden="true"
+      >
+      </div>
+      <ol class="relative grid gap-8 sm:grid-cols-2 lg:grid-cols-5">
+        {
+          WORKFLOW_STEPS.map((step, i) => (
+            <li data-reveal style={`--delay: ${i * 90}ms`} class="relative flex flex-col items-start lg:items-center lg:text-center">
+              <span class="flex size-12 items-center justify-center rounded-2xl border border-brand-500/25 bg-white font-mono text-sm font-bold text-brand-600 shadow-sm ring-8 ring-white">
+                0{i + 1}
+              </span>
+              <h3 class="mt-4 text-base font-semibold text-ink">{step.title}</h3>
+              <p class="mt-2 text-sm leading-6 text-ink-2">{step.desc}</p>
+            </li>
+          ))
+        }
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section class="site-section border-t border-line bg-surface/60">
+  <div class="site-container">
+    <SectionTitle
+      eyebrow="核心能力矩阵"
+      title="为重度短剧、漫剧与口播创作者，专门打磨"
+      desc="不堆砌华而不实的玩具特效，集中解决多模态创作里最痛的“人物跨镜变脸、配音倍速失真、多平台密钥割裂、云端存储昂贵”四大难题。"
+    />
+
+    <div class="mt-14 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+      {
+        CAPABILITY_CARDS.map((card, i) => {
+          const Icon = cardIcons[i % cardIcons.length];
+          return (
+            <article
+              data-reveal
+              style={`--delay: ${i * 70}ms`}
+              class:list={[
+                'spotlight flex flex-col justify-between rounded-3xl border border-line bg-white p-7 shadow-xs transition duration-300 hover:-translate-y-0.5 hover:border-brand-500/35 hover:shadow-lg',
+                card.featured && 'md:col-span-2 lg:col-span-2 bg-gradient-to-br from-white via-white to-brand-50/60',
+              ]}
+            >
+              <div>
+                <div class="flex size-11 items-center justify-center rounded-2xl bg-brand-500/10 text-brand-600">
+                  <Icon className="size-5" />
+                </div>
+                <h3 class="mt-5 text-xl font-bold tracking-tight text-ink">{card.title}</h3>
+                <p class="mt-3 text-[15px] leading-7 text-ink-2">{card.desc}</p>
+              </div>
+              {card.tags.length > 0 && (
+                <ul class="mt-6 flex flex-wrap gap-2">
+                  {card.tags.map((tag) => (
+                    <li class="rounded-full border border-brand-500/20 bg-brand-500/6 px-3 py-1 text-xs font-medium text-brand-600">
+                      {tag}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </article>
+          );
+        })
+      }
+    </div>
+
+    <div data-reveal class="mt-12 text-center">
+      <a href="/features" class="btn btn-outline">
+        深入了解全部功能与技术架构
+        <ArrowRight />
+      </a>
+    </div>
+  </div>
+</section>

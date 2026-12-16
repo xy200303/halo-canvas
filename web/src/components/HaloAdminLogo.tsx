@@ -8,7 +8,7 @@ interface HaloAdminLogoProps {
 export function HaloAdminLogo({ size = 26 }: HaloAdminLogoProps) {
   return (
     <img
-      src="/logo.svg"
+      src={`${import.meta.env.BASE_URL}logo.svg`}
       width={size}
       height={size}
       alt=""

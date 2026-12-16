@@ -1,0 +1,40 @@
+---
+import { splitTitle } from '../../shared/title';
+
+interface Props {
+  eyebrow: string;
+  title: string;
+  desc?: string;
+  dark?: boolean;
+  align?: 'center' | 'left';
+  as?: 'h1' | 'h2';
+}
+
+const { eyebrow, title, desc, dark = false, align = 'center', as: Heading = 'h2' } = Astro.props;
+const { lead, accent } = splitTitle(title);
+---
+
+<div class:list={['max-w-3xl', align === 'center' ? 'mx-auto text-center' : 'text-left']}>
+  <p data-reveal class:list={['inline-flex items-center gap-2 text-xs font-semibold tracking-[0.2em]', dark ? 'text-sky' : 'text-brand-500']}>
+    <span class:list={['h-px w-6', dark ? 'bg-sky/60' : 'bg-brand-500/50']}></span>
+    {eyebrow}
+  </p>
+  <Heading
+    data-reveal
+    style="--delay: 80ms"
+    class:list={['mt-4 text-3xl leading-tight font-bold tracking-tight sm:text-[2.6rem] sm:leading-[1.2]', dark ? 'text-white' : 'text-ink']}
+  >
+    {lead}{accent && <span class="text-gradient">{accent}</span>}
+  </Heading>
+  {
+    desc && (
+      <p
+        data-reveal
+        style="--delay: 160ms"
+        class:list={['mt-5 text-base leading-8', align === 'center' && 'mx-auto max-w-2xl', dark ? 'text-slate-400' : 'text-ink-2']}
+      >
+        {desc}
+      </p>
+    )
+  }
+</div>

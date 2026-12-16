@@ -1,0 +1,34 @@
+---
+import { Plus } from 'lucide-react';
+import { FAQ_ITEMS } from '../../../shared/site-data';
+import DownloadCta from '../DownloadCta.astro';
+import SectionTitle from '../SectionTitle.astro';
+---
+
+<section class="site-section bg-white">
+  <div class="site-container max-w-4xl">
+    <SectionTitle
+      eyebrow="常见问题"
+      title="下载与入手前，你可能想确认的细节"
+      desc="关于官方云端与本地 BYOK 的边界、永久授权权益、本地文件存储位置以及安装校验说明。"
+    />
+
+    <div class="mt-12 divide-y divide-line rounded-3xl border border-line bg-surface/40 px-6 sm:px-8">
+      {
+        FAQ_ITEMS.map((item, idx) => (
+          <details class="faq-item py-5" open={idx === 0}>
+            <summary class="flex items-center justify-between gap-4 text-left text-base font-semibold text-ink">
+              <span>{item.q}</span>
+              <span class="faq-icon flex size-7 shrink-0 items-center justify-center rounded-full border border-line bg-white text-ink-2 transition-transform duration-300">
+                <Plus className="size-4" />
+              </span>
+            </summary>
+            <p class="pt-3 pr-8 text-[15px] leading-7 text-ink-2">{item.a}</p>
+          </details>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<DownloadCta />

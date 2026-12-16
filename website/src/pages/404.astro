@@ -1,0 +1,24 @@
+---
+import { ArrowRight, Download } from 'lucide-react';
+import PageHero from '../components/site/PageHero.astro';
+import SiteLayout from '../layouts/SiteLayout.astro';
+---
+
+<SiteLayout title="页面不存在" noindex>
+  <PageHero
+    eyebrow="404 · 未找到对应页面"
+    title="这张画布节点，似乎不在当前坐标"
+    lead="你访问的链接可能已变更或输入有误。可以返回官网首页，或直接前往下载中心获取最新版哈喽画布客户端。"
+  >
+    <div class="mt-8 flex flex-wrap items-center gap-3.5">
+      <a href="/" class="btn btn-primary">
+        返回官网首页
+        <ArrowRight />
+      </a>
+      <a href="/download" class="btn btn-outline-dark">
+        <Download />
+        前往下载中心
+      </a>
+    </div>
+  </PageHero>
+</SiteLayout>

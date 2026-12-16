@@ -1,0 +1,189 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/geist';
+@import './site.css';
+
+@theme {
+  --color-brand-50: #f2f6ff;
+  --color-brand-100: #e6edff;
+  --color-brand-200: #cfdcfe;
+  --color-brand-300: #abc3fd;
+  --color-brand-400: #7ea4fd;
+  --color-brand-500: #5688fc;
+  --color-brand-600: #3b6cf8;
+  --color-brand-700: #2c56d8;
+  --color-brand-800: #2646ad;
+  --color-brand-900: #223d88;
+
+  --color-sky: #62b8fb;
+  --color-violet: #5856f9;
+
+  --color-navy-50: #f3f6fb;
+  --color-navy-100: #e9eef7;
+  --color-navy-200: #d3dcec;
+  --color-navy-300: #a7b5cf;
+  --color-navy-400: #7385a6;
+  --color-navy-500: #4a5b7c;
+  --color-navy-600: #2d3d5f;
+  --color-navy-700: #1b2a49;
+  --color-navy-800: #121d36;
+  --color-navy-900: #0b1426;
+  --color-navy-950: #060b18;
+
+  --color-ink: #0c1a35;
+  --color-ink-2: #3d4a63;
+  --color-ink-3: #64718b;
+  --color-line: #e2e8f0;
+  --color-surface: #f6f8fc;
+
+  --color-ok: #2ba471;
+  --color-warn: #ed7b2f;
+  --color-danger: #d54941;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-soft: cubic-bezier(0.21, 0.6, 0.35, 1);
+
+  --animate-aurora: aurora 22s ease-in-out infinite;
+  --animate-float: float-y 9s ease-in-out infinite;
+  --animate-float-rev: float-rev 11s ease-in-out infinite;
+  --animate-scroll-hint: scroll-hint 1.8s ease-in-out infinite;
+  --animate-ping-soft: ping-soft 2.4s ease-out infinite;
+  --animate-rise: rise 0.45s cubic-bezier(0.21, 0.6, 0.35, 1) both;
+}
+
+@keyframes aurora {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+  33% {
+    transform: translate(6%, -8%) scale(1.14) rotate(36deg);
+  }
+  66% {
+    transform: translate(-7%, 6%) scale(0.92) rotate(-28deg);
+  }
+}
+
+@keyframes float-y {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-12px);
+  }
+}
+
+@keyframes float-rev {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(10px);
+  }
+}
+
+@keyframes scroll-hint {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateY(6px);
+    opacity: 1;
+  }
+}
+
+@keyframes ping-soft {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes char-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pulse-wire {
+  0% {
+    stroke-dashoffset: 48;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@layer base {
+  html {
+    font-family:
+      'Geist Variable',
+      'PingFang SC',
+      'HarmonyOS Sans SC',
+      'Microsoft YaHei UI',
+      system-ui,
+      -apple-system,
+      sans-serif;
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  code,
+  pre,
+  kbd {
+    font-family:
+      'JetBrains Mono',
+      'Cascadia Code',
+      'SFMono-Regular',
+      Consolas,
+      monospace;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

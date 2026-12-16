@@ -1,0 +1,94 @@
+---
+import { ArrowRight, Check, Download } from 'lucide-react';
+import DownloadCta from '../components/site/DownloadCta.astro';
+import PageHero from '../components/site/PageHero.astro';
+import SiteLayout from '../layouts/SiteLayout.astro';
+import { FEATURE_MODULES, SITE_META } from '../shared/site-data';
+---
+
+<SiteLayout
+  active="features"
+  title="产品功能与架构"
+  description="了解哈喽画布（HaloCanvas）的空间化无限画布、六类多模态原生直通、本地 BYOK 零抽成、FFmpeg 口播主导合成与单端口 :19527 MCP 工具链。"
+>
+  <PageHero
+    eyebrow="五大核心模块 · 零妥协桌面架构"
+    title="把多模态创作链条，收敛进一个干净的工作站"
+    lead="从 38px 无边框全屏视口、六类原生协议直通与本地 BYOK 沙盒，到 FFmpeg 口播主导成片和单端口 :19527 MCP 网关，每个模块都为稳定高频出片而设计。"
+  >
+    <div class="mt-8 flex flex-wrap items-center gap-3">
+      <a href="/download" class="btn btn-primary">
+        <Download />
+        下载 v{SITE_META.currentVersion} 桌面端
+      </a>
+      {
+        FEATURE_MODULES.map((m) => (
+          <a href={`#${m.id}`} class="rounded-full border border-white/15 bg-white/5 px-3.5 py-2 text-xs text-slate-300 transition hover:border-sky/50 hover:text-white">
+            {m.eyebrow}
+          </a>
+        ))
+      }
+    </div>
+  </PageHero>
+
+  <div class="divide-y divide-line">
+    {
+      FEATURE_MODULES.map((mod, idx) => {
+        const reversed = idx % 2 === 1;
+        return (
+          <section id={mod.id} class:list={['site-section', idx % 2 === 1 ? 'bg-surface/65' : 'bg-white']}>
+            <div class="site-container grid items-center gap-10 lg:grid-cols-2 lg:gap-16">
+              <div data-reveal class:list={[reversed && 'lg:order-2']}>
+                <p class="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.18em] text-brand-500">
+                  <span class="h-px w-6 bg-brand-500/50" />
+                  0{idx + 1} · {mod.eyebrow}
+                </p>
+                <h2 class="mt-4 text-2xl leading-snug font-bold tracking-tight text-ink sm:text-4xl sm:leading-[1.22]">
+                  {mod.title}
+                </h2>
+                <p class="mt-4 text-base leading-8 text-ink-2">{mod.desc}</p>
+
+                <ul class="mt-6 space-y-3.5">
+                  {mod.points.map((pt) => (
+                    <li class="flex items-start gap-2.5 text-[15px] leading-7 text-ink">
+                      <span class="mt-1.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-brand-500/12 text-brand-600">
+                        <Check className="size-3.5" />
+                      </span>
+                      <span>{pt}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div data-reveal style="--delay: 120ms" class:list={[reversed && 'lg:order-1']}>
+                <div class="bg-noise relative overflow-hidden rounded-3xl border border-navy-800 bg-navy-950 p-6 text-white shadow-xl sm:p-8">
+                  <div class="flex items-center justify-between border-b border-white/10 pb-3.5">
+                    <div class="flex items-center gap-2">
+                      <span class="size-2.5 rounded-full bg-white/20" />
+                      <span class="size-2.5 rounded-full bg-white/20" />
+                      <span class="size-2.5 rounded-full bg-sky/70" />
+                      <span class="ml-1.5 text-xs font-medium text-slate-300">{mod.codeTitle}</span>
+                    </div>
+                    <span class="font-mono text-[11px] text-sky">HaloCanvas v{SITE_META.currentVersion}</span>
+                  </div>
+                  <pre class="mt-4 overflow-x-auto font-mono text-xs leading-7 text-slate-200 sm:text-[13px]"><code>{mod.codeLines.join('\n')}</code></pre>
+                </div>
+              </div>
+            </div>
+          </section>
+        );
+      })
+    }
+  </div>
+
+  <section class="py-16">
+    <div class="site-container text-center">
+      <a href={SITE_META.githubRepoUrl} target="_blank" rel="noopener" class="btn btn-outline">
+        在 GitHub 查看完整架构规范与 OpenAPI 契约
+        <ArrowRight />
+      </a>
+    </div>
+  </section>
+
+  <DownloadCta />
+</SiteLayout>

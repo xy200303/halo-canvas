@@ -1,0 +1,55 @@
+---
+import { ArrowRight, Download } from 'lucide-react';
+import { PLATFORM_RELEASES, SITE_META } from '../../shared/site-data';
+import { splitTitle } from '../../shared/title';
+import Backdrop from './Backdrop.astro';
+
+interface Props {
+  title?: string;
+  desc?: string;
+}
+
+const {
+  title = '现在打开你的第一张，AI 多媒体无限画布',
+  desc = '提供 Windows x64、macOS Apple Silicon 与 Linux AppImage 原生桌面端，随包内置零依赖 halo CLI 与单端口 :19527 MCP 服务。',
+} = Astro.props;
+
+const heading = splitTitle(title);
+const winUrl = PLATFORM_RELEASES.find((p) => p.platform === 'win32')?.downloadUrl ?? '/download';
+const macUrl = PLATFORM_RELEASES.find((p) => p.platform === 'darwin')?.downloadUrl ?? '/download';
+const linuxUrl = PLATFORM_RELEASES.find((p) => p.platform === 'linux')?.downloadUrl ?? '/download';
+---
+
+<section class="pb-24 sm:pb-32">
+  <div class="site-container">
+    <div data-reveal="scale" class="bg-noise relative overflow-hidden rounded-3xl bg-navy-950 px-6 py-16 text-center text-white sm:px-14 sm:py-20">
+      <Backdrop soft />
+      <div class="relative mx-auto max-w-2xl">
+        <p class="inline-flex items-center gap-2 rounded-full border border-white/12 bg-white/5 px-3.5 py-1 text-xs text-sky">
+          正式版 v{SITE_META.currentVersion} · 本地优先 · 单钱包余额不过期
+        </p>
+        <h2 class="mt-5 text-3xl leading-tight font-bold tracking-tight sm:text-4xl">
+          {heading.lead}{heading.accent && <span class="text-gradient">{heading.accent}</span>}
+        </h2>
+        <p class="mt-4 text-base leading-8 text-slate-400">{desc}</p>
+        <div class="mt-9 flex flex-wrap items-center justify-center gap-3.5">
+          <a
+            href={winUrl}
+            data-smart-download
+            data-url-win32={winUrl}
+            data-url-darwin={macUrl}
+            data-url-linux={linuxUrl}
+            class="btn btn-primary btn-lg"
+          >
+            <Download />
+            <span data-smart-download-label>下载桌面客户端 v{SITE_META.currentVersion}</span>
+          </a>
+          <a href="/download" class="btn btn-outline-dark btn-lg">
+            查看全平台与 CLI 下载
+            <ArrowRight />
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

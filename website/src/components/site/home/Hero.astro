@@ -1,0 +1,110 @@
+---
+import { ArrowRight, Check, Download } from 'lucide-react';
+import { HERO_DATA, PLATFORM_RELEASES, SITE_META } from '../../../shared/site-data';
+import { splitTitle } from '../../../shared/title';
+import Backdrop from '../Backdrop.astro';
+import CanvasStagePreview from '../CanvasStagePreview.astro';
+
+const heading = splitTitle(HERO_DATA.title);
+const leadChars = Array.from(heading.lead);
+const accentChars = Array.from(heading.accent);
+
+const winUrl = PLATFORM_RELEASES.find((p) => p.platform === 'win32')?.downloadUrl ?? '/download';
+const macUrl = PLATFORM_RELEASES.find((p) => p.platform === 'darwin')?.downloadUrl ?? '/download';
+const linuxUrl = PLATFORM_RELEASES.find((p) => p.platform === 'linux')?.downloadUrl ?? '/download';
+---
+
+<section class="bg-noise relative overflow-hidden bg-navy-950 pt-32 pb-20 text-white sm:pt-40 sm:pb-28">
+  <Backdrop particles />
+  <div class="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-b from-transparent to-navy-950" aria-hidden="true"></div>
+
+  <div class="site-container relative text-center">
+    <a
+      href="/changelog"
+      class="enter glass inline-flex items-center gap-2.5 rounded-full px-4 py-1.5 text-xs font-medium tracking-wide text-slate-200 transition hover:border-sky/40 hover:text-white"
+    >
+      <span class="relative flex size-1.5">
+        <span class="absolute inline-flex size-full animate-ping rounded-full bg-sky opacity-75"></span>
+        <span class="relative inline-flex size-1.5 rounded-full bg-sky"></span>
+      </span>
+      {HERO_DATA.badge}
+    </a>
+
+    <h1 class="mx-auto mt-7 max-w-4xl text-4xl leading-[1.16] font-bold tracking-tight sm:text-6xl sm:leading-[1.14]">
+      {
+        leadChars.map((ch, i) => (
+          <span class="split-char" style={`--delay: ${80 + i * 28}ms`}>
+            {ch === ' ' ? '\u00A0' : ch}
+          </span>
+        ))
+      }
+      {
+        accentChars.length > 0 && (
+          <span class="inline-block whitespace-nowrap">
+            {accentChars.map((ch, i) => (
+              <span class="split-char text-gradient" style={`--delay: ${80 + (leadChars.length + i) * 28}ms`}>
+                {ch}
+              </span>
+            ))}
+          </span>
+        )
+      }
+    </h1>
+
+    <p class="enter mx-auto mt-6 max-w-2xl text-base leading-8 text-slate-400 sm:text-lg" style="--delay: 420ms">
+      {HERO_DATA.subtitle}
+    </p>
+
+    <div class="enter mt-10 flex flex-wrap items-center justify-center gap-3.5" style="--delay: 520ms">
+      <a
+        href={winUrl}
+        data-smart-download
+        data-url-win32={winUrl}
+        data-url-darwin={macUrl}
+        data-url-linux={linuxUrl}
+        class="btn btn-primary btn-lg"
+      >
+        <Download />
+        <span data-smart-download-label>下载桌面版 v{SITE_META.currentVersion}</span>
+      </a>
+      <a href="/download" class="btn btn-outline-dark btn-lg">
+        全部平台与 halo CLI
+        <ArrowRight />
+      </a>
+    </div>
+
+    <p data-smart-download-meta class="enter mt-3 text-xs text-slate-500" style="--delay: 560ms">
+      支持 Windows 10/11 (x64) · macOS Apple Silicon (DMG/ZIP) · Linux (AppImage)
+    </p>
+
+    <ul class="enter mt-7 flex flex-wrap items-center justify-center gap-x-7 gap-y-2 text-xs text-slate-400 sm:text-[13px]" style="--delay: 600ms">
+      {
+        HERO_DATA.highlights.map((item) => (
+          <li class="flex items-center gap-1.5">
+            <Check className="size-3.5 text-sky" />
+            {item}
+          </li>
+        ))
+      }
+    </ul>
+
+    <div class="enter mt-14 sm:mt-16" style="--delay: 680ms">
+      <CanvasStagePreview />
+    </div>
+
+    <dl class="mx-auto mt-14 grid max-w-4xl grid-cols-2 gap-6 border-t border-white/10 pt-10 sm:mt-16 sm:grid-cols-4">
+      {
+        HERO_DATA.stats.map((stat, i) => (
+          <div data-reveal style={`--delay: ${i * 70}ms`}>
+            <dt class="order-2 mt-1.5 text-xs text-slate-400 sm:text-[13px]">{stat.label}</dt>
+            <dd data-count={stat.value} class="text-2xl font-bold tracking-tight text-white tabular-nums sm:text-3xl">
+              {stat.value}
+            </dd>
+          </div>
+        ))
+      }
+    </dl>
+  </div>
+
+  <div class="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-brand-500/50 to-transparent" aria-hidden="true"></div>
+</section>
