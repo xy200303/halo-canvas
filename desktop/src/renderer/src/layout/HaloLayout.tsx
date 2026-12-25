@@ -45,6 +45,7 @@ import { StorageNotice } from '@workbench/components/layout/storage-notice';
 import { UserStatusActions } from '@workbench/components/layout/user-status-actions';
 import { usePluginViewScope } from '@workbench/hooks/use-plugin-view-scope';
 import { getPluginContributions } from '@workbench/lib/plugins/runtime';
+import { useAssetStore } from '@workbench/stores/use-asset-store';
 import { useCanvasStore } from '@workbench/stores/canvas/use-canvas-store';
 import { useConfigStore } from '@workbench/stores/use-config-store';
 import { usePluginStore } from '@workbench/stores/use-plugin-store';
@@ -234,6 +235,7 @@ export function HaloLayout({ children }: { children: ReactNode }) {
   const projects = useCanvasStore((s) => s.projects);
   const projectsHydrated = useCanvasStore((s) => s.hydrated);
   const createProject = useCanvasStore((s) => s.createProject);
+  const assetCount = useAssetStore((s) => s.assets.length);
 
   const hasDesktopWindowControls =
     typeof window !== 'undefined' && typeof window.halo?.closeWindow === 'function';
@@ -257,6 +259,14 @@ export function HaloLayout({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!hydrated) void hydrate();
   }, [hydrated, hydrate]);
+
+  useEffect(() => {
+    if (!hydrated || !signedIn) return;
+    const timer = window.setTimeout(() => {
+      void hydrate();
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [assetCount, hydrate, hydrated, inCanvas, signedIn]);
 
   useEffect(() => {
     if (!hydrated || !signedIn) return;

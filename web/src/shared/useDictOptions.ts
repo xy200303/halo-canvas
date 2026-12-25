@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
-import { adminRequest } from '../api/client';
-import { useAdminStore } from '../stores/useAdminStore';
+import { useCallback } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { adminRequest, queryClient } from '@/api/client';
+import { useAdminStore } from '@/stores/useAdminStore';
 
 export interface DictItemDTO {
   id: string;
@@ -27,7 +28,7 @@ export interface DictTypeDTO {
 
 export type DictOptionsMap = Record<string, DictItemDTO[]>;
 
-const FALLBACK_DICT_MAP: DictOptionsMap = {
+export const FALLBACK_DICT_MAP: DictOptionsMap = {
   prompt_source_category: [
     { id: 'f1', dict_code: 'prompt_source_category', item_value: '社区精选', item_label: '社区精选', tag_color: 'blue', sort_order: 1, is_active: true },
     { id: 'f2', dict_code: 'prompt_source_category', item_value: '创意构图', item_label: '创意构图', tag_color: 'purple', sort_order: 2, is_active: true },
@@ -92,42 +93,29 @@ const FALLBACK_DICT_MAP: DictOptionsMap = {
   ],
 };
 
-let cachedDictMap: DictOptionsMap | null = null;
-const dictListeners = new Set<(next: DictOptionsMap) => void>();
-
 export function invalidateDictOptionsCache(): void {
-  cachedDictMap = null;
+  void queryClient.invalidateQueries({ queryKey: ['admin-dict-options'] });
 }
 
 export function useDictOptions() {
   const token = useAdminStore((s) => s.token);
-  const [dictMap, setDictMap] = useState<DictOptionsMap>(cachedDictMap ?? FALLBACK_DICT_MAP);
+  const sessionKey = useAdminStore((s) => s.sessionKey);
+
+  const query = useQuery({
+    queryKey: ['admin-dict-options', sessionKey],
+    enabled: Boolean(token),
+    staleTime: 60_000,
+    queryFn: async () => {
+      const live = await adminRequest<DictOptionsMap>('/admin/api/v1/dicts/options');
+      return { ...FALLBACK_DICT_MAP, ...(live ?? {}) };
+    },
+  });
+
+  const dictMap = query.data ?? FALLBACK_DICT_MAP;
 
   const reloadDicts = useCallback(async () => {
-    if (!token) return;
-    try {
-      const live = await adminRequest<DictOptionsMap>('/admin/api/v1/dicts/options', { token });
-      const merged: DictOptionsMap = { ...FALLBACK_DICT_MAP, ...(live ?? {}) };
-      cachedDictMap = merged;
-      setDictMap(merged);
-      for (const listener of dictListeners) {
-        listener(merged);
-      }
-    } catch {
-      // Keep fallback options smoothly
-    }
-  }, [token]);
-
-  useEffect(() => {
-    const onUpdate = (next: DictOptionsMap) => setDictMap(next);
-    dictListeners.add(onUpdate);
-    if (!cachedDictMap) {
-      void reloadDicts();
-    }
-    return () => {
-      dictListeners.delete(onUpdate);
-    };
-  }, [reloadDicts]);
+    await query.refetch();
+  }, [query]);
 
   const selectOptions = useCallback(
     (dictCode: string) =>

@@ -1,4 +1,4 @@
-module github.com/halocanvas/halo-canvas/backend
+module halo-canvas
 
 go 1.26.0
 

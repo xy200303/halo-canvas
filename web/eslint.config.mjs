@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'node_modules/**'] },
+  { ignores: ['dist/**', 'node_modules/**', 'src/routeTree.gen.ts'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -22,7 +22,7 @@ export default tseslint.config(
         'error',
         {
           name: 'fetch',
-          message: 'Direct fetch() is forbidden outside src/api/client.ts.',
+          message: 'Direct fetch() is forbidden outside src/api/client.ts. Use adminRequest() instead.',
         },
       ],
       'no-restricted-imports': [
@@ -31,11 +31,25 @@ export default tseslint.config(
           paths: [
             {
               name: 'axios',
-              message: 'axios is forbidden; use src/api/client.ts.',
+              message: 'axios is forbidden. Use src/api/client.ts instead.',
             },
             {
-              name: '@ant-design/v5-patch-for-react-19',
-              message: 'Ant Design 6 supports React 19 natively; v5 patch is forbidden.',
+              name: 'antd',
+              message: 'Ant Design is removed. Use shadcn/ui + Base UI components under src/components/ui instead.',
+            },
+            {
+              name: 'react-router',
+              message: 'React Router is removed. Use @tanstack/react-router instead.',
+            },
+            {
+              name: 'react-router-dom',
+              message: 'React Router is removed. Use @tanstack/react-router instead.',
+            },
+          ],
+          patterns: [
+            {
+              group: ['antd/*', '@ant-design/*', '@radix-ui/*', 'react-router/*', 'react-router-dom/*'],
+              message: 'Legacy Ant Design, Radix UI and React Router packages are forbidden; use @base-ui/react and @tanstack/react-router.',
             },
           ],
         },

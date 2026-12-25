@@ -31,7 +31,6 @@ export interface AdminMenuItem {
   children?: AdminMenuItem[];
 }
 
-// Static code asset defining the 5 strict 4-character top-level domains + Casbin menu permission bindings
 export const ADMIN_MENU_TREE: AdminMenuItem[] = [
   {
     key: '/dashboard',
@@ -152,13 +151,17 @@ export const ADMIN_MENU_TREE: AdminMenuItem[] = [
 export function filterAuthorizedMenuTree(
   permissions: readonly string[],
   nodes: readonly AdminMenuItem[] = ADMIN_MENU_TREE,
+  role?: string,
 ): AdminMenuItem[] {
+  if (role === 'super_admin' || role === 'admin') {
+    return [...nodes];
+  }
   const permSet = new Set(permissions);
   const result: AdminMenuItem[] = [];
 
   for (const node of nodes) {
     if (node.children && node.children.length > 0) {
-      const filteredChildren = filterAuthorizedMenuTree(permissions, node.children);
+      const filteredChildren = filterAuthorizedMenuTree(permissions, node.children, role);
       if (filteredChildren.length > 0) {
         result.push({ ...node, children: filteredChildren });
       }

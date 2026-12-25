@@ -1,0 +1,97 @@
+package dto
+
+import (
+	"strings"
+
+	"github.com/shopspring/decimal"
+)
+
+func ParseOptDecimal(raw string) decimal.Decimal {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return decimal.Zero
+	}
+	d, err := decimal.NewFromString(trimmed)
+	if err != nil {
+		return decimal.Zero
+	}
+	return d
+}
+
+type PricingConfigUpdatePayload struct {
+	PriceSource      string `json:"price_source"`
+	CustomPricingURL string `json:"custom_pricing_url"`
+	UsdToCnyRate     string `json:"usd_to_cny_rate"`
+	GlobalMultiplier string `json:"global_multiplier"`
+	TextMultiplier   string `json:"text_multiplier"`
+	ImageMultiplier  string `json:"image_multiplier"`
+	VideoMultiplier  string `json:"video_multiplier"`
+	TTSMultiplier    string `json:"tts_multiplier"`
+	MusicMultiplier  string `json:"music_multiplier"`
+	ASRMultiplier    string `json:"asr_multiplier"`
+	AudioMultiplier  string `json:"audio_multiplier"`
+}
+
+// UpdatePricingConfigRequest 同时支持嵌套 {"config":{...},"recalculate_following":true} 与管理台扁平直传 PricingSyncConfigDTO。
+type UpdatePricingConfigRequest struct {
+	Config               *PricingConfigUpdatePayload `json:"config"`
+	RecalculateFollowing *bool                       `json:"recalculate_following"`
+	PricingConfigUpdatePayload
+}
+
+func (r UpdatePricingConfigRequest) Effective() (PricingConfigUpdatePayload, bool) {
+	recalc := true
+	if r.RecalculateFollowing != nil {
+		recalc = *r.RecalculateFollowing
+	}
+	if r.Config != nil {
+		return *r.Config, recalc
+	}
+	return r.PricingConfigUpdatePayload, recalc
+}
+
+type ApplyPriceSyncRequest struct {
+	ModelKeys              []string `json:"model_keys"`
+	ForceOverrideConflicts bool     `json:"force_override_conflicts"`
+}
+
+type ProviderAccountPayload struct {
+	ID              string            `json:"id"`
+	Modality        string            `json:"modality"`
+	ProviderCode    string            `json:"provider_code"`
+	Protocol        string            `json:"protocol"`
+	VendorPreset    string            `json:"vendor_preset"`
+	Name            string            `json:"name"`
+	BaseURL         string            `json:"base_url"`
+	Priority        int               `json:"priority"`
+	Weight          int               `json:"weight"`
+	QPSLimit        int               `json:"qps_limit"`
+	CostFactor      string            `json:"cost_factor"`
+	SupportedModels []string          `json:"supported_models"`
+	ModelMapping    map[string]string `json:"model_mapping"`
+	IsActive        *bool             `json:"is_active"`
+}
+
+// UpsertProviderRequest 同时支持嵌套 {"account":{...},"plain_api_key":"..."} 与管理台扁平直传渠道对象 + "api_key"。
+type UpsertProviderRequest struct {
+	Account     *ProviderAccountPayload `json:"account"`
+	PlainAPIKey string                  `json:"plain_api_key"`
+	APIKey      string                  `json:"api_key"`
+	ProviderAccountPayload
+}
+
+func (r UpsertProviderRequest) Effective() (ProviderAccountPayload, string, bool) {
+	acc := r.ProviderAccountPayload
+	if r.Account != nil {
+		acc = *r.Account
+	}
+	key := strings.TrimSpace(r.PlainAPIKey)
+	if key == "" {
+		key = strings.TrimSpace(r.APIKey)
+	}
+	isActive := true
+	if acc.IsActive != nil {
+		isActive = *acc.IsActive
+	}
+	return acc, key, isActive
+}

@@ -1,4 +1,4 @@
-import { ApiOutlined } from '@ant-design/icons';
+import { Plug } from 'lucide-react';
 import bailianColor from '@lobehub/icons-static-svg/icons/bailian-color.svg';
 import claudeColor from '@lobehub/icons-static-svg/icons/claude-color.svg';
 import deepseekColor from '@lobehub/icons-static-svg/icons/deepseek-color.svg';
@@ -103,7 +103,7 @@ export function AiBrandIcon({
 }) {
   const entry = resolveAiBrandEntry(brand, modelOrName, protocol);
   if (!entry) {
-    return <ApiOutlined style={{ fontSize: size - 1, opacity: 0.65, flexShrink: 0 }} />;
+    return <Plug className="shrink-0 opacity-65" style={{ width: size - 1, height: size - 1 }} />;
   }
   return (
     <img
@@ -111,7 +111,7 @@ export function AiBrandIcon({
       alt=""
       width={size}
       height={size}
-      className={`halo-brand-icon${entry.mono ? ' is-mono' : ''}`}
+      className={`halo-brand-icon shrink-0 inline-block object-contain${entry.mono ? ' is-mono' : ''}`}
       style={{ width: size, height: size }}
     />
   );

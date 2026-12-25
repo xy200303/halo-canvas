@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/halocanvas/halo-canvas/backend/internal/pkg/config"
-	"github.com/halocanvas/halo-canvas/backend/internal/router"
+	"halo-canvas/internal/middleware"
+	"halo-canvas/internal/router"
 )
 
 func TestStaticDualSiteMounting(t *testing.T) {
@@ -32,14 +32,11 @@ func TestStaticDualSiteMounting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := config.Load()
-	cfg.SiteDistPath = siteDir
-	cfg.SPADistPath = spaDir
-
-	engine, _, err := router.BuildEngine(cfg)
-	if err != nil {
-		t.Fatalf("BuildEngine: %v", err)
-	}
+	engine := router.NewEngine(router.Handlers{
+		Access:       middleware.NewAccess("dev-jwt-secret-key-at-least-32-bytes-long", nil, nil),
+		SiteDistPath: siteDir,
+		SPADistPath:  spaDir,
+	})
 
 	cases := []struct {
 		path       string

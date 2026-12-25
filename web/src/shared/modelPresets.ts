@@ -75,8 +75,10 @@ export interface PricingRuleDTO {
   rules?: PricingMatrixRowDTO[];
   input_price_per_m_yuan?: string;
   output_price_per_m_yuan?: string;
+  cached_price_per_m_yuan?: string;
   upstream_input_cost_per_m_yuan?: string;
   upstream_output_cost_per_m_yuan?: string;
+  upstream_cached_cost_per_m_yuan?: string;
   fallback_price_yuan?: string;
   price_per_k_chars_yuan?: string;
   upstream_cost_per_k_chars_yuan?: string;
@@ -94,6 +96,7 @@ export interface PublicModelBenchmarkDTO {
   upstream_cost_yuan: string;
   upstream_input_cost_per_m_yuan: string;
   upstream_output_cost_per_m_yuan: string;
+  upstream_cached_cost_per_m_yuan?: string;
   upstream_cost_per_k_chars_yuan: string;
   matrix_costs?: PricingMatrixRowDTO[];
   source: string;
@@ -103,6 +106,7 @@ export interface PricingSyncConfigDTO {
   price_source: 'hybrid' | 'models_dev' | 'litellm' | 'custom_newapi';
   custom_pricing_url: string;
   usd_to_cny_rate: string;
+  global_multiplier?: string;
   text_multiplier: string;
   image_multiplier: string;
   video_multiplier: string;
@@ -122,6 +126,7 @@ export interface ModelPriceDiffDTO {
   pricing_mode: string;
   benchmark_source: string;
   applied_multiplier: string;
+  independent_pricing?: boolean;
   has_conflict: boolean;
   conflict_reason?: string;
   old_cost_summary: string;
@@ -170,6 +175,7 @@ export interface ModelCatalogDTO {
   provider_code: string;
   min_tier_level: number;
   pricing_rule: PricingRuleDTO;
+  independent_pricing?: boolean;
   follow_default_multiplier?: boolean;
   custom_multiplier?: string | null;
   effective_multiplier?: string;
@@ -228,6 +234,7 @@ export interface RouteAttemptDTO {
 
 export interface GenTaskDTO {
   id: string;
+  hold_id?: string;
   idempotency_key?: string;
   call_mode?: 'sync' | 'async';
   user_id: string;
@@ -238,19 +245,24 @@ export interface GenTaskDTO {
   protocol?: string;
   upstream_model_id?: string;
   status: string;
+  billing_state?: string;
   upstream_task_id?: string;
   error_code?: string;
   error_message?: string;
   latency_ms?: number;
   prompt_tokens?: number;
   completion_tokens?: number;
+  cached_tokens?: number;
   char_count?: number;
   request_payload?: Record<string, unknown>;
   result_payload?: Record<string, unknown>;
   aigc_trace_meta?: Record<string, unknown>;
-  estimated_yuan: string;
-  charged_yuan: string;
-  upstream_cost_yuan: string;
+  estimated_yuan?: string;
+  reserved_yuan?: string;
+  charged_yuan?: string;
+  settled_yuan?: string;
+  upstream_cost_yuan?: string;
+  cost_yuan?: string;
   gross_profit_yuan?: string;
   discount_rate?: string;
   pricing_mode?: string;
@@ -284,6 +296,13 @@ export const FALLBACK_PROTOCOLS: ProtocolSpecDTO[] = [
   { code: 'openai_transcriptions', modality: 'asr', execution_mode: 'sync', icon_brand: 'openai', name: 'OpenAI Transcriptions 语音识别协议', endpoint_hint: 'POST /v1/audio/transcriptions', description: '标准 Whisper / SenseVoice /v1/audio/transcriptions 语音转写协议' },
 ];
 
+export function isModelIndependentPricing(model?: Pick<ModelCatalogDTO, 'independent_pricing' | 'follow_default_multiplier'> | null): boolean {
+  if (!model) return false;
+  if (typeof model.independent_pricing === 'boolean') return model.independent_pricing;
+  if (typeof model.follow_default_multiplier === 'boolean') return !model.follow_default_multiplier;
+  return false;
+}
+
 export function formatPriceSourceLabel(src?: string): { text: string; color: string } {
   switch (src) {
     case 'models.dev':
@@ -297,7 +316,7 @@ export function formatPriceSourceLabel(src?: string): { text: string; color: str
     case 'auto_estimated':
       return { text: '模态默认估价', color: 'default' };
     case 'manual':
-      return { text: '手动锁定价格', color: 'gold' };
+      return { text: '手动独立锁价', color: 'gold' };
     default:
       return { text: src || '基准成本库', color: 'default' };
   }
@@ -308,8 +327,11 @@ export function formatTaskUsageSummary(task: GenTaskDTO): string {
   if (mod === 'text') {
     const p = task.prompt_tokens ?? 0;
     const c = task.completion_tokens ?? 0;
-    if (p > 0 || c > 0) {
-      return `输入 ${p.toLocaleString()} / 输出 ${c.toLocaleString()} Tokens`;
+    const cached = task.cached_tokens ?? 0;
+    if (p > 0 || c > 0 || cached > 0) {
+      return cached > 0
+        ? `入 ${p.toLocaleString()} (缓存 ${cached.toLocaleString()}) / 出 ${c.toLocaleString()} Tok`
+        : `入 ${p.toLocaleString()} / 出 ${c.toLocaleString()} Tok`;
     }
     return '文本请求';
   }

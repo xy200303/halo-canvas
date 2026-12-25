@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/halocanvas/halo-canvas/backend/internal/pkg/opregistry"
+	"halo-canvas/internal/shared/opregistry"
 )
 
 func TestArchitectureBoundaries(t *testing.T) {
@@ -36,12 +36,12 @@ func TestArchitectureBoundaries(t *testing.T) {
 			t.Fatalf("parse %s: %v", slashRel, err)
 		}
 
-		// Gate 1: Bare `go ...` statements are forbidden inside module/ and router/ (must use pkg/async.Go)
+		// Gate 1: Bare `go ...` statements are forbidden inside module/ and router/ (must use shared/async.Go)
 		if strings.HasPrefix(slashRel, "module/") || strings.HasPrefix(slashRel, "router/") {
 			ast.Inspect(fileAST, func(n ast.Node) bool {
 				if goStmt, ok := n.(*ast.GoStmt); ok {
 					pos := fset.Position(goStmt.Pos())
-					t.Errorf("arch gate violation at %s:%d: bare 'go' statement forbidden; use pkg/async.Go", slashRel, pos.Line)
+					t.Errorf("arch gate violation at %s:%d: bare 'go' statement forbidden; use shared/async.Go", slashRel, pos.Line)
 				}
 				return true
 			})
@@ -67,24 +67,26 @@ func TestArchitectureBoundaries(t *testing.T) {
 			})
 		}
 
-		// Gate 4: Every Require("perm") in router/ must be registered in opregistry.Default
-		if strings.HasPrefix(slashRel, "router/") {
+		// Gate 4: Every Require("perm") in controller/ or router/ must be registered in opregistry.Default
+		if strings.Contains(slashRel, "/controller/") || strings.HasPrefix(slashRel, "router/") {
 			ast.Inspect(fileAST, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
-				if !ok || len(call.Args) != 1 {
+				if !ok || len(call.Args) == 0 {
 					return true
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
 				if !ok || sel.Sel.Name != "Require" {
 					return true
 				}
-				lit, ok := call.Args[0].(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
-					return true
-				}
-				permCode, _ := strconv.Unquote(lit.Value)
-				if !opregistry.Default.Exists(permCode) {
-					t.Errorf("arch gate violation in %s: unregistered permission %q in Require()", slashRel, permCode)
+				for _, arg := range call.Args {
+					lit, ok := arg.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						continue
+					}
+					permCode, _ := strconv.Unquote(lit.Value)
+					if !opregistry.Default.Exists(permCode) {
+						t.Errorf("arch gate violation in %s: unregistered permission %q in Require()", slashRel, permCode)
+					}
 				}
 				return true
 			})
