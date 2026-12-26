@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet, useLocation, useNavigate } from '@tanstack/react-router';
-import { ShieldAlert } from 'lucide-react';
+import { LoaderCircle, ShieldAlert } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useAdminStore } from '@/stores/useAdminStore';
 import { normalizeAppPathname } from '@/router/router';
 import {
@@ -16,12 +17,16 @@ import { AdminHeader } from './layout/AdminHeader';
 import { PageTabs } from './layout/PageTabs';
 import { AppSidebar } from './layout/AppSidebar';
 
-const PersonalCenterModal = lazy(() =>
-  import('@/components/common/PersonalCenterModal').then((m) => ({ default: m.PersonalCenterModal })),
-);
-const PreferencesModal = lazy(() =>
-  import('@/components/common/PreferencesModal').then((m) => ({ default: m.PreferencesModal })),
-);
+const loadPersonalCenterModal = () =>
+  import('@/components/common/PersonalCenterModal').then((m) => ({ default: m.PersonalCenterModal }));
+const loadPreferencesModal = () =>
+  import('@/components/common/PreferencesModal').then((m) => ({ default: m.PreferencesModal }));
+const PersonalCenterModal = lazy(loadPersonalCenterModal);
+const PreferencesModal = lazy(loadPreferencesModal);
+const preloadAdminModals = () => {
+  void loadPersonalCenterModal();
+  void loadPreferencesModal();
+};
 
 export default function AdminLayout() {
   const { t } = useTranslation();
@@ -120,6 +125,7 @@ export default function AdminLayout() {
       <SidebarInset>
         <AdminHeader
           chain={chain}
+          onPreloadModals={preloadAdminModals}
           onPersonal={() => setPanel('personal')}
           onSettings={() => setPanel('settings')}
         />
@@ -127,15 +133,33 @@ export default function AdminLayout() {
         <main
           id="halo-admin-main-content"
           tabIndex={-1}
-          className="min-h-0 flex-1 overflow-auto overscroll-contain bg-sidebar p-3 outline-none md:p-5 xl:p-6"
+          className="min-h-0 flex-1 overflow-auto overscroll-contain bg-sidebar p-3 outline-none [scrollbar-gutter:stable] md:p-5 xl:p-6"
         >
-          <Suspense fallback={<div role="status" className="p-4 text-muted-foreground">{t('common.loading')}</div>}>
-            <Outlet />
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                aria-label={t('common.loading')}
+                className="grid min-h-48 place-items-center text-muted-foreground"
+              >
+                <LoaderCircle className="size-5 text-primary" />
+              </div>
+            }
+          >
+            <motion.div
+              key={active.key}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              className="min-w-0"
+            >
+              <Outlet />
+            </motion.div>
           </Suspense>
         </main>
       </SidebarInset>
       {panel && (
-        <Suspense fallback={<span role="status">{t('common.loading')}</span>}>
+        <Suspense fallback={null}>
           {panel === 'personal' && token && (
             <PersonalCenterModal
               token={token}

@@ -34,11 +34,12 @@ interface AdminHeaderProps {
   chain: AdminMenuItem[];
   onPersonal: () => void;
   onSettings: () => void;
+  onPreloadModals?: () => void;
 }
 
 const itemClass = 'gap-3 pointer-fine:min-h-9 [&_svg]:text-muted-foreground';
 
-export function AdminHeader({ chain, onPersonal, onSettings }: AdminHeaderProps) {
+export function AdminHeader({ chain, onPersonal, onSettings, onPreloadModals }: AdminHeaderProps) {
   const { t } = useTranslation();
   const { isMobile } = useSidebar();
   const navigate = useNavigate();
@@ -145,7 +146,11 @@ export function AdminHeader({ chain, onPersonal, onSettings }: AdminHeaderProps)
         >
           {fullscreen ? <Minimize /> : <Maximize />}
         </Button>
-        <DropdownMenu>
+        <DropdownMenu
+          onOpenChange={(open) => {
+            if (open) onPreloadModals?.();
+          }}
+        >
           <DropdownMenuTrigger
             render={
               <Button
@@ -154,6 +159,7 @@ export function AdminHeader({ chain, onPersonal, onSettings }: AdminHeaderProps)
                 data-account-trigger=""
                 className="ml-1 rounded-full pointer-fine:size-9"
                 aria-label={name}
+                onPointerEnter={onPreloadModals}
               />
             }
           >

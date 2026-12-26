@@ -150,6 +150,7 @@
     "refreshQr": "刷新二维码",
     "qrExpired": "二维码已过期，请点击刷新",
     "qrUnavailable": "暂无法加载二维码",
+    "wechatUnbound": "该微信号尚未关联管理员手机账号，请先使用密码登录",
     "phoneLabel": "手机号码",
     "phonePlaceholder": "请输入 11 位手机号码",
     "passwordLabel": "登录密码",

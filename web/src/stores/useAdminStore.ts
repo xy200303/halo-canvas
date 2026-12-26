@@ -249,6 +249,24 @@ export const useAdminStore = create<AdminUiState>((set, get) => ({
 
   setColorScheme: (scheme) => {
     window.localStorage.setItem('halo_admin_theme', scheme);
+    const doc =
+      typeof document !== 'undefined'
+        ? (document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } })
+        : undefined;
+    const reduce =
+      typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (doc?.startViewTransition && !reduce && doc.documentElement.dataset.theme !== scheme) {
+      doc.documentElement.dataset.themeSwitching = 'true';
+      void doc
+        .startViewTransition(() => {
+          applyDomTheme(scheme);
+          set({ colorScheme: scheme });
+        })
+        .finished.finally(() => {
+          delete doc.documentElement.dataset.themeSwitching;
+        });
+      return;
+    }
     applyDomTheme(scheme);
     set({ colorScheme: scheme });
   },

@@ -294,9 +294,8 @@ export function LedgerPage() {
         }
       />
 
-      {reconcileOpen && (
-        <Dialog open onOpenChange={(open) => { if (!open) setReconcileOpen(false); }}>
-          <DialogContent className="flex max-h-[88dvh] w-[min(48rem,94vw)] flex-col gap-0 overflow-clip p-0">
+      <Dialog open={reconcileOpen} onOpenChange={setReconcileOpen}>
+        <DialogContent className="flex max-h-[88dvh] w-[min(48rem,94vw)] flex-col gap-0 overflow-clip p-0">
             <div className="flex shrink-0 items-center justify-between gap-3 border-0 border-b border-solid border-border/70 px-6 py-4">
               <DialogTitle className="flex items-center gap-2">
                 <Scale className="size-5 text-primary" />
@@ -410,7 +409,6 @@ export function LedgerPage() {
             </div>
           </DialogContent>
         </Dialog>
-      )}
     </>
   );
 }

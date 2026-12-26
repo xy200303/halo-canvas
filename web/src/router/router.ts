@@ -19,9 +19,13 @@ export const router = createRouter({
   parseSearch: parseSearchWith((value) => value),
   stringifySearch: stringifySearchWith(JSON.stringify),
   defaultPreload: 'intent',
-  defaultPreloadStaleTime: 0,
-  defaultPendingMs: 150,
-  defaultPendingMinMs: 0,
+  defaultPreloadStaleTime: 15_000,
+  defaultPendingMs: 180,
+  defaultPendingMinMs: 220,
+  defaultViewTransition: {
+    types: ({ fromLocation, toLocation }) =>
+      fromLocation && fromLocation.pathname !== toLocation.pathname ? ['route-fade'] : false,
+  },
 });
 
 declare module '@tanstack/react-router' {

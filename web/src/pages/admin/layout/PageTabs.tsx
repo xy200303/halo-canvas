@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, X } from 'lucide-react';
+import { motion } from 'motion/react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useTagsViewStore, type VisitedTag } from '@/stores/useTagsViewStore';
@@ -22,6 +23,7 @@ export function PageTabs({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const router = useRouter();
   const search = useSearch({ from: '/_authenticated' });
   const ref = useRef<HTMLButtonElement>(null);
   const { tags, visitTag, closeTag, closeOthers } = useTagsViewStore();
@@ -87,15 +89,20 @@ export function PageTabs({
                 render={
                   <div
                     data-active={current}
-                    className="flex shrink-0 items-center border-0 border-b-2 border-solid border-transparent text-muted-foreground transition-colors hover:text-foreground data-[active=true]:border-primary data-[active=true]:font-medium data-[active=true]:text-primary"
+                    className="relative flex shrink-0 items-center text-muted-foreground transition-colors hover:text-foreground data-[active=true]:font-medium data-[active=true]:text-primary"
                   />
                 }
               >
                 <Button
                   variant="ghost"
                   ref={current ? ref : undefined}
-                  className="gap-2 rounded-none px-2.5 text-[0.8125rem] font-[inherit] text-inherit hover:bg-transparent focus-visible:ring-inset pointer-fine:min-h-9.5 [&_svg]:size-3.5"
+                  className="gap-2 rounded-none px-2.5 text-[0.8125rem] font-[inherit] text-inherit hover:bg-transparent focus-visible:ring-inset active:scale-100 pointer-fine:min-h-9.5 [&_svg]:size-3.5"
                   aria-current={current ? 'page' : undefined}
+                  onPointerEnter={() => {
+                    if (!current) {
+                      void router.preloadRoute({ to: tag.path, search: tag.search }).catch(() => undefined);
+                    }
+                  }}
                   onClick={() => open(tag)}
                   onKeyDown={(event) => {
                     if (tag.path !== home && (event.key === 'Delete' || event.key === 'Backspace')) {
@@ -117,6 +124,13 @@ export function PageTabs({
                   >
                     <X className="size-3" />
                   </Button>
+                )}
+                {current && (
+                  <motion.span
+                    layoutId="admin-page-tabs-indicator"
+                    transition={{ type: 'spring', stiffness: 520, damping: 40 }}
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-primary"
+                  />
                 )}
               </ContextMenu.Trigger>
               <ContextMenu.Portal>

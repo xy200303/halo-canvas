@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Globe, LoaderCircle, Moon, QrCode, RefreshCw, Sun } from 'lucide-react';
+import { motion } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearch } from '@tanstack/react-router';
@@ -58,7 +59,6 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [sendingSms, setSendingSms] = useState(false);
   const [smsCooldown, setSmsCooldown] = useState(0);
-  const [error, setError] = useState('');
   const pendingRef = useRef(false);
   const [authConfig, setAuthConfig] = useState<PublicAuthConfigDTO>({
     register_enabled: true,
@@ -125,11 +125,11 @@ export function LoginPage() {
               toast.success(t('auth.loginSuccess', { name: profile.name }));
               void navigate({ to: redirectTarget, replace: true });
             } catch (err) {
-              setError(err instanceof Error ? err.message : t('auth.roleBlocked'));
+              toast.error(err instanceof Error ? err.message : t('auth.roleBlocked'));
               setWechatScanMode(false);
             }
           } else if (st.status === 'bind_required') {
-            setError('该微信号尚未关联管理员手机账号，请先使用密码登录');
+            toast.error(t('auth.wechatUnbound'));
             setWechatScanMode(false);
           } else if (st.status === 'expired') {
             setQrExpired(true);
@@ -178,7 +178,6 @@ export function LoginPage() {
     if (!(field instanceof HTMLInputElement) || !field.reportValidity() || sendingSms || smsCooldown > 0) return;
     const phone = field.value.trim();
     setSendingSms(true);
-    setError('');
     try {
       const res = await adminRequest<{ cooldown_seconds: number }>('/api/v1/auth/sms/send', {
         method: 'POST',
@@ -188,7 +187,7 @@ export function LoginPage() {
       setSmsCooldown(res.cooldown_seconds || 60);
       toast.success(t('auth.smsSent'));
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('common.actionFailed'));
+      toast.error(err instanceof Error ? err.message : t('common.actionFailed'));
     } finally {
       setSendingSms(false);
     }
@@ -203,7 +202,6 @@ export function LoginPage() {
 
     pendingRef.current = true;
     setSubmitting(true);
-    setError('');
     try {
       if (isSms) {
         const code = String(data.get('smsCode') ?? '').trim();
@@ -236,9 +234,9 @@ export function LoginPage() {
         err.status === 403 &&
         (err.code === 'ADMIN_ACCESS_DENIED' || err.code === 'FORBIDDEN')
       ) {
-        setError(t('auth.roleBlocked'));
+        toast.error(t('auth.roleBlocked'));
       } else {
-        setError(err instanceof Error ? err.message : t('common.actionFailed'));
+        toast.error(err instanceof Error ? err.message : t('common.actionFailed'));
       }
     } finally {
       pendingRef.current = false;
@@ -294,21 +292,28 @@ export function LoginPage() {
 
       {authConfig.sms_login_enabled && (
         <div className="auth-tabs" role="group" aria-label={t('auth.welcomeTitle')}>
-          {(['password', 'sms'] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              className="auth-tab"
-              disabled={submitting || sendingSms}
-              aria-pressed={phoneTab === tab}
-              onClick={() => {
-                setPhoneTab(tab);
-                setError('');
-              }}
-            >
-              {t(tab === 'password' ? 'auth.tabPassword' : 'auth.tabSms')}
-            </button>
-          ))}
+          {(['password', 'sms'] as const).map((tab) => {
+            const activeTab = phoneTab === tab;
+            return (
+              <button
+                key={tab}
+                type="button"
+                className="auth-tab"
+                disabled={submitting || sendingSms}
+                aria-pressed={activeTab}
+                onClick={() => setPhoneTab(tab)}
+              >
+                {activeTab && (
+                  <motion.span
+                    layoutId="halo-auth-tab-pill"
+                    transition={{ type: 'spring', stiffness: 520, damping: 40 }}
+                    className="auth-tab-pill"
+                  />
+                )}
+                <span className="relative z-1">{t(tab === 'password' ? 'auth.tabPassword' : 'auth.tabSms')}</span>
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -331,15 +336,6 @@ export function LoginPage() {
           />
         )}
 
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-solid border-destructive/22 bg-destructive/7 px-3.5 py-2.5 text-[0.84375rem] leading-snug text-destructive"
-          >
-            {error}
-          </div>
-        )}
-
         <Button
           type="submit"
           className="mt-1.5 h-11 w-full rounded-xl text-[0.90625rem] font-medium pointer-fine:h-10.5 pointer-fine:min-h-10.5"
@@ -356,10 +352,7 @@ export function LoginPage() {
           variant="outline"
           className="mt-3 h-11 w-full rounded-xl text-sm pointer-fine:h-10.5 pointer-fine:min-h-10.5"
           disabled={submitting || sendingSms}
-          onClick={() => {
-            setError('');
-            setWechatScanMode(true);
-          }}
+          onClick={() => setWechatScanMode(true)}
         >
           <QrCode aria-hidden="true" />
           {t('auth.tabWechat')}

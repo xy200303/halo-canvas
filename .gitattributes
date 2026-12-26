@@ -2,3 +2,4 @@
 deploy/Dockerfile text eol=lf
 deploy/Dockerfile.dockerignore text eol=lf
 *.sql text eol=lf
+web/src/routeTree.gen.ts text eol=lf

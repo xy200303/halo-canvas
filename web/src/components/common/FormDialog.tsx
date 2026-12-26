@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, useState } from 'react';
+import { type ComponentProps, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Eye, EyeOff, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -11,7 +11,7 @@ interface Props {
   triggerId?: string;
   children: ReactNode;
   onClose: () => void;
-  onSubmit: ComponentProps<'form'>['onSubmit'];
+  onSubmit?: ComponentProps<'form'>['onSubmit'];
   busy?: boolean;
   disabled?: boolean;
   submitLabel?: string;
@@ -32,9 +32,47 @@ export function FormDialog({
   extraWide,
 }: Props) {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(true);
+  const closedRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
   const [origin] = useState(() => (typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null));
+
+  const finalizeClose = useCallback(() => {
+    if (closedRef.current) return;
+    closedRef.current = true;
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    onClose();
+  }, [onClose]);
+
+  const requestClose = useCallback(() => {
+    if (busy) return;
+    setOpen(false);
+    if (timerRef.current === null && typeof window !== 'undefined') {
+      timerRef.current = window.setTimeout(finalizeClose, 200);
+    }
+  }, [busy, finalizeClose]);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
   return (
-    <Dialog open disablePointerDismissal onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+    <Dialog
+      open={open}
+      disablePointerDismissal
+      onOpenChange={(next) => {
+        if (!next && !busy) requestClose();
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next) finalizeClose();
+      }}
+    >
       <DialogContent
         className={cn(
           'flex max-h-[90dvh] flex-col gap-0 overflow-clip p-0',
@@ -54,7 +92,7 @@ export function FormDialog({
             size="icon"
             className="pointer-fine:size-8"
             disabled={busy}
-            onClick={onClose}
+            onClick={requestClose}
             aria-label={t('common.close')}
           >
             <X />
@@ -64,8 +102,8 @@ export function FormDialog({
           className="flex min-h-0 flex-1 flex-col"
           autoComplete="off"
           onSubmit={(event) => {
-            if (busy || disabled) event.preventDefault();
-            else onSubmit?.(event);
+            if (!onSubmit || busy || disabled) event.preventDefault();
+            else onSubmit(event);
           }}
         >
           <div
@@ -75,12 +113,14 @@ export function FormDialog({
             {children}
           </div>
           <div className="flex shrink-0 flex-wrap justify-end gap-3 border-0 border-t border-solid border-border/70 bg-popover px-6 py-3.5">
-            <Button variant="outline" className="min-w-24" disabled={busy} onClick={onClose}>
+            <Button variant="outline" className="min-w-24" disabled={busy} onClick={requestClose}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" className="min-w-24" disabled={busy || disabled}>
-              {busy ? t('common.loading') : submitLabel ?? t('common.save')}
-            </Button>
+            {onSubmit && (
+              <Button type="submit" className="min-w-24" disabled={busy || disabled}>
+                {busy ? t('common.loading') : submitLabel ?? t('common.save')}
+              </Button>
+            )}
           </div>
         </form>
       </DialogContent>

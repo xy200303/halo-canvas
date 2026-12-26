@@ -1,10 +1,9 @@
 import { toast } from 'sonner';
-import { CameraIcon, PencilLineIcon, XIcon } from 'lucide-react';
+import { CameraIcon, PencilLineIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { adminRequest } from '@/api/client';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
@@ -498,22 +497,13 @@ function PhoneForm({
 
   if (!enabled) {
     return (
-      <Dialog open onOpenChange={(open) => { if (!open) cancel(); }}>
-        <DialogContent aria-describedby={undefined} className="w-[min(28rem,94vw)]">
-          <div className="flex items-center justify-between gap-3">
-            <DialogTitle>{t('personalCenter.changePhone')}</DialogTitle>
-            <Button variant="ghost" size="icon" onClick={cancel} aria-label={t('common.close')}>
-              <XIcon />
-            </Button>
-          </div>
-          <p className="m-0 text-sm text-muted-foreground">{t('personalCenter.smsDisabled')}</p>
-          <div className="flex justify-end">
-            <Button variant="outline" className="min-w-24" onClick={cancel}>
-              {t('common.cancel')}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <FormDialog
+        title={t('personalCenter.changePhone')}
+        triggerId="personal-change-phone"
+        onClose={cancel}
+      >
+        <p className="m-0 text-sm text-muted-foreground">{t('personalCenter.smsDisabled')}</p>
+      </FormDialog>
     );
   }
 

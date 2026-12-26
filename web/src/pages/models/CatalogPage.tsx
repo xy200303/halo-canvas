@@ -183,6 +183,7 @@ export function CatalogPage() {
   const [configOpen, setConfigOpen] = useState(false);
   const [configDraft, setConfigDraft] = useState<PricingSyncConfigDTO | null>(null);
   const [syncPreview, setSyncPreview] = useState<PricingSyncPreviewDTO | null>(null);
+  const [syncDialogOpen, setSyncDialogOpen] = useState(false);
   const [selectedSyncKeys, setSelectedSyncKeys] = useState<Set<string>>(new Set());
   const [forceOverrideConflicts, setForceOverrideConflicts] = useState(false);
 
@@ -235,6 +236,7 @@ export function CatalogPage() {
     mutationFn: () => adminRequest<PricingSyncPreviewDTO>('/admin/api/v1/models/sync-preview', { method: 'POST' }),
     onSuccess: (res) => {
       setSyncPreview(res);
+      setSyncDialogOpen(true);
       const nonConflicts = (res.diffs ?? []).filter((d) => !d.has_conflict).map((d) => d.model_key);
       setSelectedSyncKeys(new Set(nonConflicts));
       setForceOverrideConflicts(false);
@@ -250,7 +252,7 @@ export function CatalogPage() {
       }),
     onSuccess: (res) => {
       toast.success(res.message || `已同步更新 ${res.updated_models} 个模型报价`);
-      setSyncPreview(null);
+      setSyncDialogOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['admin-models-catalog'] });
       void queryClient.invalidateQueries({ queryKey: ['admin-models-pricing-config'] });
     },
@@ -779,11 +781,19 @@ export function CatalogPage() {
 
       {/* External Price Sync Preview & Apply Modal */}
       {syncPreview && (
-        <Dialog open onOpenChange={(open) => { if (!open && !syncApplyMutation.isPending) setSyncPreview(null); }}>
+        <Dialog
+          open={syncDialogOpen}
+          onOpenChange={(open) => {
+            if (!open && !syncApplyMutation.isPending) setSyncDialogOpen(false);
+          }}
+          onOpenChangeComplete={(open) => {
+            if (!open) setSyncPreview(null);
+          }}
+        >
           <DialogContent className="flex max-h-[90dvh] w-[min(64rem,95vw)] flex-col gap-0 overflow-clip p-0">
             <div className="flex shrink-0 items-center justify-between border-0 border-b border-solid border-border/70 px-6 py-4">
               <DialogTitle>外部公开 / New API 报价差异预览与勾选同步</DialogTitle>
-              <Button variant="ghost" size="icon" onClick={() => setSyncPreview(null)} aria-label={t('common.close')}>
+              <Button variant="ghost" size="icon" onClick={() => setSyncDialogOpen(false)} aria-label={t('common.close')}>
                 <X />
               </Button>
             </div>
@@ -890,7 +900,7 @@ export function CatalogPage() {
             </div>
 
             <div className="flex shrink-0 justify-end gap-3 border-0 border-t border-solid border-border/70 bg-popover px-6 py-3.5">
-              <Button variant="outline" onClick={() => setSyncPreview(null)}>
+              <Button variant="outline" onClick={() => setSyncDialogOpen(false)}>
                 {t('common.cancel')}
               </Button>
               <Button

@@ -150,6 +150,7 @@
     "refreshQr": "Refresh QR",
     "qrExpired": "QR code expired, click to refresh",
     "qrUnavailable": "QR code unavailable",
+    "wechatUnbound": "This WeChat account is not linked to an administrator phone number. Please sign in with password first.",
     "phoneLabel": "Phone Number",
     "phonePlaceholder": "Enter 11-digit phone number",
     "passwordLabel": "Password",

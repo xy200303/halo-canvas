@@ -126,7 +126,9 @@ export function PersonalHistory({ token, kind }: { token: string; kind: Personal
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [page, setPage] = useState(1);
   const [ledgerDetail, setLedgerDetail] = useState<PersonalLedgerEntryDTO | null>(null);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
   const [callDetail, setCallDetail] = useState<PersonalCallRecordDTO | null>(null);
+  const [callOpen, setCallOpen] = useState(false);
   const detailTriggerId = useRef('');
   const [refreshing, setRefreshing] = useState(false);
   const label = (key: string) => t('personalBilling.' + key);
@@ -465,6 +467,7 @@ export function PersonalHistory({ token, kind }: { token: string; kind: Personal
                           onClick={() => {
                             detailTriggerId.current = 'personal-ledger-' + entry.id;
                             setLedgerDetail(entry);
+                            setLedgerOpen(true);
                           }}
                         >
                           {label('show')}
@@ -520,6 +523,7 @@ export function PersonalHistory({ token, kind }: { token: string; kind: Personal
                           onClick={() => {
                             detailTriggerId.current = 'personal-call-' + record.id;
                             setCallDetail(record);
+                            setCallOpen(true);
                           }}
                         >
                           {label('show')}
@@ -566,14 +570,20 @@ export function PersonalHistory({ token, kind }: { token: string; kind: Personal
       )}
 
       {/* Ledger Detail Dialog */}
-      <Dialog open={!!ledgerDetail} onOpenChange={(open) => { if (!open) setLedgerDetail(null); }}>
+      <Dialog
+        open={ledgerOpen}
+        onOpenChange={setLedgerOpen}
+        onOpenChangeComplete={(open) => {
+          if (!open) setLedgerDetail(null);
+        }}
+      >
         <DialogContent
           className="w-[min(32rem,94vw)]"
           finalFocus={() => (detailTriggerId.current ? document.getElementById(detailTriggerId.current) : null)}
         >
           <div className="flex items-center justify-between gap-3">
             <DialogTitle>{label('billDetail')}</DialogTitle>
-            <Button variant="ghost" size="icon" onClick={() => setLedgerDetail(null)} aria-label={t('common.close')}>
+            <Button variant="ghost" size="icon" onClick={() => setLedgerOpen(false)} aria-label={t('common.close')}>
               <XIcon />
             </Button>
           </div>
@@ -638,14 +648,20 @@ export function PersonalHistory({ token, kind }: { token: string; kind: Personal
       </Dialog>
 
       {/* Call Detail Dialog */}
-      <Dialog open={!!callDetail} onOpenChange={(open) => { if (!open) setCallDetail(null); }}>
+      <Dialog
+        open={callOpen}
+        onOpenChange={setCallOpen}
+        onOpenChangeComplete={(open) => {
+          if (!open) setCallDetail(null);
+        }}
+      >
         <DialogContent
           className="w-[min(32rem,94vw)]"
           finalFocus={() => (detailTriggerId.current ? document.getElementById(detailTriggerId.current) : null)}
         >
           <div className="flex items-center justify-between gap-3">
             <DialogTitle>{label('callDetail')}</DialogTitle>
-            <Button variant="ghost" size="icon" onClick={() => setCallDetail(null)} aria-label={t('common.close')}>
+            <Button variant="ghost" size="icon" onClick={() => setCallOpen(false)} aria-label={t('common.close')}>
               <XIcon />
             </Button>
           </div>

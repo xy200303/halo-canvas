@@ -78,6 +78,7 @@
   border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
 }
 .auth-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -90,19 +91,25 @@
   color: var(--muted-foreground);
   font: 500 0.875rem/1.4 var(--ui-font);
   cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 .auth-tab:hover:not(:disabled):not([aria-pressed='true']) {
   color: var(--foreground);
   background: color-mix(in srgb, var(--background) 48%, transparent);
 }
 .auth-tab[aria-pressed='true'] {
-  background: var(--background);
   color: var(--foreground);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgb(15 23 42 / 0.08), 0 1px 2px rgb(15 23 42 / 0.04);
 }
-:root[data-theme='dark'] .auth-tab[aria-pressed='true'] {
+.auth-tab-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  background: var(--background);
+  box-shadow: 0 1px 3px rgb(15 23 42 / 0.08), 0 1px 2px rgb(15 23 42 / 0.04);
+  pointer-events: none;
+}
+:root[data-theme='dark'] .auth-tab-pill {
   background: color-mix(in srgb, var(--foreground) 10%, var(--muted));
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.06);
 }

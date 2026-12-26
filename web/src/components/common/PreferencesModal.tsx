@@ -1,4 +1,5 @@
 import { MonitorIcon, MoonIcon, SunIcon } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
@@ -33,18 +34,30 @@ export function PreferencesModal({ onClose }: { onClose: () => void }) {
             <p className="m-0 mt-1 text-sm text-muted-foreground">{t('settingsModal.appearanceDesc')}</p>
           </div>
           <div className="flex gap-1 rounded-xl bg-muted p-1" role="group" aria-label={t('settingsModal.appearanceLabel')}>
-            {(['light', 'dark'] as const).map((value) => (
-              <Button
-                key={value}
-                variant="ghost"
-                className="aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm dark:aria-pressed:bg-[color-mix(in_srgb,var(--foreground)_11%,var(--muted))] dark:aria-pressed:ring-1 dark:aria-pressed:ring-white/10 pointer-fine:min-h-9"
-                aria-pressed={colorScheme === value}
-                onClick={() => setColorScheme(value)}
-              >
-                {value === 'light' ? <SunIcon /> : <MoonIcon />}
-                {t(value === 'light' ? 'settingsModal.light' : 'settingsModal.dark')}
-              </Button>
-            ))}
+            {(['light', 'dark'] as const).map((value) => {
+              const selected = colorScheme === value;
+              return (
+                <Button
+                  key={value}
+                  variant="ghost"
+                  className="relative hover:bg-transparent aria-pressed:text-foreground pointer-fine:min-h-9"
+                  aria-pressed={selected}
+                  onClick={() => setColorScheme(value)}
+                >
+                  {selected && (
+                    <motion.span
+                      layoutId="halo-preferences-theme-pill"
+                      transition={{ type: 'spring', stiffness: 500, damping: 38 }}
+                      className="pointer-events-none absolute inset-0 rounded-lg bg-background shadow-sm dark:bg-[color-mix(in_srgb,var(--foreground)_11%,var(--muted))] dark:ring-1 dark:ring-white/10"
+                    />
+                  )}
+                  <span className="relative z-1 inline-flex items-center gap-2">
+                    {value === 'light' ? <SunIcon /> : <MoonIcon />}
+                    {t(value === 'light' ? 'settingsModal.light' : 'settingsModal.dark')}
+                  </span>
+                </Button>
+              );
+            })}
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-0 border-t border-solid border-border pt-6">
