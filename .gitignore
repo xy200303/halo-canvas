@@ -19,6 +19,8 @@ desktop/vendor/infinite-canvas/packages/workbench/public/plugins/
 .env
 .env.*
 !.env.example
+.alipay-sandbox.json*
+**/.alipay-sandbox.json*
 
 # Local SQLite & Runtime Discovery
 *.sqlite

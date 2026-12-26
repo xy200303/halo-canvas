@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Dialog } from 'radix-ui';
-import { Clock, QrCode, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { Clock, ExternalLink, QrCode, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@infinite-canvas/plugin-sdk/ui/button';
 import { cn } from '@infinite-canvas/plugin-sdk/ui/utils';
@@ -247,6 +247,21 @@ export function HaloPaymentCheckoutModal() {
                         : '请使用手机支付宝「扫一扫」完成支付，到账自动激活'}
                   </span>
                 </div>
+
+                {activeChannel === 'alipay_qr' &&
+                !countdown.expired &&
+                /^https?:\/\//i.test(order.code_url || '') ? (
+                  <button
+                    type="button"
+                    onClick={() => window.open(order.code_url, '_blank', 'noopener,noreferrer')}
+                    className="mt-2.5 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border/70 bg-foreground/[0.035] px-3 py-1.5 text-xs font-medium text-foreground/90 transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
+                  >
+                    <ExternalLink className="size-3.5 text-sky-500" />
+                    <span>
+                      {isEn ? 'Open Alipay Web Cashier in Browser' : '在浏览器打开支付宝网页收银台'}
+                    </span>
+                  </button>
+                ) : null}
               </div>
 
               {/* Footer Actions */}

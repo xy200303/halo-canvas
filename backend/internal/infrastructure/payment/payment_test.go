@@ -329,3 +329,99 @@ func TestRenderQRSVGLongCheckoutURLWithoutTruncation(t *testing.T) {
 		t.Fatalf("expected base64 SVG data URI, got %s", dataURI)
 	}
 }
+
+func TestAlipayPagePayFormWebhookQueryRefundAndRawBase64Keys(t *testing.T) {
+	appPriv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa generate: %v", err)
+	}
+	aliPlatPriv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("rsa generate: %v", err)
+	}
+
+	// Simulate raw single-line Base64 keys without PEM headers (exact format from Alipay Key Tool & ~/.config/*.keytext)
+	pkcs1RawB64 := base64.StdEncoding.EncodeToString(x509.MarshalPKCS1PrivateKey(appPriv))
+	aliPubDER, _ := x509.MarshalPKIXPublicKey(&aliPlatPriv.PublicKey)
+	aliPubRawB64 := base64.StdEncoding.EncodeToString(aliPubDER)
+
+	reg := NewRegistry(config.WeChatPayConfig{}, config.AlipayConfig{
+		AppID:              "2021007134606376",
+		PrivateKeyPEM:      pkcs1RawB64,
+		AlipayPublicKeyPEM: aliPubRawB64,
+		NotifyURL:          "https://halo.etvec.cn/api/v1/webhooks/payment/alipay",
+		ReturnURL:          "https://halo.etvec.cn/api/v1/billing/alipay/return",
+		GatewayURL:         "https://openapi.alipay.com/gateway.do",
+		ProductMode:        AlipayProductModePage,
+		AppBaseURL:         "https://halo.etvec.cn",
+		CashierSignSecret:  "unit-test-hmac-secret-key",
+	})
+
+	if !reg.AlipayDirectConfigured() || !reg.AlipayPageMode() {
+		t.Fatalf("expected raw Base64 keys + page mode to configure AlipayDirectConfigured")
+	}
+
+	ctx := context.Background()
+	sess, err := reg.CreateQRSession(ctx, CreateQRInput{
+		OrderNo:    "HC20261226001",
+		Subject:    "哈喽画布 · Pro 月付版",
+		AmountYuan: decimal.RequireFromString("49.00"),
+		Channel:    ChannelAlipayQR,
+		ExpireAt:   time.Now().Add(15 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("CreateQRSession page mode error: %v", err)
+	}
+	if !strings.HasPrefix(sess.CodeURL, "https://halo.etvec.cn/api/v1/billing/alipay/cashier/HC20261226001?sig=") {
+		t.Fatalf("unexpected cashier URL: %s", sess.CodeURL)
+	}
+	parsedCashierURL, err := url.Parse(sess.CodeURL)
+	if err != nil {
+		t.Fatalf("parse cashier url: %v", err)
+	}
+	sig := parsedCashierURL.Query().Get("sig")
+	if !reg.VerifyAlipayCashierSig("HC20261226001", sig) {
+		t.Fatalf("expected cashier HMAC signature to verify")
+	}
+	if reg.VerifyAlipayCashierSig("HC20261226002", sig) || reg.VerifyAlipayCashierSig("HC20261226001", sig+"00") {
+		t.Fatalf("expected tampered orderNo or sig to fail HMAC check")
+	}
+
+	htmlForm, err := reg.BuildAlipayPagePayHTML(CreateQRInput{
+		OrderNo:    "HC20261226001",
+		Subject:    "哈喽画布 · Pro 月付版",
+		AmountYuan: decimal.RequireFromString("49.00"),
+		Channel:    ChannelAlipayQR,
+		ExpireAt:   time.Now().Add(15 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("BuildAlipayPagePayHTML error: %v", err)
+	}
+	if !strings.Contains(htmlForm, "https://openapi.alipay.com/gateway.do?charset=utf-8") ||
+		!strings.Contains(htmlForm, "FAST_INSTANT_TRADE_PAY") ||
+		!strings.Contains(htmlForm, "alipay.trade.page.pay") {
+		t.Fatalf("generated HTML missing required Alipay WebPay parameters")
+	}
+
+	// Verify app_id mismatch is rejected on webhook even when signed by platform key
+	badVals := url.Values{}
+	badVals.Set("app_id", "2021999999999999")
+	badVals.Set("out_trade_no", "HC20261226001")
+	badVals.Set("trade_no", "202612262200140099")
+	badVals.Set("total_amount", "49.00")
+	badVals.Set("trade_status", "TRADE_SUCCESS")
+	badVals.Set("sign_type", "RSA2")
+	badContent := buildAlipaySignContent(map[string]string{
+		"app_id":       "2021999999999999",
+		"out_trade_no": "HC20261226001",
+		"trade_no":     "202612262200140099",
+		"total_amount": "49.00",
+		"trade_status": "TRADE_SUCCESS",
+	})
+	badDigest := sha256.Sum256([]byte(badContent))
+	badSig, _ := rsa.SignPKCS1v15(rand.Reader, aliPlatPriv, crypto.SHA256, badDigest[:])
+	badVals.Set("sign", base64.StdEncoding.EncodeToString(badSig))
+	if _, err := reg.VerifyAlipayWebhook(badVals); err == nil {
+		t.Fatalf("expected VerifyAlipayWebhook to reject mismatched app_id")
+	}
+}

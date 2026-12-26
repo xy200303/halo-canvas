@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -153,6 +154,99 @@ func (h *Handler) AlipayWebhook(c *gin.Context) {
 		return
 	}
 	c.String(http.StatusOK, "success")
+}
+
+func renderHaloPayStatusPage(title, subtitle, orderNo, badgeColor string) string {
+	var b strings.Builder
+	b.WriteString(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>`)
+	b.WriteString(html.EscapeString(title))
+	b.WriteString(` · 哈喽画布</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0c0c0e;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:20px;box-sizing:border-box}.card{width:100%;max-width:420px;padding:34px 30px;border-radius:20px;background:#16161a;border:1px solid rgba(255,255,255,.08);text-align:center;box-shadow:0 24px 64px rgba(0,0,0,.6)}.dot{display:inline-block;width:10px;height:10px;border-radius:999px;margin-right:8px;background:`)
+	b.WriteString(badgeColor)
+	b.WriteString(`}h1{margin:0 0 12px;font-size:18px;font-weight:600;display:flex;align-items:center;justify-content:center}p{margin:0;font-size:13px;color:#a1a1aa;line-height:1.65}.order{margin-top:18px;padding:10px 14px;border-radius:10px;background:rgba(255,255,255,.035);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#d4d4d8}</style></head><body><div class="card"><h1><span class="dot"></span>`)
+	b.WriteString(html.EscapeString(title))
+	b.WriteString(`</h1><p>`)
+	b.WriteString(html.EscapeString(subtitle))
+	b.WriteString(`</p>`)
+	if strings.TrimSpace(orderNo) != "" {
+		b.WriteString(`<div class="order">订单号：`)
+		b.WriteString(html.EscapeString(strings.TrimSpace(orderNo)))
+		b.WriteString(`</div>`)
+	}
+	b.WriteString(`</div></body></html>`)
+	return b.String()
+}
+
+func (h *Handler) AlipayCashierPage(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	orderNo := strings.TrimSpace(c.Param("orderNo"))
+	sig := strings.TrimSpace(c.Query("sig"))
+	state, formHTML, ord, err := h.svc.RenderAlipayCashierHTML(c.Request.Context(), orderNo, sig)
+	if err != nil {
+		c.Data(http.StatusBadRequest, "text/html; charset=utf-8", []byte(renderHaloPayStatusPage(
+			"收银台链接无效或暂未开放",
+			"请返回哈喽画布桌面客户端重新发起支付。",
+			orderNo,
+			"#ef4444",
+		)))
+		return
+	}
+	switch state {
+	case "paid":
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(renderHaloPayStatusPage(
+			"该笔订单已完成支付",
+			"会员权益与算力额度已实时到账，您现在可以关闭此页面返回哈喽画布。",
+			ord.OrderNo,
+			"#10b981",
+		)))
+	case "closed":
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(renderHaloPayStatusPage(
+			"订单已关闭或超时释放",
+			"请返回哈喽画布桌面客户端重新选择套餐或算力包下单。",
+			ord.OrderNo,
+			"#f59e0b",
+		)))
+	default:
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(formHTML))
+	}
+}
+
+func (h *Handler) AlipayReturnPage(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	orderNo := strings.TrimSpace(c.Query("out_trade_no"))
+	if orderNo == "" {
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(renderHaloPayStatusPage(
+			"已返回哈喽画布收银确认页",
+			"最终支付结果以服务端账单核验为准，请返回哈喽画布桌面客户端查看权益与算力状态。",
+			"",
+			"#3b82f6",
+		)))
+		return
+	}
+	ord, err := h.svc.SyncAlipayReturnOrder(c.Request.Context(), orderNo)
+	if err != nil || ord == nil {
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(renderHaloPayStatusPage(
+			"正在核验支付状态",
+			"请返回哈喽画布桌面客户端，订单到账后会自动激活会员权益与算力。",
+			orderNo,
+			"#3b82f6",
+		)))
+		return
+	}
+	if ord.Status == "paid" {
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(renderHaloPayStatusPage(
+			"支付宝支付成功",
+			"您的哈喽画布会员权益与算力额度已实时发放，现在可以关闭此浏览器标签页返回软件继续创作。",
+			ord.OrderNo,
+			"#10b981",
+		)))
+		return
+	}
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(renderHaloPayStatusPage(
+		"等待支付结果确认",
+		"暂未查询到支付完成通知；如您已完成付款，请稍候数秒或直接返回哈喽画布桌面客户端查看。",
+		ord.OrderNo,
+		"#f59e0b",
+	)))
 }
 
 func (h *Handler) ZPayWebhook(c *gin.Context) {

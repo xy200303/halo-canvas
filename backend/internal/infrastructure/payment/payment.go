@@ -9,6 +9,7 @@ import (
 	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -19,7 +20,9 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -34,6 +37,9 @@ import (
 const (
 	ChannelWeChatNative = "wechat_native"
 	ChannelAlipayQR     = "alipay_qr"
+
+	AlipayProductModePage      = "page"
+	AlipayProductModePrecreate = "precreate"
 )
 
 var ErrChannelUnconfigured = errors.New("payment channel not configured")
@@ -60,14 +66,15 @@ type QueryResult struct {
 	Paid        bool
 	ChannelTxID string
 	RawState    string
+	AmountYuan  decimal.Decimal
 }
 
 type RefundInput struct {
-	OrderNo      string
-	RefundNo     string
-	TotalYuan    decimal.Decimal
-	RefundYuan   decimal.Decimal
-	Reason       string
+	OrderNo    string
+	RefundNo   string
+	TotalYuan  decimal.Decimal
+	RefundYuan decimal.Decimal
+	Reason     string
 }
 
 type RefundResult struct {
@@ -80,6 +87,7 @@ type WebhookEvent struct {
 	PayChannel  string
 	ChannelTxID string
 	Paid        bool
+	AmountYuan  decimal.Decimal
 }
 
 type Registry struct {
@@ -117,11 +125,15 @@ func NewRegistry(wx config.WeChatPayConfig, ali config.AlipayConfig, zpay ...con
 	if ali.PrivateKeyPEM != "" {
 		if k, err := parseRSAPrivateKey(ali.PrivateKeyPEM); err == nil {
 			reg.aliPrivKey = k
+		} else {
+			log.Printf("[payment] failed to parse ALIPAY_PRIVATE_KEY_PEM: %v", err)
 		}
 	}
 	if ali.AlipayPublicKeyPEM != "" {
 		if k, err := parseRSAPublicKeyOrCert(ali.AlipayPublicKeyPEM); err == nil {
 			reg.aliPubKey = k
+		} else {
+			log.Printf("[payment] failed to parse ALIPAY_PUBLIC_KEY_PEM: %v", err)
 		}
 	}
 	return reg
@@ -133,6 +145,49 @@ func (r *Registry) WeChatDirectConfigured() bool {
 
 func (r *Registry) AlipayDirectConfigured() bool {
 	return r != nil && r.alipayCfg.Configured() && r.aliPrivKey != nil && r.aliPubKey != nil
+}
+
+func (r *Registry) AlipayPageMode() bool {
+	return r != nil && strings.EqualFold(strings.TrimSpace(r.alipayCfg.ProductMode), AlipayProductModePage)
+}
+
+func (r *Registry) alipayCashierHMAC(orderNo string) []byte {
+	secret := strings.TrimSpace(r.alipayCfg.CashierSignSecret)
+	if secret == "" {
+		secret = "halocanvas-alipay-cashier:" + strings.TrimSpace(r.alipayCfg.AppID)
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("alipay-cashier:"))
+	mac.Write([]byte(strings.TrimSpace(orderNo)))
+	sum := mac.Sum(nil)
+	return sum[:16]
+}
+
+// SignAlipayCashierURL returns an HMAC-authenticated public cashier entry URL that serves
+// an auto-submitting alipay.trade.page.pay form for both mobile Alipay QR scans and PC browsers.
+func (r *Registry) SignAlipayCashierURL(orderNo string) string {
+	cleanNo := strings.TrimSpace(orderNo)
+	base := strings.TrimRight(strings.TrimSpace(r.alipayCfg.AppBaseURL), "/")
+	if base == "" {
+		if u, err := url.Parse(strings.TrimSpace(r.alipayCfg.NotifyURL)); err == nil && u.Scheme != "" && u.Host != "" {
+			base = u.Scheme + "://" + u.Host
+		} else {
+			base = "http://127.0.0.1:8080"
+		}
+	}
+	sigHex := hex.EncodeToString(r.alipayCashierHMAC(cleanNo))
+	return fmt.Sprintf("%s/api/v1/billing/alipay/cashier/%s?sig=%s", base, url.PathEscape(cleanNo), sigHex)
+}
+
+func (r *Registry) VerifyAlipayCashierSig(orderNo, sigHex string) bool {
+	if r == nil || strings.TrimSpace(orderNo) == "" || strings.TrimSpace(sigHex) == "" {
+		return false
+	}
+	got, err := hex.DecodeString(strings.TrimSpace(sigHex))
+	if err != nil {
+		return false
+	}
+	return hmac.Equal(got, r.alipayCashierHMAC(orderNo))
 }
 
 func (r *Registry) ZPayConfigured() bool {
@@ -234,7 +289,11 @@ func (r *Registry) CreateQRSession(ctx context.Context, in CreateQRInput) (*QRSe
 			err     error
 		)
 		if r.AlipayDirectConfigured() {
-			codeURL, err = r.alipayPrecreate(ctx, in)
+			if r.AlipayPageMode() {
+				codeURL = r.SignAlipayCashierURL(in.OrderNo)
+			} else {
+				codeURL, err = r.alipayPrecreate(ctx, in)
+			}
 		} else {
 			codeURL, err = r.zpayCreateQR(ctx, in, "alipay")
 		}
@@ -276,6 +335,15 @@ func (r *Registry) QueryOrder(ctx context.Context, payChannel, orderNo string) (
 	default:
 		return &QueryResult{Paid: false, RawState: "UNKNOWN"}, nil
 	}
+}
+
+// CloseOrder closes a pending upstream trade best-effort when an unpaid order is cancelled.
+func (r *Registry) CloseOrder(ctx context.Context, payChannel, orderNo string) error {
+	ch := NormalizeChannel(payChannel)
+	if ch == ChannelAlipayQR && r.AlipayDirectConfigured() {
+		return r.alipayCloseOrder(ctx, orderNo)
+	}
+	return nil
 }
 
 // RefundOrder executes an original-route refund on WeChat Pay V3, Alipay, or ZPAY.
@@ -664,6 +732,124 @@ func (r *Registry) alipayPrecreate(ctx context.Context, in CreateQRInput) (strin
 	return strings.TrimSpace(parsed.Resp.QRCode), nil
 }
 
+// BuildAlipayPagePayHTML constructs a signed HTML auto-submit POST form for Alipay WebPay
+// (alipay.trade.page.pay, product_code=FAST_INSTANT_TRADE_PAY).
+func (r *Registry) BuildAlipayPagePayHTML(in CreateQRInput) (string, error) {
+	if !r.AlipayDirectConfigured() {
+		return "", ErrChannelUnconfigured
+	}
+	if in.AmountYuan.LessThanOrEqual(decimal.Zero) {
+		return "", errors.New("payment amount must be positive")
+	}
+	subj := strings.TrimSpace(in.Subject)
+	if subj == "" {
+		subj = "哈喽画布会员与算力服务"
+	}
+	timeoutExpr := "15m"
+	if !in.ExpireAt.IsZero() {
+		remMin := int(time.Until(in.ExpireAt).Minutes())
+		if remMin < 1 {
+			remMin = 1
+		} else if remMin > 120 {
+			remMin = 120
+		}
+		timeoutExpr = strconv.Itoa(remMin) + "m"
+	}
+	bizBytes, err := json.Marshal(map[string]any{
+		"out_trade_no":    strings.TrimSpace(in.OrderNo),
+		"product_code":    "FAST_INSTANT_TRADE_PAY",
+		"total_amount":    in.AmountYuan.StringFixed(2),
+		"subject":         subj,
+		"timeout_express": timeoutExpr,
+	})
+	if err != nil {
+		return "", err
+	}
+	params := map[string]string{
+		"app_id":      strings.TrimSpace(r.alipayCfg.AppID),
+		"method":      "alipay.trade.page.pay",
+		"format":      "JSON",
+		"charset":     "utf-8",
+		"sign_type":   "RSA2",
+		"timestamp":   time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05"),
+		"version":     "1.0",
+		"biz_content": string(bizBytes),
+	}
+	if notifyURL := strings.TrimSpace(r.alipayCfg.NotifyURL); notifyURL != "" {
+		params["notify_url"] = notifyURL
+	}
+	if returnURL := strings.TrimSpace(r.alipayCfg.ReturnURL); returnURL != "" {
+		params["return_url"] = returnURL
+	}
+	signStr := buildAlipaySignContent(params)
+	digest := sha256.Sum256([]byte(signStr))
+	sigBytes, err := rsa.SignPKCS1v15(rand.Reader, r.aliPrivKey, crypto.SHA256, digest[:])
+	if err != nil {
+		return "", err
+	}
+	params["sign"] = base64.StdEncoding.EncodeToString(sigBytes)
+
+	gw := strings.TrimSpace(r.alipayCfg.GatewayURL)
+	if gw == "" {
+		gw = "https://openapi.alipay.com/gateway.do"
+	}
+	sep := "?"
+	if strings.Contains(gw, "?") {
+		sep = "&"
+	}
+	actionURL := gw + sep + "charset=utf-8"
+
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	b.WriteString(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>正在跳转支付宝收银台 · 哈喽画布</title>`)
+	b.WriteString(`<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0c0c0e;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}.card{max-width:400px;padding:32px 28px;border-radius:18px;background:#16161a;border:1px solid rgba(255,255,255,.08);text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.55)}h1{margin:0 0 10px;font-size:17px;font-weight:600}p{margin:0 0 20px;font-size:13px;color:#a1a1aa;line-height:1.6}button{appearance:none;border:0;border-radius:10px;padding:10px 20px;background:#1677ff;color:#fff;font-size:13px;font-weight:500;cursor:pointer}</style></head><body>`)
+	b.WriteString(`<div class="card"><h1>正在连接支付宝安全收银台…</h1><p>订单号：`)
+	b.WriteString(html.EscapeString(strings.TrimSpace(in.OrderNo)))
+	b.WriteString(` · 应付金额 ¥`)
+	b.WriteString(html.EscapeString(in.AmountYuan.StringFixed(2)))
+	b.WriteString(`</p><form id="alipay_page_form" name="alipay_page_form" action="`)
+	b.WriteString(html.EscapeString(actionURL))
+	b.WriteString(`" method="POST">`)
+	for _, k := range keys {
+		b.WriteString(`<input type="hidden" name="`)
+		b.WriteString(html.EscapeString(k))
+		b.WriteString(`" value="`)
+		b.WriteString(html.EscapeString(params[k]))
+		b.WriteString(`"/>`)
+	}
+	b.WriteString(`<button type="submit">立即前往支付宝付款</button></form></div>`)
+	b.WriteString(`<script>document.forms['alipay_page_form'].submit();</script></body></html>`)
+	return b.String(), nil
+}
+
+func (r *Registry) alipayCloseOrder(ctx context.Context, orderNo string) error {
+	raw, err := r.alipayCall(ctx, "alipay.trade.close", map[string]any{
+		"out_trade_no": strings.TrimSpace(orderNo),
+	}, false)
+	if err != nil {
+		return err
+	}
+	var parsed struct {
+		Resp struct {
+			Code    string `json:"code"`
+			SubCode string `json:"sub_code"`
+			Msg     string `json:"msg"`
+		} `json:"alipay_trade_close_response"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return err
+	}
+	if parsed.Resp.Code == "10000" || parsed.Resp.SubCode == "ACQ.TRADE_NOT_EXIST" {
+		return nil
+	}
+	return fmt.Errorf("alipay close error %s (%s): %s", parsed.Resp.Code, parsed.Resp.SubCode, parsed.Resp.Msg)
+}
+
 func (r *Registry) alipayQueryOrder(ctx context.Context, orderNo string) (*QueryResult, error) {
 	raw, err := r.alipayCall(ctx, "alipay.trade.query", map[string]any{
 		"out_trade_no": orderNo,
@@ -676,16 +862,19 @@ func (r *Registry) alipayQueryOrder(ctx context.Context, orderNo string) (*Query
 			Code        string `json:"code"`
 			TradeStatus string `json:"trade_status"`
 			TradeNo     string `json:"trade_no"`
+			TotalAmount string `json:"total_amount"`
 		} `json:"alipay_trade_query_response"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, err
 	}
 	paid := parsed.Resp.Code == "10000" && (parsed.Resp.TradeStatus == "TRADE_SUCCESS" || parsed.Resp.TradeStatus == "TRADE_FINISHED")
+	amt, _ := decimal.NewFromString(strings.TrimSpace(parsed.Resp.TotalAmount))
 	return &QueryResult{
 		Paid:        paid,
 		ChannelTxID: parsed.Resp.TradeNo,
 		RawState:    parsed.Resp.TradeStatus,
+		AmountYuan:  amt,
 	}, nil
 }
 
@@ -755,6 +944,12 @@ func (r *Registry) VerifyAlipayWebhook(values url.Values) (*WebhookEvent, error)
 	if orderNo == "" {
 		return nil, errors.New("alipay webhook missing out_trade_no")
 	}
+	if notifyAppID := strings.TrimSpace(values.Get("app_id")); notifyAppID != "" && strings.TrimSpace(r.alipayCfg.AppID) != "" {
+		if notifyAppID != strings.TrimSpace(r.alipayCfg.AppID) {
+			return nil, fmt.Errorf("alipay webhook app_id mismatch: %s", notifyAppID)
+		}
+	}
+	amt, _ := decimal.NewFromString(strings.TrimSpace(values.Get("total_amount")))
 	tradeStatus := strings.TrimSpace(values.Get("trade_status"))
 	paid := tradeStatus == "TRADE_SUCCESS" || tradeStatus == "TRADE_FINISHED"
 	return &WebhookEvent{
@@ -762,6 +957,7 @@ func (r *Registry) VerifyAlipayWebhook(values url.Values) (*WebhookEvent, error)
 		PayChannel:  ChannelAlipayQR,
 		ChannelTxID: strings.TrimSpace(values.Get("trade_no")),
 		Paid:        paid,
+		AmountYuan:  amt,
 	}, nil
 }
 
@@ -785,7 +981,18 @@ func wrapBase64PEM(raw, header string) string {
 		return trimmed
 	}
 	cleanBody := strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "").Replace(trimmed)
-	return fmt.Sprintf("-----BEGIN %s-----\n%s\n-----END %s-----", header, cleanBody, header)
+	var wrapped strings.Builder
+	for i := 0; i < len(cleanBody); i += 64 {
+		end := i + 64
+		if end > len(cleanBody) {
+			end = len(cleanBody)
+		}
+		if i > 0 {
+			wrapped.WriteByte('\n')
+		}
+		wrapped.WriteString(cleanBody[i:end])
+	}
+	return fmt.Sprintf("-----BEGIN %s-----\n%s\n-----END %s-----", header, wrapped.String(), header)
 }
 
 func parseRSAPrivateKey(raw string) (*rsa.PrivateKey, error) {

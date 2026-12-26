@@ -12,6 +12,8 @@ func (h *Handler) RegisterRoutes(r *gin.Engine, access *middleware.Access) {
 	v1.GET("/webhooks/payment/zpay", h.ZPayWebhook)
 	v1.POST("/webhooks/payment/zpay", h.ZPayWebhook)
 	v1.GET("/billing/catalog", h.GetCatalog)
+	v1.GET("/billing/alipay/cashier/:orderNo", h.AlipayCashierPage)
+	v1.GET("/billing/alipay/return", h.AlipayReturnPage)
 
 	selfAuthed := v1.Group("", access.AuthSession())
 	selfAuthed.GET("/me/wallet", h.GetMyWallet)

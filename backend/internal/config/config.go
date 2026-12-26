@@ -105,7 +105,11 @@ type AlipayConfig struct {
 	PrivateKeyPEM      string
 	AlipayPublicKeyPEM string
 	NotifyURL          string
+	ReturnURL          string
 	GatewayURL         string
+	ProductMode        string // page (default: alipay.trade.page.pay) | precreate (alipay.trade.precreate)
+	AppBaseURL         string
+	CashierSignSecret  string
 }
 
 func (a AlipayConfig) Configured() bool {
@@ -376,10 +380,14 @@ func LoadFromEnv() (*Config, error) {
 		},
 		Alipay: AlipayConfig{
 			AppID:              strings.TrimSpace(os.Getenv("ALIPAY_APP_ID")),
-			PrivateKeyPEM:      strings.ReplaceAll(strings.TrimSpace(os.Getenv("ALIPAY_PRIVATE_KEY_PEM")), `\n`, "\n"),
-			AlipayPublicKeyPEM: strings.ReplaceAll(strings.TrimSpace(os.Getenv("ALIPAY_PUBLIC_KEY_PEM")), `\n`, "\n"),
+			PrivateKeyPEM:      strings.ReplaceAll(strings.TrimSpace(getEnv("ALIPAY_PRIVATE_KEY_PEM", os.Getenv("ALIPAY_PRIVATE_KEY"))), `\n`, "\n"),
+			AlipayPublicKeyPEM: strings.ReplaceAll(strings.TrimSpace(getEnv("ALIPAY_PUBLIC_KEY_PEM", os.Getenv("ALIPAY_PUBLIC_KEY"))), `\n`, "\n"),
 			NotifyURL:          getEnv("ALIPAY_NOTIFY_URL", appBaseURL+"/api/v1/webhooks/payment/alipay"),
+			ReturnURL:          getEnv("ALIPAY_RETURN_URL", appBaseURL+"/api/v1/billing/alipay/return"),
 			GatewayURL:         getEnv("ALIPAY_GATEWAY_URL", "https://openapi.alipay.com/gateway.do"),
+			ProductMode:        strings.ToLower(getEnv("ALIPAY_PRODUCT_MODE", "page")),
+			AppBaseURL:         appBaseURL,
+			CashierSignSecret:  linkSecret,
 		},
 		ZPay: loadZPayConfig(appBaseURL),
 		SMTP: SMTPConfig{

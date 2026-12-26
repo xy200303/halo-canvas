@@ -224,7 +224,29 @@ func (s *Service) SweepMaintenance(ctx context.Context, holdTimeout time.Duratio
 	if holdTimeout <= 0 {
 		holdTimeout = 15 * time.Minute
 	}
-	return s.store.SweepExpired(ctx, holdTimeout, s.now())
+	now := s.now()
+	// Reconcile recent pending orders against live payment gateways before expiring overdue orders
+	if s.payments != nil && len(s.payments.AvailableChannels()) > 0 {
+		if orders, err := s.store.ListOrders(ctx, ""); err == nil {
+			recentCutoff := now.Add(-24 * time.Hour)
+			checked := 0
+			for _, ord := range orders {
+				if ord.Status != "pending" || ord.PayChannel == "" || ord.CreatedAt.Before(recentCutoff) {
+					continue
+				}
+				if checked >= 30 {
+					break
+				}
+				checked++
+				if qRes, qErr := s.payments.QueryOrder(ctx, ord.PayChannel, ord.OrderNo); qErr == nil && qRes != nil && qRes.Paid {
+					if !qRes.AmountYuan.IsPositive() || qRes.AmountYuan.Round(2).Equal(ord.PayableYuan.Round(2)) {
+						_, _ = s.store.ConfirmOrderPaid(ctx, ord.OrderNo, ord.PayChannel, qRes.ChannelTxID, now)
+					}
+				}
+			}
+		}
+	}
+	return s.store.SweepExpired(ctx, holdTimeout, now)
 }
 
 func (s *Service) DashboardStats(ctx context.Context, days int) (*billingcontract.BillingStats, error) {

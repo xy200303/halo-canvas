@@ -708,8 +708,10 @@ func (s *Service) GetAndSyncOrder(ctx context.Context, userID string, isAdmin bo
 	}
 	if ord.Status == "pending" && s.payments != nil && ord.PayChannel != "" {
 		if qRes, err := s.payments.QueryOrder(ctx, ord.PayChannel, ord.OrderNo); err == nil && qRes != nil && qRes.Paid {
-			if confirmed, cErr := s.store.ConfirmOrderPaid(ctx, ord.OrderNo, ord.PayChannel, qRes.ChannelTxID, s.now()); cErr == nil && confirmed != nil {
-				ord = confirmed
+			if !qRes.AmountYuan.IsPositive() || qRes.AmountYuan.Round(2).Equal(ord.PayableYuan.Round(2)) {
+				if confirmed, cErr := s.store.ConfirmOrderPaid(ctx, ord.OrderNo, ord.PayChannel, qRes.ChannelTxID, s.now()); cErr == nil && confirmed != nil {
+					ord = confirmed
+				}
 			}
 		}
 	}
@@ -720,8 +722,95 @@ func (s *Service) GetAndSyncOrder(ctx context.Context, userID string, isAdmin bo
 	}, nil
 }
 
+func (s *Service) resolveOrderSubject(ctx context.Context, ord Order) string {
+	switch ord.OrderType {
+	case "plan":
+		if p, ok := s.store.GetPlan(ctx, ord.TargetCode); ok && strings.TrimSpace(p.Name) != "" {
+			return "哈喽画布 · " + strings.TrimSpace(p.Name)
+		}
+	case "credit_pack":
+		if pk, ok := s.store.GetPack(ctx, ord.TargetCode); ok && strings.TrimSpace(pk.Name) != "" {
+			return "哈喽画布 · " + strings.TrimSpace(pk.Name)
+		}
+	}
+	return "哈喽画布 · " + ord.TargetCode
+}
+
+// RenderAlipayCashierHTML validates the HMAC cashier token, checks live order status,
+// and produces a signed alipay.trade.page.pay auto-submitting HTML form when pending.
+func (s *Service) RenderAlipayCashierHTML(ctx context.Context, orderNo, sig string) (string, string, *Order, error) {
+	cleanNo := strings.TrimSpace(orderNo)
+	if s.payments == nil || !s.payments.AlipayDirectConfigured() {
+		return "", "", nil, errs.New(errs.CodePaymentChannelUnconfig, http.StatusServiceUnavailable, nil)
+	}
+	if !s.payments.VerifyAlipayCashierSig(cleanNo, sig) {
+		return "", "", nil, errs.Forbidden(errs.CodeForbidden)
+	}
+	ord, ok := s.store.GetOrder(ctx, cleanNo)
+	if !ok {
+		return "", "", nil, errs.NotFound()
+	}
+	if ord.Status == "pending" {
+		if qRes, err := s.payments.QueryOrder(ctx, payment.ChannelAlipayQR, ord.OrderNo); err == nil && qRes != nil && qRes.Paid {
+			if !qRes.AmountYuan.IsPositive() || qRes.AmountYuan.Round(2).Equal(ord.PayableYuan.Round(2)) {
+				if confirmed, cErr := s.store.ConfirmOrderPaid(ctx, ord.OrderNo, payment.ChannelAlipayQR, qRes.ChannelTxID, s.now()); cErr == nil && confirmed != nil {
+					ord = confirmed
+				}
+			}
+		}
+	}
+	if ord.Status == "paid" {
+		return "paid", "", ord, nil
+	}
+	if ord.Status != "pending" || !ord.ExpiresAt.After(s.now()) {
+		return "closed", "", ord, nil
+	}
+	formHTML, err := s.payments.BuildAlipayPagePayHTML(payment.CreateQRInput{
+		OrderNo:    ord.OrderNo,
+		Subject:    s.resolveOrderSubject(ctx, *ord),
+		AmountYuan: ord.PayableYuan,
+		Channel:    payment.ChannelAlipayQR,
+		ExpireAt:   ord.ExpiresAt,
+	})
+	if err != nil {
+		return "", "", ord, errs.New(errs.CodePaymentGatewayError, http.StatusBadGateway, map[string]string{"reason": err.Error()})
+	}
+	return "pending", formHTML, ord, nil
+}
+
+// SyncAlipayReturnOrder handles neutral synchronous return_url visits by verifying
+// payment status server-to-server via alipay.trade.query (never trusting query strings).
+func (s *Service) SyncAlipayReturnOrder(ctx context.Context, orderNo string) (*Order, error) {
+	cleanNo := strings.TrimSpace(orderNo)
+	if cleanNo == "" {
+		return nil, errs.BadRequest()
+	}
+	ord, ok := s.store.GetOrder(ctx, cleanNo)
+	if !ok {
+		return nil, errs.NotFound()
+	}
+	if ord.Status == "pending" && s.payments != nil && s.payments.AlipayConfigured() {
+		if qRes, err := s.payments.QueryOrder(ctx, payment.ChannelAlipayQR, ord.OrderNo); err == nil && qRes != nil && qRes.Paid {
+			if !qRes.AmountYuan.IsPositive() || qRes.AmountYuan.Round(2).Equal(ord.PayableYuan.Round(2)) {
+				if confirmed, cErr := s.store.ConfirmOrderPaid(ctx, ord.OrderNo, payment.ChannelAlipayQR, qRes.ChannelTxID, s.now()); cErr == nil && confirmed != nil {
+					ord = confirmed
+				}
+			}
+		}
+	}
+	return ord, nil
+}
+
 func (s *Service) CancelOrder(ctx context.Context, userID, orderNo string) error {
-	return s.store.CancelOrder(ctx, strings.TrimSpace(userID), strings.TrimSpace(orderNo))
+	cleanNo := strings.TrimSpace(orderNo)
+	ord, ok := s.store.GetOrder(ctx, cleanNo)
+	if err := s.store.CancelOrder(ctx, strings.TrimSpace(userID), cleanNo); err != nil {
+		return err
+	}
+	if ok && ord != nil && ord.Status == "pending" && s.payments != nil && ord.PayChannel != "" {
+		_ = s.payments.CloseOrder(ctx, ord.PayChannel, ord.OrderNo)
+	}
+	return nil
 }
 
 func (s *Service) ConfirmOrderPaid(ctx context.Context, orderNo, payChannel, channelTxID string) error {
@@ -752,6 +841,13 @@ func (s *Service) HandleAlipayWebhook(ctx context.Context, values url.Values) er
 		return errs.BadRequest(map[string]string{"reason": err.Error()})
 	}
 	if ev.Paid {
+		ord, ok := s.store.GetOrder(ctx, ev.OrderNo)
+		if !ok {
+			return errs.NotFound()
+		}
+		if ev.AmountYuan.IsPositive() && !ev.AmountYuan.Round(2).Equal(ord.PayableYuan.Round(2)) {
+			return errs.BadRequest(map[string]string{"reason": "alipay total_amount mismatch"})
+		}
 		return s.ConfirmOrderPaid(ctx, ev.OrderNo, ev.PayChannel, ev.ChannelTxID)
 	}
 	return nil

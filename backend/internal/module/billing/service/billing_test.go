@@ -2,16 +2,29 @@ package service_test
 
 import (
 	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/shopspring/decimal"
 	"halo-canvas/internal/config"
 	"halo-canvas/internal/infrastructure/database"
+	"halo-canvas/internal/infrastructure/payment"
 	billingcontract "halo-canvas/internal/module/billing/contract"
 	billingmodel "halo-canvas/internal/module/billing/model"
 	billingservice "halo-canvas/internal/module/billing/service"
@@ -289,5 +302,147 @@ func TestDynamicMaxTokensClampingWhenBalanceLow(t *testing.T) {
 	}
 	if hold.ClampedMaxTokens != 1000 {
 		t.Fatalf("expected ClampedMaxTokens=1000, got %d", hold.ClampedMaxTokens)
+	}
+}
+
+func TestAlipayWebPayEndToEndCashierReturnAndAmountGuard(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 26, 12, 30, 0, 0, time.UTC)
+
+	appPriv, _ := rsa.GenerateKey(rand.Reader, 2048)
+	aliPlatPriv, _ := rsa.GenerateKey(rand.Reader, 2048)
+	appPrivRawB64 := base64.StdEncoding.EncodeToString(x509.MarshalPKCS1PrivateKey(appPriv))
+	aliPubDER, _ := x509.MarshalPKIXPublicKey(&aliPlatPriv.PublicKey)
+	aliPubRawB64 := base64.StdEncoding.EncodeToString(aliPubDER)
+
+	var upstreamPaid atomic.Bool
+	aliSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch r.Form.Get("method") {
+		case "alipay.trade.query":
+			if upstreamPaid.Load() {
+				_, _ = w.Write([]byte(`{"alipay_trade_query_response":{"code":"10000","trade_status":"TRADE_SUCCESS","trade_no":"202612262200148899","total_amount":"49.00"}}`))
+			} else {
+				_, _ = w.Write([]byte(`{"alipay_trade_query_response":{"code":"10000","trade_status":"WAIT_BUYER_PAY","trade_no":"202612262200148899","total_amount":"49.00"}}`))
+			}
+		case "alipay.trade.close":
+			_, _ = w.Write([]byte(`{"alipay_trade_close_response":{"code":"40004","sub_code":"ACQ.TRADE_NOT_EXIST","msg":"Business Failed"}}`))
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer aliSrv.Close()
+
+	cfg := config.Config{
+		AppBaseURL:            "https://halo.etvec.cn",
+		EntitlementEd25519Hex: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+		Alipay: config.AlipayConfig{
+			AppID:              "2021007134606376",
+			PrivateKeyPEM:      appPrivRawB64,
+			AlipayPublicKeyPEM: aliPubRawB64,
+			NotifyURL:          "https://halo.etvec.cn/api/v1/webhooks/payment/alipay",
+			ReturnURL:          "https://halo.etvec.cn/api/v1/billing/alipay/return",
+			GatewayURL:         aliSrv.URL,
+			ProductMode:        payment.AlipayProductModePage,
+			AppBaseURL:         "https://halo.etvec.cn",
+			CashierSignSecret:  "e2e-cashier-secret",
+		},
+	}
+
+	st := billingmodel.NewStore(database.NewMemory())
+	svc, err := billingservice.New(billingservice.Deps{
+		Store: st,
+		Cfg:   cfg,
+		Clock: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("billingservice.New: %v", err)
+	}
+
+	userID := uuidv7.New()
+	checkout, err := svc.CreateOrder(ctx, billingservice.CreateOrderInput{
+		UserID:     userID,
+		OrderType:  "subscription",
+		TargetCode: "monthly",
+		PayChannel: payment.ChannelAlipayQR,
+		TosVersion: "v1.0",
+	})
+	if err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+	if !strings.HasPrefix(checkout.Order.CodeURL, "https://halo.etvec.cn/api/v1/billing/alipay/cashier/"+checkout.Order.OrderNo+"?sig=") {
+		t.Fatalf("expected signed page cashier URL, got %s", checkout.Order.CodeURL)
+	}
+	u, _ := url.Parse(checkout.Order.CodeURL)
+	sig := u.Query().Get("sig")
+
+	// 1. Tampered sig must fail closed
+	if _, _, _, err := svc.RenderAlipayCashierHTML(ctx, checkout.Order.OrderNo, sig+"bad"); err == nil {
+		t.Fatalf("expected tampered cashier sig to fail")
+	}
+
+	// 2. Valid sig renders FAST_INSTANT_TRADE_PAY HTML form
+	state, formHTML, _, err := svc.RenderAlipayCashierHTML(ctx, checkout.Order.OrderNo, sig)
+	if err != nil || state != "pending" || !strings.Contains(formHTML, "FAST_INSTANT_TRADE_PAY") {
+		t.Fatalf("expected pending FAST_INSTANT_TRADE_PAY form, got state=%s err=%v", state, err)
+	}
+
+	// 3. Neutral return_url before upstream payment must NOT mark order paid
+	unpaidOrd, err := svc.SyncAlipayReturnOrder(ctx, checkout.Order.OrderNo)
+	if err != nil || unpaidOrd.Status != "pending" {
+		t.Fatalf("expected return_url before payment to remain pending, got %+v err=%v", unpaidOrd, err)
+	}
+
+	// 4. Forged amount (0.01 vs 49.00) in signed Alipay webhook must be rejected
+	signWebhook := func(fields map[string]string) url.Values {
+		keys := make([]string, 0, len(fields))
+		for k, v := range fields {
+			if v != "" {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		var b strings.Builder
+		for i, k := range keys {
+			if i > 0 {
+				b.WriteByte('&')
+			}
+			b.WriteString(k + "=" + fields[k])
+		}
+		digest := sha256.Sum256([]byte(b.String()))
+		sigBytes, _ := rsa.SignPKCS1v15(rand.Reader, aliPlatPriv, crypto.SHA256, digest[:])
+		out := url.Values{}
+		for k, v := range fields {
+			out.Set(k, v)
+		}
+		out.Set("sign_type", "RSA2")
+		out.Set("sign", base64.StdEncoding.EncodeToString(sigBytes))
+		return out
+	}
+
+	underpaidVals := signWebhook(map[string]string{
+		"app_id":       "2021007134606376",
+		"out_trade_no": checkout.Order.OrderNo,
+		"trade_no":     "202612262200148899",
+		"total_amount": "0.01",
+		"trade_status": "TRADE_SUCCESS",
+	})
+	if err := svc.HandleAlipayWebhook(ctx, underpaidVals); err == nil {
+		t.Fatalf("expected underpaid webhook total_amount mismatch to be rejected")
+	}
+
+	// 5. Upstream payment succeeds -> SyncAlipayReturnOrder confirms paid & grants monthly membership + credits
+	upstreamPaid.Store(true)
+	paidOrd, err := svc.SyncAlipayReturnOrder(ctx, checkout.Order.OrderNo)
+	if err != nil || paidOrd.Status != "paid" {
+		t.Fatalf("expected SyncAlipayReturnOrder to confirm paid after upstream TRADE_SUCCESS, got %+v err=%v", paidOrd, err)
+	}
+	ent, err := svc.GetActiveEntitlement(ctx, userID)
+	if err != nil || ent.PlanCode != "monthly" || ent.TierLevel != 20 {
+		t.Fatalf("expected active monthly subscription after payment, got %+v err=%v", ent, err)
+	}
+	rep, err := svc.Reconcile(ctx)
+	if err != nil || rep.IssueCount != 0 {
+		t.Fatalf("expected 0 wallet reconcile issues, got %+v err=%v", rep, err)
 	}
 }
