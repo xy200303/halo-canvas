@@ -84,6 +84,142 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
             throw error instanceof StorageError ? error : new StorageError("STORAGE_UNAVAILABLE");
         }
     });
+    app.post("/api/channels/probe", async (req, res) => {
+        const input = z.object({
+            groupId: z.string().min(1),
+            baseUrl: z.string().optional(),
+            apiKey: z.string().optional(),
+            scriptId: z.string().optional(),
+        }).safeParse(req.body);
+        if (!input.success) return void res.status(400).json({ reachable: false, latencyMs: 0, message: "参数不完整" });
+
+        const stored = await findChannelGroup(storage, input.data.groupId).catch(() => null);
+        const effectiveBase = (input.data.baseUrl ?? stored?.channel.baseUrl ?? "").trim().replace(/\/+$/, "");
+        const effectiveKey = (input.data.apiKey?.trim() || stored?.group.apiKey?.trim() || "");
+        const scriptId = (
+            input.data.scriptId ??
+            stored?.channel.defaultScriptId ??
+            stored?.group.models[0]?.scriptId ??
+            "openai-chat-text"
+        ).trim().toLowerCase();
+
+        if (!/^https?:\/\//i.test(effectiveBase)) {
+            return void res.json({ reachable: false, latencyMs: 0, message: "请先填写以 http:// 或 https:// 开头的服务地址" });
+        }
+        if (!effectiveKey) {
+            return void res.json({ reachable: false, latencyMs: 0, message: "请先填写 API Key 密钥后再测试" });
+        }
+
+        let probeUrl = /\/v\d+[a-z0-9]*$/i.test(effectiveBase)
+            ? `${effectiveBase}/models`
+            : `${effectiveBase}/v1/models`;
+        const headers: Record<string, string> = {};
+        let isTaskOrMediaProbe = scriptId === "openai-audio" || scriptId === "openai-chat-audio" || scriptId.includes("grok");
+
+        if (scriptId.startsWith("anthropic-")) {
+            headers["x-api-key"] = effectiveKey;
+            headers["anthropic-version"] = "2023-06-01";
+        } else if (scriptId.startsWith("gemini-")) {
+            probeUrl = /\/v1(beta)?$/i.test(effectiveBase)
+                ? `${effectiveBase}/models`
+                : `${effectiveBase}/v1beta/models`;
+            headers["x-goog-api-key"] = effectiveKey;
+        } else if (scriptId === "seedance-video") {
+            probeUrl = `${effectiveBase}/contents/generations/tasks/cgt-halo-probe`;
+            headers.Authorization = `Bearer ${effectiveKey}`;
+            isTaskOrMediaProbe = true;
+        } else if (scriptId === "wan-video") {
+            probeUrl = `${effectiveBase}/tasks/halo_probe_check`;
+            headers.Authorization = `Bearer ${effectiveKey}`;
+            isTaskOrMediaProbe = true;
+        } else if (scriptId === "kling-video") {
+            probeUrl = `${effectiveBase}/videos/text2video/halo_probe_check`;
+            headers.Authorization = `Bearer ${effectiveKey}`;
+            isTaskOrMediaProbe = true;
+        } else if (scriptId === "vidu-video") {
+            probeUrl = `${effectiveBase}/tasks/halo_probe_check/creations`;
+            headers.Authorization = `Token ${effectiveKey}`;
+            isTaskOrMediaProbe = true;
+        } else if (scriptId === "hailuo-video") {
+            probeUrl = `${effectiveBase}/query/video_generation?task_id=halo_probe_check`;
+            headers.Authorization = `Bearer ${effectiveKey}`;
+            isTaskOrMediaProbe = true;
+        } else {
+            headers.Authorization = `Bearer ${effectiveKey}`;
+        }
+
+        const startedAt = performance.now();
+        try {
+            const resp = await fetch(probeUrl, {
+                method: "GET",
+                headers,
+                signal: AbortSignal.any([requestSignal(res), AbortSignal.timeout(7000)]),
+            });
+            const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+            const rawJson = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+
+            if (resp.status === 401 || resp.status === 403) {
+                return void res.json({
+                    reachable: false,
+                    authFailed: true,
+                    latencyMs,
+                    status: resp.status,
+                    message: `密钥鉴权未通过 (HTTP ${resp.status})，请检查 API Key 是否有效`,
+                });
+            }
+
+            // MiniMax Hailuo returns HTTP 200 with base_resp.status_code on auth failure
+            const baseResp = rawJson?.base_resp as { status_code?: number; status_msg?: string } | undefined;
+            if (baseResp?.status_code && [1002, 1004, 2049].includes(Number(baseResp.status_code))) {
+                return void res.json({
+                    reachable: false,
+                    authFailed: true,
+                    latencyMs,
+                    status: resp.status,
+                    message: `密钥鉴权未通过 (${baseResp.status_msg || `code ${baseResp.status_code}`})`,
+                });
+            }
+
+            if (resp.status >= 500) {
+                return void res.json({
+                    reachable: false,
+                    latencyMs,
+                    status: resp.status,
+                    message: `上游服务响应异常 (HTTP ${resp.status})`,
+                });
+            }
+
+            if (!isTaskOrMediaProbe && resp.status === 404) {
+                return void res.json({
+                    reachable: false,
+                    latencyMs,
+                    status: 404,
+                    message: "网络可连通但未找到 /models 端点 (HTTP 404)，请核对服务地址路径后缀",
+                });
+            }
+
+            const modelList = Array.isArray(rawJson?.data)
+                ? rawJson.data
+                : Array.isArray(rawJson?.models)
+                  ? rawJson.models
+                  : null;
+            const countSuffix = modelList && modelList.length > 0 ? ` · 识别 ${modelList.length} 款模型` : "";
+            res.json({
+                reachable: true,
+                latencyMs,
+                status: resp.status,
+                modelCount: modelList?.length ?? 0,
+                message: `连通正常 · 密钥校验通过 (${latencyMs} ms${countSuffix})`,
+            });
+        } catch {
+            const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+            res.json({
+                reachable: false,
+                latencyMs,
+                message: "无法连接该服务地址，请检查 Base URL、网络环境或代理设置",
+            });
+        }
+    });
     app.post("/api/models/execute", async (req, res) => {
         const input = localModelRequestSchema.safeParse(req.body);
         if (!input.success || input.data.action === "video" || input.data.action === "video-query") return void res.status(400).json({ error: { code: "MODEL_CONFIG_MISSING" } });

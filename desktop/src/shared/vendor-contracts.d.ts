@@ -172,6 +172,8 @@ declare module '@infinite-canvas/server' {
     id: string;
     name: string;
     baseUrl: string;
+    modality?: 'image' | 'video' | 'text' | 'audio';
+    defaultScriptId?: string;
     groups: Array<{
       id: string;
       name: string;
@@ -513,6 +515,7 @@ declare module '@workbench/lib/greeting' {
 
 declare module '@workbench/constant/env' {
   export const APP_VERSION: string;
+  export const PLUGIN_HOST_VERSION: string;
   export function getDocsUrl(): string;
   export function setDocsUrl(next: string): boolean;
 }

@@ -8,7 +8,7 @@ import { parseChangelog } from './vendor/infinite-canvas/packages/workbench/src/
 
 const vendorRoot = resolve(import.meta.dirname, 'vendor/infinite-canvas');
 const workbenchDir = resolve(vendorRoot, 'packages/workbench');
-const localVersion = readFileSync(resolve(vendorRoot, 'VERSION'), 'utf8').trim() || '1.0.0';
+const localVersion = readFileSync(resolve(vendorRoot, 'VERSION'), 'utf8').trim() || 'v0.1.0';
 const localChangelog = readFileSync(resolve(vendorRoot, 'CHANGELOG.md'), 'utf8');
 
 const req = createRequire(import.meta.url);

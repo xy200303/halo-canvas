@@ -210,8 +210,22 @@ export function createModelGroup({ id = nanoid(), name = "新分组", apiKey = "
     return { id, name, apiKey, hasApiKey, models: normalizeChannelModels(models) };
 }
 
-export function createModelChannel({ id = nanoid(), name = "新渠道", baseUrl = "", groups = [] }: Partial<ModelChannel> = {}): ModelChannel {
-    return { id, name, baseUrl, groups: groups.map(createModelGroup) };
+export function createModelChannel({
+    id = nanoid(),
+    name = "新渠道",
+    baseUrl = "",
+    modality,
+    defaultScriptId,
+    groups = [],
+}: Partial<ModelChannel> = {}): ModelChannel {
+    return {
+        id,
+        name,
+        baseUrl,
+        ...(modality ? { modality } : {}),
+        ...(defaultScriptId ? { defaultScriptId } : {}),
+        groups: groups.map(createModelGroup),
+    };
 }
 
 export function encodeGroupModel(groupId: string, model: string) {

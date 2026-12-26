@@ -8,7 +8,7 @@
 
 <p>
   <a href="https://github.com/xy200303/halo-canvas/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/xy200303/halo-canvas/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI" alt="CI Quality Gates" /></a>
-  <a href="https://github.com/xy200303/halo-canvas/releases/tag/v1.0.0"><img src="https://img.shields.io/github/v/release/xy200303/halo-canvas?style=for-the-badge&color=3b82f6&label=release" alt="Latest Release" /></a>
+  <a href="https://github.com/xy200303/halo-canvas/releases/tag/v0.1.0"><img src="https://img.shields.io/github/v/release/xy200303/halo-canvas?style=for-the-badge&color=3b82f6&label=release" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go 1.26" />
   <img src="https://img.shields.io/badge/Electron-45.6-47848F?style=for-the-badge&logo=electron&logoColor=white" alt="Electron 45.6" />
   <img src="https://img.shields.io/badge/platform-Win%20%7C%20macOS%20%7C%20Linux-0f172a?style=for-the-badge" alt="Platform" />
@@ -26,15 +26,15 @@ Producing an AI short drama or narrated video usually forces creators across a d
 
 ## Downloads
 
-Get the latest `v1.0.0` desktop installers and standalone native CLI binaries from **[halo.etvec.cn/download](https://halo.etvec.cn/download)** or [GitHub Releases](https://github.com/xy200303/halo-canvas/releases/tag/v1.0.0):
+Get the latest `v0.1.0` desktop installers and standalone native CLI binaries from **[halo.etvec.cn/download](https://halo.etvec.cn/download)** or [GitHub Releases](https://github.com/xy200303/halo-canvas/releases/tag/v0.1.0):
 
 | OS | Desktop Installer | Standalone Native CLI | Notes |
 | :--- | :--- | :--- | :--- |
-| **Windows** | [`HaloCanvas-Setup-1.0.0-win-x64.exe`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/HaloCanvas-Setup-1.0.0-win-x64.exe) (127.1 MB) | [`halo-windows-amd64.exe`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/halo-windows-amd64.exe) (6.1 MB) | Windows 10 / 11 (x64), NSIS installer with bundled `halo.exe` |
-| **macOS** | [`HaloCanvas-1.0.0-mac-arm64.dmg`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/HaloCanvas-1.0.0-mac-arm64.dmg) (129.8 MB) · [`ZIP`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/HaloCanvas-1.0.0-mac-arm64.zip) | [`halo-darwin-arm64`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/halo-darwin-arm64) (5.6 MB) | Apple Silicon (M1–M4), macOS 13 Ventura or newer |
-| **Linux** | [`HaloCanvas-1.0.0-linux-x86_64.AppImage`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/HaloCanvas-1.0.0-linux-x86_64.AppImage) (135.0 MB) | [`halo-linux-amd64`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/halo-linux-amd64) (5.9 MB) | Portable x86_64 AppImage (`chmod +x` and run) |
+| **Windows** | [`HaloCanvas-Setup-0.1.0-win-x64.exe`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-Setup-0.1.0-win-x64.exe) | [`halo-windows-amd64.exe`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/halo-windows-amd64.exe) | Windows 10 / 11 (x64), NSIS installer with bundled `halo.exe` |
+| **macOS** | [`HaloCanvas-0.1.0-mac-arm64.dmg`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-0.1.0-mac-arm64.dmg) · [`ZIP`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-0.1.0-mac-arm64.zip) | [`halo-darwin-arm64`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/halo-darwin-arm64) | Apple Silicon (M1–M4), macOS 13 Ventura or newer |
+| **Linux** | [`HaloCanvas-0.1.0-linux-x86_64.AppImage`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-0.1.0-linux-x86_64.AppImage) | [`halo-linux-amd64`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/halo-linux-amd64) | Portable x86_64 AppImage (`chmod +x` and run) |
 
-> Checksums: [`SHA256SUMS.txt`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/SHA256SUMS.txt) · Agent Skill: [`cli/skill/SKILL.md`](cli/skill/SKILL.md)
+> Checksums: [`SHA256SUMS.txt`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/SHA256SUMS.txt) · Agent Skill: [`cli/skill/SKILL.md`](cli/skill/SKILL.md)
 
 ---
 
@@ -72,7 +72,7 @@ Or connect any Streamable HTTP MCP client directly:
 
 ### 2. Self-Host Cloud Backend, Official Website & Admin Console with Docker
 
-The multi-stage production image serves the Astro official website at `/`, the Ant Design 6 operations console at `/console/`, and the Go 1.26 commercial & model gateway API on `:8080`:
+The multi-stage production image serves the Astro official website at `/`, the `shadcn-admin` (Base UI) operations console at `/console/`, and the Go 1.26 commercial & model gateway API on `:8080`:
 
 ```bash
 cp .env.example .env.prod
@@ -90,7 +90,7 @@ curl -fsS http://127.0.0.1:8080/readyz
 | :--- | :--- | :--- |
 | [`desktop/`](desktop/) | Electron 45.6 · React 19 · Vite 8 · `node:sqlite` | Frameless fullscreen desktop workstation (`src/{main,preload,renderer,shared}` + `vendor/infinite-canvas/` with 7 built-in plugins) |
 | [`backend/`](backend/) | Go 1.26 · Gin · GORM · Goose · PostgreSQL 16 | Cloud commercial backend: phone auth, Casbin RBAC, single-wallet decimal ledger, six-modality native passthrough gateway |
-| [`web/`](web/) | React 19 · TypeScript 7 · Ant Design 6 · ECharts 6 | Operations admin console mounted at `/console/` across five domains: Dashboard, Billing, Models, Content, System |
+| [`web/`](web/) | React 19 · TypeScript 7 · `shadcn-admin` (Base UI) · ECharts 6 | Operations admin console mounted at `/console/` across five domains: Dashboard, Billing, Models, Content, System |
 | [`website/`](website/) | Astro 6 · Tailwind CSS 4 | Official marketing website and OS-aware download center mounted at `/` |
 | [`cli/`](cli/) | Go 1.26 stdlib only | Zero-dependency native `halo` / `halo.exe` binary and Agent Skill ([`cli/skill/SKILL.md`](cli/skill/SKILL.md)) |
 | [`contracts/`](contracts/) | OpenAPI 3.1 · JSON Schema | Shared API contracts and Golden Fixtures verified across backend, desktop, and web |

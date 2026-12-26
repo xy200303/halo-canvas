@@ -97,9 +97,9 @@ function resolveCurrentAppVersion(): string {
     }
   }
   try {
-    return app.getVersion() || '1.0.0';
+    return app.getVersion() || '0.1.0';
   } catch {
-    return '1.0.0';
+    return '0.1.0';
   }
 }
 

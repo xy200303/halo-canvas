@@ -244,10 +244,10 @@ func (s *Service) seedBaselineReleases(ctx context.Context) {
 	_ = s.store.SaveRelease(ctx, AppRelease{
 		ID:           uuidv7.New(),
 		Platform:     "win32",
-		Version:      "1.0.0",
-		MinVersion:   "1.0.0",
-		DownloadURL:  "https://releases.halocanvas.com/win32/HaloCanvas-Setup-1.0.0.exe",
-		ReleaseNotes: "Initial commercial release with fullscreen infinite canvas & MCP gateway",
+		Version:      "0.1.0",
+		MinVersion:   "0.1.0",
+		DownloadURL:  "https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-Setup-0.1.0-win-x64.exe",
+		ReleaseNotes: "Initial official release v0.1.0 with fullscreen infinite canvas & MCP gateway",
 		IsMandatory:  false,
 		PublishedAt:  time.Now(),
 	})

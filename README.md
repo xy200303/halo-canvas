@@ -8,7 +8,7 @@
 
 <p>
   <a href="https://github.com/xy200303/halo-canvas/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/xy200303/halo-canvas/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI" alt="CI Quality Gates" /></a>
-  <a href="https://github.com/xy200303/halo-canvas/releases/tag/v1.0.0"><img src="https://img.shields.io/github/v/release/xy200303/halo-canvas?style=for-the-badge&color=3b82f6&label=release" alt="Latest Release" /></a>
+  <a href="https://github.com/xy200303/halo-canvas/releases/tag/v0.1.0"><img src="https://img.shields.io/github/v/release/xy200303/halo-canvas?style=for-the-badge&color=3b82f6&label=release" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go 1.26" />
   <img src="https://img.shields.io/badge/Electron-45.6-47848F?style=for-the-badge&logo=electron&logoColor=white" alt="Electron 45.6" />
   <img src="https://img.shields.io/badge/platform-Win%20%7C%20macOS%20%7C%20Linux-0f172a?style=for-the-badge" alt="Platform" />
@@ -26,15 +26,15 @@
 
 ## 客户端下载
 
-前往官网下载中心 **[halo.etvec.cn/download](https://halo.etvec.cn/download)** 或 [GitHub Releases (`v1.0.0`)](https://github.com/xy200303/halo-canvas/releases/tag/v1.0.0) 获取对应系统的安装包与独立命令行工具：
+前往官网下载中心 **[halo.etvec.cn/download](https://halo.etvec.cn/download)** 或 [GitHub Releases (`v0.1.0`)](https://github.com/xy200303/halo-canvas/releases/tag/v0.1.0) 获取对应系统的安装包与独立命令行工具：
 
 | 平台 | 桌面客户端安装包 | 独立原生 CLI（零依赖） | 架构与运行要求 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | [`HaloCanvas-Setup-1.0.0-win-x64.exe`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/HaloCanvas-Setup-1.0.0-win-x64.exe) (127.1 MB) | [`halo-windows-amd64.exe`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/halo-windows-amd64.exe) (6.1 MB) | Windows 10 / 11 (x64)，NSIS 向导安装，内置 `halo.exe` |
-| **macOS** | [`HaloCanvas-1.0.0-mac-arm64.dmg`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/HaloCanvas-1.0.0-mac-arm64.dmg) (129.8 MB) · [`ZIP`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/HaloCanvas-1.0.0-mac-arm64.zip) | [`halo-darwin-arm64`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/halo-darwin-arm64) (5.6 MB) | Apple Silicon (M1–M4)，macOS 13+ |
-| **Linux** | [`HaloCanvas-1.0.0-linux-x86_64.AppImage`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/HaloCanvas-1.0.0-linux-x86_64.AppImage) (135.0 MB) | [`halo-linux-amd64`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/halo-linux-amd64) (5.9 MB) | x86_64 单文件便携包，`chmod +x` 即可运行 |
+| **Windows** | [`HaloCanvas-Setup-0.1.0-win-x64.exe`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-Setup-0.1.0-win-x64.exe) | [`halo-windows-amd64.exe`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/halo-windows-amd64.exe) | Windows 10 / 11 (x64)，NSIS 向导安装，内置 `halo.exe` |
+| **macOS** | [`HaloCanvas-0.1.0-mac-arm64.dmg`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-0.1.0-mac-arm64.dmg) · [`ZIP`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-0.1.0-mac-arm64.zip) | [`halo-darwin-arm64`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/halo-darwin-arm64) | Apple Silicon (M1–M4)，macOS 13+ |
+| **Linux** | [`HaloCanvas-0.1.0-linux-x86_64.AppImage`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-0.1.0-linux-x86_64.AppImage) | [`halo-linux-amd64`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/halo-linux-amd64) | x86_64 单文件便携包，`chmod +x` 即可运行 |
 
-> 完整 SHA-256 校验文件：[`SHA256SUMS.txt`](https://github.com/xy200303/halo-canvas/releases/download/v1.0.0/SHA256SUMS.txt) · Agent 技能定义：[`cli/skill/SKILL.md`](cli/skill/SKILL.md)
+> 完整 SHA-256 校验文件：[`SHA256SUMS.txt`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/SHA256SUMS.txt) · Agent 技能定义：[`cli/skill/SKILL.md`](cli/skill/SKILL.md)
 
 ---
 
@@ -72,7 +72,7 @@ halo layout tidy --project proj_01
 
 ### 2. Docker 一键启动云端服务（官网 + 商业后端 + 运营后台）
 
-生产镜像采用多阶段构建，单容器同时承载 Astro 官方网站（`/`）、Ant Design 6 运营管理后台（`/console/`）以及 Go 1.26 商业与多模态网关 API（`:8080`）：
+生产镜像采用多阶段构建，单容器同时承载 Astro 官方网站（`/`）、`shadcn-admin`（Base UI）运营管理后台（`/console/`）以及 Go 1.26 商业与多模态网关 API（`:8080`）：
 
 ```bash
 cp .env.example .env.prod
@@ -94,7 +94,7 @@ curl -fsS http://127.0.0.1:8080/readyz
 | :--- | :--- | :--- |
 | [`desktop/`](desktop/) | Electron 45.6 · React 19 · Vite 8 · `node:sqlite` | 默认全屏桌面客户端，四段式隔离 `src/{main,preload,renderer,shared}` + `vendor/infinite-canvas/`（7 款内置扩展插件） |
 | [`backend/`](backend/) | Go 1.26 · Gin · GORM · Goose · PostgreSQL 16 | 云端商业后端，覆盖手机号认证、Casbin 权限、单钱包十进制计费、六模态原生协议直通网关与画布拓扑同步 |
-| [`web/`](web/) | React 19 · TypeScript 7 · Ant Design 6 · ECharts 6 | 运营管理后台（挂载于 `/console/`），固定五大业务域：数据看板、商业计费、模型管理、内容运营、系统管理 |
+| [`web/`](web/) | React 19 · TypeScript 7 · `shadcn-admin` (Base UI) · ECharts 6 | 运营管理后台（挂载于 `/console/`），固定五大业务域：数据看板、商业计费、模型管理、内容运营、系统管理 |
 | [`website/`](website/) | Astro 6 · Tailwind CSS 4 | 官方网站与跨平台智能下载中心（挂载于 `/`），自动匹配访客系统并同步线上最新版本 |
 | [`cli/`](cli/) | Go 1.26 纯标准库 | 零运行时依赖原生二进制 `halo` / `halo.exe` 与配套 Agent Skill（[`cli/skill/SKILL.md`](cli/skill/SKILL.md)） |
 | [`contracts/`](contracts/) | OpenAPI 3.1 · JSON Schema | 多端共享接口契约与黄金测试样本（Golden Fixtures） |
@@ -121,10 +121,10 @@ curl -fsS http://127.0.0.1:8080/readyz
 ### 1. 空间化无限画布与 7 款内置扩展插件
 客户端启动默认全屏沉浸（配 38px 自定义无边框标题栏，`F11` 一键切换窗口化），进入画布自动收起全局侧栏。通过声明式插件体系内置 `director-desk`（3D 摄影机位推演）、`panorama`（360° 全景视口）、`multi-format-renderer`（Markdown / Mermaid / HTML 剧本卡片）、`template`、`themes`、`api-stats` 与 `webdav-sync` 七款插件，并内置作品广场支持分享画布、点赞、评论与同款一键复刻。
 
-### 2. 六类多模态原生直通与 16 款 BYOK 预设
+### 2. 六类多模态原生直通与 24 款分模态预设
 将多模态能力细分为**文本对话、图像生成、视频生成、语音转写（ASR）、语音合成（TTS）、音乐生成（Music）**六类：
 - **官方云端通道**：后端基于官方 SDK 与原生协议直通 OpenAI（Chat / Responses / Images / Sora）、Anthropic、Gemini（含 Veo）、Seedance、可灵、Vidu、Suno、MiniMax 等上游接口，支持同模型多渠道按优先级与权重容灾切换。
-- **本地 BYOK 沙盒**：客户端内置 DeepSeek、通义万相、Kimi、智谱 CogVideoX、豆包 Seedream/Seedance、硅基流动、ElevenLabs 等 16 款一键脚本预设，密钥加密保存在本机 `node:sqlite`，请求不经平台服务器中转。
+- **本地 BYOK 沙盒**：客户端对齐后台采用分模态独立页签配置，内置 DeepSeek、通义万相、可灵、生数 Vidu、海螺 MiniMax、火山方舟 Seedream/Seedance、硅基流动、千问 CosyVoice 等 24 款一键厂商预设与零扣费连通探测，密钥保存在本机 `node:sqlite`，请求不经平台服务器中转。
 
 ### 3. 短视频拆镜复刻、音色克隆与 7 平台发布保护
 - **链接导入拆镜**：支持导入抖音、小红书、B站、快手、视频号、YouTube、X 公开链接，自动切分镜头景别、转写台词并生成画布分镜节点。
@@ -180,7 +180,7 @@ cd ../cli && go vet ./... && go test ./... && go build ./cmd/halo
 cd ../desktop && pnpm install
 pnpm run plugins:build && pnpm run check:i18n && pnpm run lint && pnpm run typecheck && pnpm test && pnpm run cli:build && pnpm run build
 
-# 4. Ant Design 6 运营管理后台
+# 4. shadcn-admin (Base UI) 运营管理后台
 cd ../web && npm install
 npm run check:i18n && npm run lint && npm run typecheck && npm test && npm run build
 

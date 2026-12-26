@@ -224,7 +224,7 @@ export function ReleasesPage() {
               onClick={() =>
                 setEditing({
                   id: '',
-                  version: '1.0.0',
+                  version: '0.1.0',
                   channel: 'stable',
                   platform: platformOptions[0]?.value || 'win32',
                   download_url: '',

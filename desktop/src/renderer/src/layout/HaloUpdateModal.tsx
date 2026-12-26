@@ -172,7 +172,7 @@ export function HaloUpdateModal({
               </h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {isEn ? 'Current version' : '当前客户端版本'}:{' '}
-                <span className="font-mono text-foreground">v{status?.currentVersion || '1.0.0'}</span>
+                <span className="font-mono text-foreground">v{status?.currentVersion || '0.1.0'}</span>
                 {latest ? (
                   <>
                     {' · '}

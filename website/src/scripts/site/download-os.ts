@@ -80,7 +80,7 @@ export function initSmartDownload(): void {
   const defaultCard = document.querySelector<HTMLElement>(`[data-platform-card="${os}"]`);
   applyPrimaryLink(
     defaultCard?.dataset.defaultUrl ?? '',
-    defaultCard?.dataset.defaultVersion ?? '1.0.0',
+    defaultCard?.dataset.defaultVersion ?? '0.1.0',
     defaultCard?.dataset.defaultFile ?? '',
   );
 

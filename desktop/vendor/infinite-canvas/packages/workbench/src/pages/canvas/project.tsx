@@ -364,7 +364,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     useCanvasProjectExport(session);
     useMediaPicker(session, getCanvasCenter);
     useLayoutEffect(() => getCanvasCenter ? registerCanvasCreationMenus(session, getCanvasCenter) : undefined, [session, getCanvasCenter]);
-    useVideoFrameCapture(session, (nodeId, resource) => {
+    const videoContinuationModal = useVideoFrameCapture(session, (nodeId, resource) => {
         session.signal.throwIfAborted();
         const video = containerRef.current && Array.from(containerRef.current.querySelectorAll<HTMLVideoElement>("video[data-canvas-video]")).find((item) => item.dataset.canvasVideo === nodeId);
         return readVideoPlayhead(video ?? null, projectId, nodeId, resource);
@@ -1228,6 +1228,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 {nodeInfo ? <CanvasNodeInfoModal node={infoNode} open={Boolean(infoNode)} onClose={nodeInfo.close} /> : null}
 
                 {imageEditors}
+                {videoContinuationModal}
 
                 <CanvasDialog title="图片详情" open={Boolean(imagePreview)} onClose={() => imagePreview?.close()}>
                     <div className="flex max-h-[80vh] items-center justify-center">

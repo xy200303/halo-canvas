@@ -53,6 +53,14 @@ export type ModelChannel = {
      */
     baseUrl: string;
     /**
+     * 渠道所属模态（文本 / 生图 / 生视频 / 语音音频）；旧配置缺失时按分组内模型用途自动推断。
+     */
+    modality?: ModelCapability;
+    /**
+     * 渠道默认协议适配器脚本 ID（如 openai-chat-text / seedance-video / kling-video）。
+     */
+    defaultScriptId?: string;
+    /**
      * 按密钥独立管理的模型分组。
      */
     groups: ModelGroup[];
@@ -66,7 +74,11 @@ export function modelConnectionFingerprint(token: string, channel: ModelChannel,
 }
 
 export const channelsSchema = z.array(z.object({
-    id: z.string(), name: z.string(), baseUrl: z.string(),
+    id: z.string(),
+    name: z.string(),
+    baseUrl: z.string(),
+    modality: z.enum(modelCapabilities).optional(),
+    defaultScriptId: z.string().optional(),
     groups: z.array(z.object({
         id: z.string(), name: z.string(), apiKey: z.string(), hasApiKey: z.boolean().optional(),
         models: z.array(z.object({
