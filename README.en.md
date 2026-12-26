@@ -30,9 +30,9 @@ Get the latest `v0.1.0` desktop installers and standalone native CLI binaries fr
 
 | OS | Desktop Installer | Standalone Native CLI | Notes |
 | :--- | :--- | :--- | :--- |
-| **Windows** | [`HaloCanvas-Setup-0.1.0-win-x64.exe`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-Setup-0.1.0-win-x64.exe) | [`halo-windows-amd64.exe`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/halo-windows-amd64.exe) | Windows 10 / 11 (x64), NSIS installer with bundled `halo.exe` |
-| **macOS** | [`HaloCanvas-0.1.0-mac-arm64.dmg`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-0.1.0-mac-arm64.dmg) · [`ZIP`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-0.1.0-mac-arm64.zip) | [`halo-darwin-arm64`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/halo-darwin-arm64) | Apple Silicon (M1–M4), macOS 13 Ventura or newer |
-| **Linux** | [`HaloCanvas-0.1.0-linux-x86_64.AppImage`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-0.1.0-linux-x86_64.AppImage) | [`halo-linux-amd64`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/halo-linux-amd64) | Portable x86_64 AppImage (`chmod +x` and run) |
+| **Windows** | [`HaloCanvas-Setup-0.1.0-win-x64.exe`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-Setup-0.1.0-win-x64.exe) (127.1 MB) | [`halo-windows-amd64.exe`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/halo-windows-amd64.exe) (6.1 MB) | Windows 10 / 11 (x64), NSIS installer with bundled `halo.exe` |
+| **macOS** | [`HaloCanvas-0.1.0-mac-arm64.dmg`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-0.1.0-mac-arm64.dmg) (129.8 MB) · [`ZIP`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-0.1.0-mac-arm64.zip) | [`halo-darwin-arm64`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/halo-darwin-arm64) (5.6 MB) | Apple Silicon (M1–M4), macOS 13 Ventura or newer |
+| **Linux** | [`HaloCanvas-0.1.0-linux-x86_64.AppImage`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-0.1.0-linux-x86_64.AppImage) (135.0 MB) | [`halo-linux-amd64`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/halo-linux-amd64) (5.9 MB) | Portable x86_64 AppImage (`chmod +x` and run) |
 
 > Checksums: [`SHA256SUMS.txt`](https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/SHA256SUMS.txt) · Agent Skill: [`cli/skill/SKILL.md`](cli/skill/SKILL.md)
 
