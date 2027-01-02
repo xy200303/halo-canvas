@@ -29,22 +29,26 @@ type PricingRule struct {
 	PricePerKCharsYuan         decimal.Decimal    `json:"price_per_k_chars_yuan"`
 	UpstreamCostPerKCharsYuan  decimal.Decimal    `json:"upstream_cost_per_k_chars_yuan"`
 	MinChargeYuan              decimal.Decimal    `json:"min_charge_yuan"`
+	ContextWindowTokens        int                `json:"context_window_tokens,omitempty"`
 	MaxOutputCap               int                `json:"max_output_cap,omitempty"`
 }
 
 type ModelSummary struct {
-	ID                 string      `json:"id"`
-	ModelKey           string      `json:"model_key"`
-	DisplayName        string      `json:"display_name"`
-	MediaType          string      `json:"media_type"`
-	ProviderCode       string      `json:"provider_code"`
-	Protocol           string      `json:"protocol"`
-	ScriptID           string      `json:"script_id"`
-	MinTierLevel       int         `json:"min_tier_level"`
-	LockedByTier       bool        `json:"locked_by_tier"`
-	HasLiveChannel     bool        `json:"has_live_channel"`
-	IndependentPricing bool        `json:"independent_pricing"`
-	PricingRule        PricingRule `json:"pricing_rule"`
+	ID                  string      `json:"id"`
+	ModelKey            string      `json:"model_key"`
+	DisplayName         string      `json:"display_name"`
+	MediaType           string      `json:"media_type"`
+	ProviderCode        string      `json:"provider_code"`
+	Protocol            string      `json:"protocol"`
+	ScriptID            string      `json:"script_id"`
+	ContextWindow       string      `json:"context_window,omitempty"`
+	ContextWindowTokens int         `json:"context_window_tokens,omitempty"`
+	MaxOutputTokensCap  int         `json:"max_output_tokens_cap,omitempty"`
+	MinTierLevel        int         `json:"min_tier_level"`
+	LockedByTier        bool        `json:"locked_by_tier"`
+	HasLiveChannel      bool        `json:"has_live_channel"`
+	IndependentPricing  bool        `json:"independent_pricing"`
+	PricingRule         PricingRule `json:"pricing_rule"`
 }
 
 type ProviderHealth struct {

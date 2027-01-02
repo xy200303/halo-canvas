@@ -9,12 +9,12 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 	billingcontract "halo-canvas/internal/module/billing/contract"
 	filecontract "halo-canvas/internal/module/file/contract"
 	"halo-canvas/internal/shared/errs"
+	"halo-canvas/internal/shared/tokencount"
 	"halo-canvas/internal/shared/uuidv7"
 )
 
@@ -27,10 +27,24 @@ type ReserveCallInput struct {
 	AllowedProtocols []string
 	PromptForSafety  string
 	FullPrompt       string
+	ToolsPayload     any
+	ImageCount       int
 	Resolution       string
 	DurationSec      int
 	MaxTokens        int
 	Units            decimal.Decimal
+}
+
+// EstimatePromptTokens 使用离线 tiktoken (o200k_base) 计算提示词、工具定义与多模态图片的真实输入 Token 预估值。
+func EstimatePromptTokens(fullPrompt string, toolsPayload any, imageCount int) int {
+	tokens := 64 + tokencount.Text(fullPrompt)
+	if toolsPayload != nil {
+		tokens += tokencount.JSON(toolsPayload)
+	}
+	if imageCount > 0 {
+		tokens += imageCount * 768
+	}
+	return max(64, tokens)
 }
 
 type PreparedCall struct {
@@ -143,10 +157,34 @@ func (s *Service) PrepareCall(ctx context.Context, in ReserveCallInput) (*Prepar
 		}, nil
 	}
 
-	estPrompt := max(64, utf8.RuneCountInString(in.FullPrompt))
+	estPrompt := EstimatePromptTokens(in.FullPrompt, in.ToolsPayload, in.ImageCount)
+	reqMaxTokens := in.MaxTokens
+	if snap.Unit == "per_1m_tokens" {
+		ctxWin := item.ContextWindowTokens
+		if ctxWin <= 0 {
+			ctxWin = item.PricingRule.ContextWindowTokens
+		}
+		if ctxWin <= 0 {
+			ctxWin = DefaultContextWindowTokens
+		}
+		modelCap := item.MaxOutputTokensCap
+		if modelCap <= 0 {
+			modelCap = item.PricingRule.MaxOutputCap
+		}
+		if modelCap <= 0 {
+			modelCap = DefaultMaxOutputTokensCap
+		}
+		remainingCtx := max(MinMaxOutputTokensCap, ctxWin-estPrompt)
+		effectiveCap := min(modelCap, remainingCtx)
+		snap.MaxOutputCap = effectiveCap
+		if reqMaxTokens <= 0 || reqMaxTokens > effectiveCap {
+			reqMaxTokens = effectiveCap
+		}
+	}
+
 	var holdID string
 	reservedYuan := decimal.Zero
-	clampedMax := in.MaxTokens
+	clampedMax := reqMaxTokens
 
 	if s.billing != nil {
 		holdRec, pErr := s.billing.PreCharge(ctx, billingcontract.PreChargeInput{
@@ -155,7 +193,7 @@ func (s *Service) PrepareCall(ctx context.Context, in ReserveCallInput) (*Prepar
 			ModelKey:        mk,
 			MediaType:       mediaType,
 			EstimatedPrompt: estPrompt,
-			MaxTokens:       in.MaxTokens,
+			MaxTokens:       reqMaxTokens,
 			Units:           units,
 			Snapshot:        snap,
 		})

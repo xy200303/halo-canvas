@@ -50,9 +50,29 @@ func (r UpdatePricingConfigRequest) Effective() (PricingConfigUpdatePayload, boo
 	return r.PricingConfigUpdatePayload, recalc
 }
 
+type PreviewPriceSyncRequest struct {
+	PriceSource      string `json:"price_source"`
+	CustomPricingURL string `json:"custom_pricing_url"`
+	UsdToCnyRate     string `json:"usd_to_cny_rate"`
+	Modality         string `json:"modality"`
+	RefreshRemote    *bool  `json:"refresh_remote"`
+}
+
 type ApplyPriceSyncRequest struct {
 	ModelKeys              []string `json:"model_keys"`
 	ForceOverrideConflicts bool     `json:"force_override_conflicts"`
+	PriceSource            string   `json:"price_source"`
+	CustomPricingURL       string   `json:"custom_pricing_url"`
+	UsdToCnyRate           string   `json:"usd_to_cny_rate"`
+	Modality               string   `json:"modality"`
+}
+
+type ProviderDiscoveryRequest struct {
+	ProviderID string   `json:"provider_id"`
+	Protocol   string   `json:"protocol"`
+	BaseURL    string   `json:"base_url"`
+	APIKey     string   `json:"api_key"`
+	ModelKeys  []string `json:"model_keys"`
 }
 
 type ProviderAccountPayload struct {

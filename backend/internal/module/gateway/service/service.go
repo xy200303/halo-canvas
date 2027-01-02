@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -232,6 +233,40 @@ func (s *Service) GetPricingSyncConfig(ctx context.Context) PricingSyncConfig {
 
 func (s *Service) decorateModel(item ModelCatalogItem, providers []ProviderAccount, pCfg PricingSyncConfig, now time.Time) ModelCatalogItem {
 	cp := item
+	if NormalizeModality(cp.MediaType) == "text" || cp.PricingRule.Mode == "token" {
+		cw := cp.ContextWindowTokens
+		if cw <= 0 {
+			cw = cp.PricingRule.ContextWindowTokens
+		}
+		if cw <= 0 {
+			cw = DefaultContextWindowTokens
+		}
+		mo := cp.MaxOutputTokensCap
+		if mo <= 0 {
+			mo = cp.PricingRule.MaxOutputCap
+		}
+		if mo <= 0 {
+			mo = min(DefaultMaxOutputTokensCap, cw)
+		}
+		if mo > cw {
+			mo = cw
+		}
+		cp.ContextWindowTokens = cw
+		cp.ContextWindow = FormatContextWindow(cw)
+		cp.MaxOutputTokensCap = mo
+		cp.PricingRule.ContextWindowTokens = cw
+		cp.PricingRule.MaxOutputCap = mo
+		if cp.ReasoningEffort != "low" && cp.ReasoningEffort != "high" {
+			cp.ReasoningEffort = "medium"
+		}
+		if len(cp.Capabilities.TextCapabilities) == 0 {
+			_, inferredCaps := provider.InferModelModalityAndCaps(cp.ModelKey)
+			cp.Capabilities.TextCapabilities = inferredCaps
+		}
+	}
+	if cp.RPMLimit <= 0 {
+		cp.RPMLimit = 120
+	}
 	eff := EffectiveModelMultiplier(pCfg, cp)
 	if cp.IndependentPricing {
 		cp.EffectiveMultiplier = "locked"
@@ -348,18 +383,21 @@ func (s *Service) ListModelsForUser(ctx context.Context, locale string, userTier
 	out := make([]gatewaycontract.ModelSummary, 0, len(items))
 	for _, it := range items {
 		out = append(out, gatewaycontract.ModelSummary{
-			ID:                 it.ID,
-			ModelKey:           it.ModelKey,
-			DisplayName:        it.DisplayName,
-			MediaType:          it.MediaType,
-			ProviderCode:       it.ProviderCode,
-			Protocol:           it.Protocol,
-			ScriptID:           it.ScriptID,
-			MinTierLevel:       it.MinTierLevel,
-			LockedByTier:       it.LockedByTier,
-			HasLiveChannel:     it.HasLiveChannel,
-			IndependentPricing: it.IndependentPricing,
-			PricingRule:        it.PricingRule,
+			ID:                  it.ID,
+			ModelKey:            it.ModelKey,
+			DisplayName:         it.DisplayName,
+			MediaType:           it.MediaType,
+			ProviderCode:        it.ProviderCode,
+			Protocol:            it.Protocol,
+			ScriptID:            it.ScriptID,
+			ContextWindow:       it.ContextWindow,
+			ContextWindowTokens: it.ContextWindowTokens,
+			MaxOutputTokensCap:  it.MaxOutputTokensCap,
+			MinTierLevel:        it.MinTierLevel,
+			LockedByTier:        it.LockedByTier,
+			HasLiveChannel:      it.HasLiveChannel,
+			IndependentPricing:  it.IndependentPricing,
+			PricingRule:         it.PricingRule,
 		})
 	}
 	return out, nil
@@ -402,6 +440,32 @@ func (s *Service) UpsertModel(ctx context.Context, operatorID string, item Model
 		return nil, errs.BadRequest()
 	}
 	item.MediaType = NormalizeModality(item.MediaType)
+	if item.MediaType == "text" || item.PricingRule.Mode == "token" {
+		if item.ContextWindowTokens > 0 {
+			item.PricingRule.ContextWindowTokens = item.ContextWindowTokens
+		}
+		if item.MaxOutputTokensCap > 0 {
+			item.PricingRule.MaxOutputCap = item.MaxOutputTokensCap
+		}
+		cw, mo, err := NormalizeTokenLimits(item.PricingRule.ContextWindowTokens, item.PricingRule.MaxOutputCap)
+		if err != nil {
+			return nil, err
+		}
+		item.ContextWindowTokens = cw
+		item.ContextWindow = FormatContextWindow(cw)
+		item.MaxOutputTokensCap = mo
+		item.PricingRule.ContextWindowTokens = cw
+		item.PricingRule.MaxOutputCap = mo
+		if item.ReasoningEffort != "" && item.ReasoningEffort != "low" && item.ReasoningEffort != "medium" && item.ReasoningEffort != "high" {
+			return nil, errs.BadRequest()
+		}
+		if item.ReasoningEffort == "" {
+			item.ReasoningEffort = "medium"
+		}
+	}
+	if item.RPMLimit <= 0 {
+		item.RPMLimit = 120
+	}
 	pCfg := s.GetPricingSyncConfig(ctx)
 
 	if !item.IndependentPricing {
@@ -717,6 +781,134 @@ func (s *Service) ProbeProvider(ctx context.Context, id string) (*ProviderProbeR
 		ChannelName: acc.Name,
 		Protocol:    acc.ProviderCode,
 		Reachable:   out.Reachable,
+		StatusCode:  out.StatusCode,
+		LatencyMs:   out.LatencyMs,
+		StatusText:  out.StatusText,
+	}, nil
+}
+
+func sameURLHost(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimRight(strings.TrimSpace(a), "/"))
+	ub, errB := url.Parse(strings.TrimRight(strings.TrimSpace(b), "/"))
+	if errA != nil || errB != nil || ua.Hostname() == "" {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
+func (s *Service) resolveDiscoveryTarget(ctx context.Context, in ProviderDiscoveryInput) (protocol, baseURL, apiKey, channelName string, err error) {
+	protocol = strings.TrimSpace(in.Protocol)
+	baseURL = strings.TrimSpace(in.BaseURL)
+	plain := strings.TrimSpace(in.APIKey)
+	if strings.TrimSpace(in.ProviderID) != "" {
+		acc, ok := s.store.GetProvider(ctx, strings.TrimSpace(in.ProviderID))
+		if !ok {
+			return "", "", "", "", errs.NotFound()
+		}
+		channelName = acc.Name
+		if protocol == "" {
+			protocol = acc.Protocol
+			if protocol == "" {
+				protocol = acc.ProviderCode
+			}
+		}
+		if baseURL == "" {
+			baseURL = acc.BaseURL
+		}
+		if plain == "" {
+			// 禁止将已保存渠道的加密密钥发送到修改后的不同主机（防 SSRF 窃取密钥）
+			if !sameURLHost(baseURL, acc.BaseURL) {
+				return "", "", "", "", errs.BadRequest()
+			}
+			key, isLive := s.pickNextKey(*acc)
+			if !isLive {
+				return "", "", "", "", errs.BadRequest()
+			}
+			plain = key
+		}
+	}
+	if plain != "" {
+		keys := splitPlainKeys(plain)
+		if len(keys) > 0 {
+			apiKey = keys[0]
+		}
+	}
+	if protocol == "" || baseURL == "" || apiKey == "" {
+		return "", "", "", "", errs.BadRequest()
+	}
+	return protocol, baseURL, apiKey, channelName, nil
+}
+
+// DiscoverProviderModels 在线拉取上游网关支持的真实模型列表（编辑渠道时支持复用原加密密钥，新建时使用表单输入密钥）。
+func (s *Service) DiscoverProviderModels(ctx context.Context, in ProviderDiscoveryInput) (*ProviderDiscoveryResult, error) {
+	proto, baseURL, apiKey, _, err := s.resolveDiscoveryTarget(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	models, status, latency, dErr := provider.DiscoverUpstreamModels(ctx, baseURL, apiKey, proto)
+	if dErr != nil {
+		return nil, errs.New(errs.CodeUpstreamDiscoveryFailed, 502, map[string]string{"reason": dErr.Error()})
+	}
+	items := make([]DiscoveredModelItem, 0, len(models))
+	for _, m := range models {
+		items = append(items, DiscoveredModelItem{
+			ID:           m.ID,
+			DisplayName:  m.DisplayName,
+			Modality:     m.Modality,
+			Capabilities: m.Capabilities,
+		})
+	}
+	return &ProviderDiscoveryResult{
+		StatusCode: status,
+		LatencyMs:  latency,
+		Models:     items,
+	}, nil
+}
+
+// ProbeProviderConnection 在渠道弹窗内实测连接并在支持 /models 的协议上逐一核验所选模型是否存在。
+func (s *Service) ProbeProviderConnection(ctx context.Context, in ProviderDiscoveryInput) (*ProviderProbeResult, error) {
+	proto, baseURL, apiKey, chName, err := s.resolveDiscoveryTarget(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	if provider.CanDiscoverModels(proto) {
+		models, status, latency, dErr := provider.DiscoverUpstreamModels(ctx, baseURL, apiKey, proto)
+		if dErr == nil {
+			discoveredSet := make(map[string]bool, len(models))
+			for _, m := range models {
+				discoveredSet[strings.ToLower(m.ID)] = true
+			}
+			checks := make([]ProviderModelCheck, 0, len(in.ModelKeys))
+			for _, mk := range in.ModelKeys {
+				clean := strings.TrimSpace(mk)
+				if clean == "" {
+					continue
+				}
+				checks = append(checks, ProviderModelCheck{
+					ModelKey: clean,
+					Verified: discoveredSet[strings.ToLower(clean)],
+				})
+			}
+			return &ProviderProbeResult{
+				ChannelID:       strings.TrimSpace(in.ProviderID),
+				ChannelName:     chName,
+				Protocol:        proto,
+				Reachable:       true,
+				StatusCode:      status,
+				LatencyMs:       latency,
+				StatusText:      fmt.Sprintf("OK (HTTP %d · 发现 %d 个模型)", status, len(models)),
+				DiscoveredCount: len(models),
+				Checks:          checks,
+			}, nil
+		}
+	}
+	out := provider.ProbeEndpoint(ctx, baseURL, apiKey, proto)
+	return &ProviderProbeResult{
+		ChannelID:   strings.TrimSpace(in.ProviderID),
+		ChannelName: chName,
+		Protocol:    proto,
+		Reachable:   out.Reachable,
+		StatusCode:  out.StatusCode,
 		LatencyMs:   out.LatencyMs,
 		StatusText:  out.StatusText,
 	}, nil
@@ -1004,9 +1196,22 @@ func (s *Service) refreshRemoteBenchmarks(ctx context.Context, pCfg PricingSyncC
 }
 
 func (s *Service) PreviewPublicPriceSync(ctx context.Context, refreshRemote bool) (*PricingSyncPreview, error) {
+	return s.PreviewPublicPriceSyncWithOverride(ctx, PriceSyncOverrideInput{RefreshRemote: refreshRemote})
+}
+
+func (s *Service) PreviewPublicPriceSyncWithOverride(ctx context.Context, override PriceSyncOverrideInput) (*PricingSyncPreview, error) {
 	pCfg := s.GetPricingSyncConfig(ctx)
+	if strings.TrimSpace(override.PriceSource) != "" {
+		pCfg.PriceSource = strings.TrimSpace(override.PriceSource)
+	}
+	if strings.TrimSpace(override.CustomPricingURL) != "" {
+		pCfg.CustomPricingURL = strings.TrimSpace(override.CustomPricingURL)
+	}
+	if override.UsdToCnyRate.IsPositive() {
+		pCfg.UsdToCnyRate = override.UsdToCnyRate
+	}
 	remoteCount := 0
-	if refreshRemote {
+	if override.RefreshRemote || strings.TrimSpace(override.PriceSource) != "" || override.UsdToCnyRate.IsPositive() {
 		remoteCount = s.refreshRemoteBenchmarks(ctx, pCfg)
 	}
 	models, err := s.store.ListModels(ctx)
@@ -1018,15 +1223,27 @@ func (s *Service) PreviewPublicPriceSync(ctx context.Context, refreshRemote bool
 	totalBM := len(s.benchmarks)
 	s.mu.RUnlock()
 
+	filterMod := strings.TrimSpace(override.Modality)
+	if filterMod != "" && filterMod != "all" {
+		filterMod = NormalizeModality(filterMod)
+	} else {
+		filterMod = ""
+	}
+
 	diffs := make([]ModelPriceDiff, 0, len(models))
+	skippedKeys := make([]string, 0, 8)
 	conflicts := 0
 	unchanged := 0
 	unmatched := 0
 
 	for _, m := range models {
+		if filterMod != "" && NormalizeModality(m.MediaType) != filterMod {
+			continue
+		}
 		b, found := s.findBenchmark(m.ModelKey)
 		if !found {
 			unmatched++
+			skippedKeys = append(skippedKeys, m.ModelKey)
 			continue
 		}
 		mult := EffectiveModelMultiplier(pCfg, m)
@@ -1068,12 +1285,14 @@ func (s *Service) PreviewPublicPriceSync(ctx context.Context, refreshRemote bool
 
 	return &PricingSyncPreview{
 		Diffs:            diffs,
+		SkippedKeys:      skippedKeys,
 		ConflictCount:    conflicts,
 		UnchangedCount:   unchanged,
 		UnmatchedCount:   unmatched,
 		RemoteBenchmarks: remoteCount,
 		TotalBenchmarks:  totalBM,
 		SourceUsed:       pCfg.PriceSource,
+		UsdToCnyRate:     pCfg.UsdToCnyRate.StringFixed(2),
 		PreviewedAt:      s.now(),
 	}, nil
 }
@@ -1083,7 +1302,27 @@ func (s *Service) ApplyPublicPriceSync(ctx context.Context, operatorID string, s
 }
 
 func (s *Service) ApplyPublicPriceSyncWithOptions(ctx context.Context, operatorID string, selectedModelKeys []string, forceOverrideConflicts bool) (*PricingSyncResult, error) {
+	return s.ApplyPublicPriceSyncWithOverride(ctx, operatorID, selectedModelKeys, forceOverrideConflicts, PriceSyncOverrideInput{})
+}
+
+func (s *Service) ApplyPublicPriceSyncWithOverride(ctx context.Context, operatorID string, selectedModelKeys []string, forceOverrideConflicts bool, override PriceSyncOverrideInput) (*PricingSyncResult, error) {
 	pCfg := s.GetPricingSyncConfig(ctx)
+	cfgChanged := false
+	if strings.TrimSpace(override.PriceSource) != "" && override.PriceSource != pCfg.PriceSource {
+		pCfg.PriceSource = strings.TrimSpace(override.PriceSource)
+		cfgChanged = true
+	}
+	if strings.TrimSpace(override.CustomPricingURL) != "" && override.CustomPricingURL != pCfg.CustomPricingURL {
+		pCfg.CustomPricingURL = strings.TrimSpace(override.CustomPricingURL)
+		cfgChanged = true
+	}
+	if override.UsdToCnyRate.IsPositive() && !override.UsdToCnyRate.Equal(pCfg.UsdToCnyRate) {
+		pCfg.UsdToCnyRate = override.UsdToCnyRate
+		cfgChanged = true
+	}
+	if cfgChanged || override.RefreshRemote {
+		_ = s.refreshRemoteBenchmarks(ctx, pCfg)
+	}
 	models, err := s.store.ListModels(ctx)
 	if err != nil {
 		return nil, err

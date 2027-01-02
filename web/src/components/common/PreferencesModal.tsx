@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { useAdminStore } from '@/stores/useAdminStore';
+import { PaletteMenu } from './PaletteMenu';
 import { SidePanelModal } from './SidePanelModal';
 
 export function PreferencesModal({ onClose }: { onClose: () => void }) {
@@ -59,6 +60,13 @@ export function PreferencesModal({ onClose }: { onClose: () => void }) {
               );
             })}
           </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-0 border-t border-solid border-border pt-6">
+          <div>
+            <strong className="text-sm font-semibold">{t('palette.title')}</strong>
+            <p className="m-0 mt-1 text-sm text-muted-foreground">{t('palette.desc')}</p>
+          </div>
+          <PaletteMenu showName />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-0 border-t border-solid border-border pt-6">
           <div>

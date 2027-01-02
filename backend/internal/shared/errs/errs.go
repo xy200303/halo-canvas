@@ -64,6 +64,7 @@ const (
 	CodeAvatarInvalid            = "AVATAR_INVALID"
 	CodeCurrentPasswordWrong     = "CURRENT_PASSWORD_INCORRECT"
 	CodePasswordRuleInvalid      = "PASSWORD_RULE_INVALID"
+	CodeUpstreamDiscoveryFailed  = "UPSTREAM_DISCOVERY_FAILED"
 )
 
 type AppError struct {

@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { AdminApiError, adminRequest } from '@/api/client';
+import { PaletteMenu } from '@/components/common/PaletteMenu';
 import { Button } from '@/components/ui/button';
 import { signedInTarget } from '@/router/search';
 import {
@@ -161,6 +162,7 @@ export function LoginPage() {
         <Globe aria-hidden="true" />
         {locale === 'zh-CN' ? 'EN' : '中文'}
       </Button>
+      <PaletteMenu />
       <Button
         variant="ghost"
         size="icon"

@@ -27,8 +27,10 @@ type nativeLLMMeta struct {
 	resolution     string
 	isStream       bool
 	maxOutTokens   int
+	imageCount     int
 	lastUserPrompt string
 	fullPromptText string
+	toolsPayload   any
 	bodyMap        map[string]any
 }
 
@@ -154,6 +156,8 @@ func (h *Handler) handleJSONSync(c *gin.Context, wireProtocol, pathSuffix string
 		AllowedProtocols: allowedProtos,
 		PromptForSafety:  meta.lastUserPrompt,
 		FullPrompt:       meta.fullPromptText,
+		ToolsPayload:     meta.toolsPayload,
+		ImageCount:       meta.imageCount,
 		Resolution:       meta.resolution,
 		MaxTokens:        meta.maxOutTokens,
 		Units:            decimal.NewFromInt(1),
@@ -223,7 +227,11 @@ func (h *Handler) handleJSONSync(c *gin.Context, wireProtocol, pathSuffix string
 		usageMissing := !usage.UpstreamFailed && prep.Snapshot.Unit == "per_1m_tokens" && !usage.HasUsage
 		errCode := ""
 		if usage.UpstreamFailed {
-			errCode = "UPSTREAM_PAYLOAD_BLOCKED"
+			if usage.SafetyBlockedReason != "" {
+				errCode = "UPSTREAM_SAFETY_BLOCKED"
+			} else {
+				errCode = "UPSTREAM_PAYLOAD_BLOCKED"
+			}
 		}
 		_ = h.svc.FinishSyncCall(c.Request.Context(), gatewayservice.SyncCallCompletion{
 			Prepared:         prep,
@@ -737,8 +745,40 @@ func parseNativeLLMRequestMeta(protocol string, c *gin.Context, rawBody []byte) 
 	if meta.modelKey == "" {
 		meta.modelKey = "deepseek-v3-storyboard"
 	}
+	meta.toolsPayload = bodyMap["tools"]
+	meta.imageCount = countMultimodalImages(bodyMap)
 	meta.lastUserPrompt, meta.fullPromptText = extractPromptTexts(bodyMap)
 	return meta, nil
+}
+
+func countMultimodalImages(v any) int {
+	switch val := v.(type) {
+	case []any:
+		sum := 0
+		for _, item := range val {
+			sum += countMultimodalImages(item)
+		}
+		return sum
+	case map[string]any:
+		if _, ok := val["image_url"]; ok {
+			return 1
+		}
+		if _, ok := val["inlineData"]; ok {
+			return 1
+		}
+		if t, _ := val["type"].(string); t == "image" || t == "input_image" {
+			return 1
+		}
+		sum := 0
+		for k, child := range val {
+			if k == "messages" || k == "input" || k == "contents" || k == "content" || k == "parts" {
+				sum += countMultimodalImages(child)
+			}
+		}
+		return sum
+	default:
+		return 0
+	}
 }
 
 func extractPromptTexts(bodyMap map[string]any) (lastUser string, full string) {

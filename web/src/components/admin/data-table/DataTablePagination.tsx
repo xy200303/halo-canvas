@@ -11,7 +11,9 @@ export function DataTablePagination<T>({ table, maxSize }: { table: Table<T>; ma
   const { pageIndex, pageSize } = table.getState().pagination;
   const total = Math.max(1, table.getPageCount());
   const start = Math.max(0, Math.min(pageIndex - 2, total - 5));
-  const sizes = [...new Set([10, 20, 50, 100, maxSize, pageSize])].filter((s) => s <= maxSize || s === pageSize).sort((a, b) => a - b);
+  const sizes = [...new Set([10, 20, 50, 100, maxSize, pageSize])]
+    .filter((s) => s <= maxSize || s === pageSize)
+    .sort((a, b) => a - b);
   const button = 'pointer-fine:size-8';
 
   return (
@@ -31,61 +33,63 @@ export function DataTablePagination<T>({ table, maxSize }: { table: Table<T>; ma
           />
         </div>
       </div>
-      <div className="flex items-center gap-1 tabular-nums">
-        <Button
-          variant="outline"
-          size="icon"
-          className={'hidden @2xl/content:inline-flex ' + button}
-          aria-label={t('common.firstPage')}
-          disabled={!table.getCanPreviousPage()}
-          onClick={() => table.setPageIndex(0)}
-        >
-          <ChevronsLeft />
-        </Button>
-        <Button
-          variant="outline"
-          size="icon"
-          className={button}
-          aria-label={t('common.prevPage')}
-          disabled={!table.getCanPreviousPage()}
-          onClick={() => table.previousPage()}
-        >
-          <ChevronLeft />
-        </Button>
-        <span className="px-2 @2xl/content:hidden">{t('common.pageOf', { page: pageIndex + 1, total })}</span>
-        {Array.from({ length: Math.min(total, 5) }, (_, i) => start + i).map((index) => (
+      {(total > 1 || pageIndex > 0) && (
+        <div className="flex items-center gap-1 tabular-nums">
           <Button
-            key={index}
+            variant="outline"
             size="icon"
-            variant={pageIndex === index ? 'default' : 'ghost'}
             className={'hidden @2xl/content:inline-flex ' + button}
-            aria-current={pageIndex === index ? 'page' : undefined}
-            onClick={() => table.setPageIndex(index)}
+            aria-label={t('common.firstPage')}
+            disabled={!table.getCanPreviousPage()}
+            onClick={() => table.setPageIndex(0)}
           >
-            {index + 1}
+            <ChevronsLeft />
           </Button>
-        ))}
-        <Button
-          variant="outline"
-          size="icon"
-          className={button}
-          aria-label={t('common.nextPage')}
-          disabled={!table.getCanNextPage()}
-          onClick={() => table.nextPage()}
-        >
-          <ChevronRight />
-        </Button>
-        <Button
-          variant="outline"
-          size="icon"
-          className={'hidden @2xl/content:inline-flex ' + button}
-          aria-label={t('common.lastPage')}
-          disabled={!table.getCanNextPage()}
-          onClick={() => table.setPageIndex(total - 1)}
-        >
-          <ChevronsRight />
-        </Button>
-      </div>
+          <Button
+            variant="outline"
+            size="icon"
+            className={button}
+            aria-label={t('common.prevPage')}
+            disabled={!table.getCanPreviousPage()}
+            onClick={() => table.previousPage()}
+          >
+            <ChevronLeft />
+          </Button>
+          <span className="px-2 @2xl/content:hidden">{t('common.pageOf', { page: pageIndex + 1, total })}</span>
+          {Array.from({ length: Math.min(total, 5) }, (_, i) => start + i).map((index) => (
+            <Button
+              key={index}
+              size="icon"
+              variant={pageIndex === index ? 'default' : 'ghost'}
+              className={'hidden @2xl/content:inline-flex ' + button}
+              aria-current={pageIndex === index ? 'page' : undefined}
+              onClick={() => table.setPageIndex(index)}
+            >
+              {index + 1}
+            </Button>
+          ))}
+          <Button
+            variant="outline"
+            size="icon"
+            className={button}
+            aria-label={t('common.nextPage')}
+            disabled={!table.getCanNextPage()}
+            onClick={() => table.nextPage()}
+          >
+            <ChevronRight />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            className={'hidden @2xl/content:inline-flex ' + button}
+            aria-label={t('common.lastPage')}
+            disabled={!table.getCanNextPage()}
+            onClick={() => table.setPageIndex(total - 1)}
+          >
+            <ChevronsRight />
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

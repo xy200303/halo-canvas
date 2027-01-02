@@ -5,7 +5,10 @@ function Table({ className, ...props }: React.ComponentProps<'table'>) {
   return (
     <div
       data-slot="table-container"
-      className="relative w-full overflow-x-auto overscroll-x-contain"
+      tabIndex={props['aria-label'] ? 0 : undefined}
+      role={props['aria-label'] ? 'region' : undefined}
+      aria-label={props['aria-label']}
+      className="relative w-full overflow-x-auto overscroll-x-contain outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <table
         data-slot="table"
@@ -41,7 +44,7 @@ function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
     <tr
       data-slot="table-row"
       className={cn(
-        'border-0 border-b border-solid border-border/80 transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted',
+        'border-0 border-b border-solid border-border/80 transition-colors duration-100 motion-reduce:transition-none hover:bg-muted/50 data-[state=selected]:bg-muted',
         className,
       )}
       {...props}

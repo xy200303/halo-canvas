@@ -179,7 +179,20 @@ func (h *Handler) AdminUpdatePricingConfig(c *gin.Context) {
 
 func (h *Handler) AdminPreviewPriceSync(c *gin.Context) {
 	refresh := c.Query("refresh_remote") == "1" || strings.EqualFold(c.Query("refresh_remote"), "true")
-	preview, err := h.svc.PreviewPublicPriceSync(c.Request.Context(), refresh)
+	var req dto.PreviewPriceSyncRequest
+	if c.Request.ContentLength > 0 {
+		_ = c.ShouldBindJSON(&req)
+	}
+	if req.RefreshRemote != nil {
+		refresh = *req.RefreshRemote
+	}
+	preview, err := h.svc.PreviewPublicPriceSyncWithOverride(c.Request.Context(), gatewayservice.PriceSyncOverrideInput{
+		PriceSource:      req.PriceSource,
+		CustomPricingURL: req.CustomPricingURL,
+		UsdToCnyRate:     dto.ParseOptDecimal(req.UsdToCnyRate),
+		Modality:         req.Modality,
+		RefreshRemote:    refresh,
+	})
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -194,7 +207,12 @@ func (h *Handler) AdminApplyPriceSync(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
-	res, err := h.svc.ApplyPublicPriceSyncWithOptions(c.Request.Context(), actor.UserID, req.ModelKeys, req.ForceOverrideConflicts)
+	res, err := h.svc.ApplyPublicPriceSyncWithOverride(c.Request.Context(), actor.UserID, req.ModelKeys, req.ForceOverrideConflicts, gatewayservice.PriceSyncOverrideInput{
+		PriceSource:      req.PriceSource,
+		CustomPricingURL: req.CustomPricingURL,
+		UsdToCnyRate:     dto.ParseOptDecimal(req.UsdToCnyRate),
+		Modality:         req.Modality,
+	})
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -303,6 +321,45 @@ func (h *Handler) AdminProbeProvider(c *gin.Context) {
 		return
 	}
 	response.OK(c, probe)
+}
+
+func (h *Handler) AdminDiscoverProviderModels(c *gin.Context) {
+	var req dto.ProviderDiscoveryRequest
+	if err := bind.JSON(c, &req); err != nil {
+		response.Fail(c, err)
+		return
+	}
+	res, err := h.svc.DiscoverProviderModels(c.Request.Context(), gatewayservice.ProviderDiscoveryInput{
+		ProviderID: req.ProviderID,
+		Protocol:   req.Protocol,
+		BaseURL:    req.BaseURL,
+		APIKey:     req.APIKey,
+	})
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, res)
+}
+
+func (h *Handler) AdminProbeProviderConnection(c *gin.Context) {
+	var req dto.ProviderDiscoveryRequest
+	if err := bind.JSON(c, &req); err != nil {
+		response.Fail(c, err)
+		return
+	}
+	res, err := h.svc.ProbeProviderConnection(c.Request.Context(), gatewayservice.ProviderDiscoveryInput{
+		ProviderID: req.ProviderID,
+		Protocol:   req.Protocol,
+		BaseURL:    req.BaseURL,
+		APIKey:     req.APIKey,
+		ModelKeys:  req.ModelKeys,
+	})
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, res)
 }
 
 func (h *Handler) AdminListTasks(c *gin.Context) {

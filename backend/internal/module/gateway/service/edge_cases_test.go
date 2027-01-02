@@ -15,6 +15,7 @@ import (
 	"halo-canvas/internal/infrastructure/database"
 	billingmodel "halo-canvas/internal/module/billing/model"
 	billingservice "halo-canvas/internal/module/billing/service"
+	gatewaycontract "halo-canvas/internal/module/gateway/contract"
 	gatewaymodel "halo-canvas/internal/module/gateway/model"
 	gatewayservice "halo-canvas/internal/module/gateway/service"
 	"halo-canvas/internal/shared/crypto"
@@ -219,5 +220,125 @@ func TestCanceledClientContextAdminRefundRaceAndAbandonedAsyncReconciler(t *test
 	rep, err := bSvc.Reconcile(ctx)
 	if err != nil || rep.IssueCount != 0 {
 		t.Fatalf("expected 0 reconcile issues, got %+v err=%v", rep, err)
+	}
+}
+
+func TestContextWindowDualClampingTiktokenAndSafetySettlement(t *testing.T) {
+	ctx := context.Background()
+	gSvc, bSvc := newTestGateway(t)
+
+	// 1. Configure a text model with 4096 context window & 2048 max output cap + live test server
+	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4.1-mini"},{"id":"deepseek-reasoner"},{"id":"flux-kontext-pro"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer upSrv.Close()
+
+	savedProv, err := gSvc.UpsertProvider(ctx, "admin-1", gatewayservice.ProviderAccount{
+		Modality:        "text",
+		ProviderCode:    "openai_chat",
+		Protocol:        "openai_chat",
+		Name:            "Local Mock LLM",
+		BaseURL:         upSrv.URL + "/v1",
+		SupportedModels: []string{"ctx-clamp-test"},
+		IsActive:        true,
+	}, "sk-live-test-key-123456")
+	if err != nil {
+		t.Fatalf("upsert provider: %v", err)
+	}
+
+	// Reject maxOutput > contextWindow
+	if _, badErr := gSvc.UpsertModel(ctx, "admin-1", gatewayservice.ModelCatalogItem{
+		ModelKey:            "ctx-clamp-test",
+		DisplayName:         "Context Clamp Test",
+		MediaType:           "text",
+		ProviderCode:        "openai_chat",
+		ContextWindowTokens: 4096,
+		MaxOutputTokensCap:  8192,
+		PricingRule: gatewaycontract.PricingRule{
+			Mode:                       "token",
+			UpstreamInputCostPerMYuan:  decimal.RequireFromString("1.00"),
+			UpstreamOutputCostPerMYuan: decimal.RequireFromString("4.00"),
+		},
+		IsActive: true,
+	}); badErr == nil {
+		t.Fatalf("expected UpsertModel to reject max_output_tokens_cap > context_window_tokens")
+	}
+
+	savedModel, err := gSvc.UpsertModel(ctx, "admin-1", gatewayservice.ModelCatalogItem{
+		ModelKey:            "ctx-clamp-test",
+		DisplayName:         "Context Clamp Test",
+		MediaType:           "text",
+		ProviderCode:        "openai_chat",
+		ContextWindowTokens: 4096,
+		MaxOutputTokensCap:  2048,
+		ReasoningEffort:     "high",
+		PricingRule: gatewaycontract.PricingRule{
+			Mode:                       "token",
+			UpstreamInputCostPerMYuan:  decimal.RequireFromString("1.00"),
+			UpstreamOutputCostPerMYuan: decimal.RequireFromString("4.00"),
+		},
+		IsActive: true,
+	})
+	if err != nil || savedModel.ContextWindow != "4K" {
+		t.Fatalf("expected ContextWindow=4K, got %+v err=%v", savedModel, err)
+	}
+
+	// 2. Discover models & verify SSRF host-change protection on stored key
+	disc, err := gSvc.DiscoverProviderModels(ctx, gatewayservice.ProviderDiscoveryInput{
+		ProviderID: savedProv.ID,
+	})
+	if err != nil || len(disc.Models) != 3 {
+		t.Fatalf("expected 3 discovered models, got %+v err=%v", disc, err)
+	}
+	if _, ssrfErr := gSvc.DiscoverProviderModels(ctx, gatewayservice.ProviderDiscoveryInput{
+		ProviderID: savedProv.ID,
+		BaseURL:    "https://evil.example.com/v1",
+	}); ssrfErr == nil {
+		t.Fatalf("expected host-changed discovery without explicit api_key to be rejected")
+	}
+
+	// 3. Verify dual clamping: 4096 context window - ~3000 prompt tokens => clamped max tokens < 2048!
+	userID := uuidv7.New()
+	if _, err := bSvc.GrantWelcomeOnce(ctx, userID, decimal.RequireFromString("5.00")); err != nil {
+		t.Fatalf("seed wallet: %v", err)
+	}
+	longPrompt := strings.Repeat("scene storyboard camera lighting ", 600)
+	estTok := gatewayservice.EstimatePromptTokens(longPrompt, nil, 0)
+	if estTok >= len(longPrompt)/2 {
+		t.Fatalf("expected tiktoken BPE count (%d) to be much smaller than raw byte len (%d)", estTok, len(longPrompt))
+	}
+	prep, err := gSvc.PrepareCall(ctx, gatewayservice.ReserveCallInput{
+		UserID:           userID,
+		ModelKey:         "ctx-clamp-test",
+		MediaType:        "text",
+		AllowedProtocols: []string{"openai_chat"},
+		FullPrompt:       longPrompt,
+		MaxTokens:        2048,
+	})
+	if err != nil {
+		t.Fatalf("PrepareCall: %v", err)
+	}
+	expectedRemaining := 4096 - estTok
+	if prep.ClampedMaxTokens != expectedRemaining {
+		t.Fatalf("expected ClampedMaxTokens=%d (remaining context), got %d", expectedRemaining, prep.ClampedMaxTokens)
+	}
+
+	// 4. Simulate safety-blocked zero-output response -> hold released with 0 charge!
+	if err := gSvc.FinishSyncCall(ctx, gatewayservice.SyncCallCompletion{
+		Prepared:     prep,
+		Failed:       true,
+		ErrorCode:    "UPSTREAM_SAFETY_BLOCKED",
+		ErrorMessage: "upstream safety blocked: SAFETY",
+	}); err != nil {
+		t.Fatalf("FinishSyncCall safety block: %v", err)
+	}
+	wAfter, _ := bSvc.GetWallet(ctx, userID)
+	if !wAfter.Balance.Equal(decimal.RequireFromString("5.00")) || !wAfter.Frozen.IsZero() {
+		t.Fatalf("expected full hold release (5.00 / 0 frozen) on safety block, got %+v", wAfter)
 	}
 }

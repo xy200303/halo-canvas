@@ -116,6 +116,8 @@ export default function AdminLayout() {
     );
   }
 
+  const tabs = <PageTabs active={active} nodes={authorizedTree} paths={authorizedLeafs} />;
+
   return (
     <SidebarProvider>
       <a href="#halo-admin-main-content" className="halo-skip-link">
@@ -125,15 +127,16 @@ export default function AdminLayout() {
       <SidebarInset>
         <AdminHeader
           chain={chain}
+          tabs={tabs}
           onPreloadModals={preloadAdminModals}
           onPersonal={() => setPanel('personal')}
           onSettings={() => setPanel('settings')}
         />
-        <PageTabs active={active} nodes={authorizedTree} paths={authorizedLeafs} />
         <main
           id="halo-admin-main-content"
+          aria-label={t(active.labelKey)}
           tabIndex={-1}
-          className="min-h-0 flex-1 overflow-auto overscroll-contain bg-sidebar p-3 outline-none [scrollbar-gutter:stable] md:p-5 xl:p-6"
+          className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background p-4 outline-none [scrollbar-gutter:stable] md:px-6 md:py-5 xl:px-8"
         >
           <Suspense
             fallback={

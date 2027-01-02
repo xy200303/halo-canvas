@@ -87,20 +87,50 @@ type BoundChannelBrief struct {
 	HealthStatus string          `json:"health_status"`
 }
 
+type ProviderModelCheck struct {
+	ModelKey string `json:"model_key"`
+	Verified bool   `json:"verified"`
+}
+
 type ProviderProbeResult struct {
-	ChannelID   string `json:"channel_id"`
-	ChannelName string `json:"channel_name"`
-	Protocol    string `json:"protocol"`
-	Reachable   bool   `json:"reachable"`
-	LatencyMs   int    `json:"latency_ms"`
-	StatusText  string `json:"status_text"`
+	ChannelID       string               `json:"channel_id,omitempty"`
+	ChannelName     string               `json:"channel_name,omitempty"`
+	Protocol        string               `json:"protocol"`
+	Reachable       bool                 `json:"reachable"`
+	StatusCode      int                  `json:"status_code,omitempty"`
+	LatencyMs       int                  `json:"latency_ms"`
+	StatusText      string               `json:"status_text"`
+	DiscoveredCount int                  `json:"discovered_count,omitempty"`
+	Checks          []ProviderModelCheck `json:"checks,omitempty"`
+}
+
+type DiscoveredModelItem struct {
+	ID           string   `json:"id"`
+	DisplayName  string   `json:"display_name"`
+	Modality     string   `json:"modality"`
+	Capabilities []string `json:"capabilities"`
+}
+
+type ProviderDiscoveryInput struct {
+	ProviderID string   `json:"provider_id,omitempty"`
+	Protocol   string   `json:"protocol"`
+	BaseURL    string   `json:"base_url"`
+	APIKey     string   `json:"api_key,omitempty"`
+	ModelKeys  []string `json:"model_keys,omitempty"`
+}
+
+type ProviderDiscoveryResult struct {
+	StatusCode int                   `json:"status_code"`
+	LatencyMs  int                   `json:"latency_ms"`
+	Models     []DiscoveredModelItem `json:"models"`
 }
 
 type ModelCapabilities struct {
-	Resolutions    []string `json:"resolutions,omitempty"`
-	DurationsSec   []int    `json:"durations_sec,omitempty"`
-	FirstLastFrame bool     `json:"first_last_frame,omitempty"`
-	MaxRefImages   int      `json:"max_ref_images,omitempty"`
+	Resolutions      []string `json:"resolutions,omitempty"`
+	DurationsSec     []int    `json:"durations_sec,omitempty"`
+	FirstLastFrame   bool     `json:"first_last_frame,omitempty"`
+	MaxRefImages     int      `json:"max_ref_images,omitempty"`
+	TextCapabilities []string `json:"text_capabilities,omitempty"`
 }
 
 type ModelCatalogItem struct {
@@ -112,6 +142,11 @@ type ModelCatalogItem struct {
 	ProviderCode            string                      `json:"provider_code"`
 	Protocol                string                      `json:"protocol"`
 	ScriptID                string                      `json:"script_id"`
+	ContextWindow           string                      `json:"context_window,omitempty"`
+	ContextWindowTokens     int                         `json:"context_window_tokens,omitempty"`
+	MaxOutputTokensCap      int                         `json:"max_output_tokens_cap,omitempty"`
+	ReasoningEffort         string                      `json:"reasoning_effort,omitempty"`
+	RPMLimit                int                         `json:"rpm_limit,omitempty"`
 	MinTierLevel            int                         `json:"min_tier_level"`
 	AllowedPlanCodes        []string                    `json:"allowed_plan_codes"`
 	Capabilities            ModelCapabilities           `json:"capabilities"`
@@ -151,6 +186,8 @@ type PublicModelBenchmark struct {
 	Vendor                     string                             `json:"vendor"`
 	DefaultProtocol            string                             `json:"default_protocol"`
 	PricingMode                string                             `json:"pricing_mode"`
+	ContextWindowTokens        int                                `json:"context_window_tokens,omitempty"`
+	MaxOutputTokensCap         int                                `json:"max_output_tokens_cap,omitempty"`
 	UpstreamCostYuan           decimal.Decimal                    `json:"upstream_cost_yuan"`
 	UpstreamInputCostPerMYuan  decimal.Decimal                    `json:"upstream_input_cost_per_m_yuan"`
 	UpstreamOutputCostPerMYuan decimal.Decimal                    `json:"upstream_output_cost_per_m_yuan"`
@@ -198,13 +235,23 @@ type ModelPriceDiff struct {
 
 type PricingSyncPreview struct {
 	Diffs            []ModelPriceDiff `json:"diffs"`
+	SkippedKeys      []string         `json:"skipped_keys,omitempty"`
 	ConflictCount    int              `json:"conflict_count"`
 	UnchangedCount   int              `json:"unchanged_count"`
 	UnmatchedCount   int              `json:"unmatched_count"`
 	RemoteBenchmarks int              `json:"remote_benchmarks"`
 	TotalBenchmarks  int              `json:"total_benchmarks"`
 	SourceUsed       string           `json:"source_used"`
+	UsdToCnyRate     string           `json:"usd_to_cny_rate,omitempty"`
 	PreviewedAt      time.Time        `json:"previewed_at"`
+}
+
+type PriceSyncOverrideInput struct {
+	PriceSource      string
+	CustomPricingURL string
+	UsdToCnyRate     decimal.Decimal
+	Modality         string
+	RefreshRemote    bool
 }
 
 type PricingSyncResult struct {

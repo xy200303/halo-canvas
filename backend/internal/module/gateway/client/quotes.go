@@ -20,7 +20,12 @@ type QuotesClient struct {
 
 func NewQuotesClient() *QuotesClient {
 	return &QuotesClient{
-		httpClient: &http.Client{Timeout: 8 * time.Second},
+		httpClient: &http.Client{
+			Timeout: 8 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 }
 
@@ -32,11 +37,11 @@ func (c *QuotesClient) FetchBenchmarks(ctx context.Context, source, customURL st
 	var out []gatewayservice.PublicModelBenchmark
 
 	switch src {
-	case "models_dev":
+	case "models_dev", "models.dev":
 		return c.fetchModelsDev(ctx, usdToCny)
 	case "litellm":
 		return c.fetchLiteLLM(ctx, usdToCny)
-	case "custom_newapi":
+	case "custom_newapi", "newapi":
 		return c.fetchCustomNewAPI(ctx, customURL, usdToCny)
 	default: // hybrid
 		if mList, err := c.fetchModelsDev(ctx, usdToCny); err == nil {
@@ -119,6 +124,16 @@ func (c *QuotesClient) fetchModelsDev(ctx context.Context, usdToCny decimal.Deci
 			} else if strings.Contains(strings.ToLower(provID), "google") {
 				proto = "gemini_generate"
 			}
+			var ctxWin int
+			var maxOut int
+			if limitMap, ok := mObj["limit"].(map[string]any); ok {
+				if cw, okCW := parseDecimalField(limitMap, "context"); okCW && cw.IsPositive() {
+					ctxWin = int(cw.IntPart())
+				}
+				if mo, okMO := parseDecimalField(limitMap, "output"); okMO && mo.IsPositive() {
+					maxOut = int(mo.IntPart())
+				}
+			}
 			out = append(out, gatewayservice.PublicModelBenchmark{
 				ModelKey:                   strings.ToLower(strings.TrimSpace(modID)),
 				Aliases:                    []string{strings.ToLower(provID + "/" + modID)},
@@ -127,6 +142,8 @@ func (c *QuotesClient) fetchModelsDev(ctx context.Context, usdToCny decimal.Deci
 				Vendor:                     vendorName,
 				DefaultProtocol:            proto,
 				PricingMode:                "token",
+				ContextWindowTokens:        ctxWin,
+				MaxOutputTokensCap:         maxOut,
 				UpstreamInputCostPerMYuan:  inUSD.Mul(usdToCny).Round(4),
 				UpstreamOutputCostPerMYuan: outUSD.Mul(usdToCny).Round(4),
 				UpstreamCachedCostPerMYuan: cachedCNYPtr,
@@ -216,6 +233,16 @@ func (c *QuotesClient) fetchLiteLLM(ctx context.Context, usdToCny decimal.Decima
 					v := cTok.Mul(million).Mul(usdToCny).Round(4)
 					cachedPtr = &v
 				}
+				var ctxWin int
+				var maxOut int
+				if cw, okCW := parseDecimalField(em, "max_input_tokens"); okCW && cw.IsPositive() {
+					ctxWin = int(cw.IntPart())
+				} else if cw, okCW := parseDecimalField(em, "max_tokens"); okCW && cw.IsPositive() {
+					ctxWin = int(cw.IntPart())
+				}
+				if mo, okMO := parseDecimalField(em, "max_output_tokens"); okMO && mo.IsPositive() {
+					maxOut = int(mo.IntPart())
+				}
 				out = append(out, gatewayservice.PublicModelBenchmark{
 					ModelKey:                   strings.ToLower(strings.TrimSpace(modKey)),
 					DisplayName:                modKey,
@@ -223,6 +250,8 @@ func (c *QuotesClient) fetchLiteLLM(ctx context.Context, usdToCny decimal.Decima
 					Vendor:                     vendor,
 					DefaultProtocol:            "openai_chat",
 					PricingMode:                "token",
+					ContextWindowTokens:        ctxWin,
+					MaxOutputTokensCap:         maxOut,
 					UpstreamInputCostPerMYuan:  inPerTok.Mul(million).Mul(usdToCny).Round(4),
 					UpstreamOutputCostPerMYuan: outPerTok.Mul(million).Mul(usdToCny).Round(4),
 					UpstreamCachedCostPerMYuan: cachedPtr,

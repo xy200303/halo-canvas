@@ -50,10 +50,7 @@ export function MultiSelect<V extends string = string>({
     () => options.filter((item) => selectedSet.has(item.value)),
     [options, selectedSet],
   );
-  const enabledOptions = useMemo(
-    () => options.filter((item) => !item.disabled),
-    [options],
-  );
+  const enabledOptions = useMemo(() => options.filter((item) => !item.disabled), [options]);
 
   function handleOpenChange(next: boolean) {
     if (disabled && next) return;
@@ -151,12 +148,7 @@ export function MultiSelect<V extends string = string>({
           }
         }}
         className={cn(
-          'group/select inline-flex min-h-11 w-full min-w-0 cursor-pointer touch-manipulation items-center justify-between gap-2 rounded-lg border border-solid border-[color-mix(in_srgb,var(--input)_48%,var(--border))] bg-background px-2.5 py-1 font-sans text-sm font-normal text-foreground shadow-[0_1px_2px_rgb(15_23_42/0.03)] outline-none transition-[border-color,box-shadow,background-color] duration-150 motion-reduce:transition-none pointer-fine:min-h-9',
-          'hover:border-input hover:bg-muted/25',
-          'focus-visible:border-ring',
-          'data-[popup-open]:border-ring',
-          'aria-invalid:border-destructive',
-          'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
+          'group/select inline-flex min-h-11 w-full min-w-0 cursor-pointer touch-manipulation items-center justify-between gap-2 ui-field px-2.5 py-1 font-sans text-sm font-normal text-foreground pointer-fine:min-h-9',
           className,
         )}
       >
@@ -186,10 +178,7 @@ export function MultiSelect<V extends string = string>({
       <PopoverContent
         align={align}
         initialFocus={listRef}
-        className={cn(
-          'w-auto min-w-[max(12rem,var(--anchor-width))] max-w-[min(26rem,92vw)] p-1',
-          contentClassName,
-        )}
+        className={cn('w-auto min-w-[max(12rem,var(--anchor-width))] max-w-[min(26rem,92vw)] p-1', contentClassName)}
       >
         {enabledOptions.length > 1 && (
           <div className="mb-1 flex items-center justify-between gap-2 border-0 border-b border-solid border-border/70 px-2.5 py-1.5 text-xs">

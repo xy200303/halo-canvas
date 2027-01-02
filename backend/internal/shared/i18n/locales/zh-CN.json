@@ -60,5 +60,6 @@
   "PROFILE_INVALID": "姓名需为 1 至 64 个字符，个性签名最多 120 个字符",
   "AVATAR_INVALID": "请选择不超过 5 MB 的有效 JPG 或 PNG 头像图片",
   "CURRENT_PASSWORD_INCORRECT": "当前登录密码不正确",
-  "PASSWORD_RULE_INVALID": "新密码须与当前密码不同，至少 8 个字符且最多 72 字节"
+  "PASSWORD_RULE_INVALID": "新密码须与当前密码不同，至少 8 个字符且最多 72 字节",
+  "UPSTREAM_DISCOVERY_FAILED": "拉取上游模型列表失败：{reason}"
 }

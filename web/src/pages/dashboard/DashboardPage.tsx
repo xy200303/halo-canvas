@@ -2,6 +2,8 @@ import { lazy, Suspense, useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { EChartsOption } from 'echarts';
 import {
+  CalendarDays,
+  ChartNoAxesColumn,
   CircleDollarSignIcon,
   RefreshCwIcon,
   UsersRoundIcon,
@@ -14,14 +16,16 @@ import type { EChartProps } from '@/components/charts/EChart';
 import { Button } from '@/components/ui/button';
 import { formatYuan, toDecimal } from '@/shared/money';
 import { useAdminStore } from '@/stores/useAdminStore';
+import { usePalette } from '@/theme/palette';
 import type { ChartCssPalette } from '@/theme/chartPalette';
 
 const Chart = lazy(() => import('@/components/charts/EChart').then((m) => ({ default: m.EChart })));
 
 function DashboardChart(props: EChartProps) {
+  const paletteId = usePalette((s) => s.palette.id);
   return (
     <Suspense fallback={<div style={{ height: props.height }} className="rounded-lg bg-muted motion-safe:animate-pulse" />}>
-      <Chart {...props} />
+      <Chart key={paletteId} {...props} />
     </Suspense>
   );
 }
@@ -87,10 +91,7 @@ export function DashboardPage() {
   const { t } = useTranslation();
   const sessionKey = useAdminStore((s) => s.sessionKey);
   const locale = useAdminStore((s) => s.locale);
-  const adminName = useAdminStore((s) => s.name);
-  const adminPhone = useAdminStore((s) => s.phone);
   const isEn = locale === 'en-US';
-  const shortName = (adminName || adminPhone || 'Admin').split('·')[0].trim();
 
   const { dateText, weekText } = useMemo(() => {
     const now = new Date();
@@ -208,10 +209,20 @@ export function DashboardPage() {
           borderColor: p.border,
           textStyle: { color: p.text },
         },
-        legend: { top: 0, textStyle: { color: p.textSecondary } },
-        grid: { left: 48, right: 20, top: 40, bottom: 32 },
+        legend: {
+          type: 'scroll',
+          left: 0,
+          top: 0,
+          itemWidth: 14,
+          itemHeight: 7,
+          itemGap: 16,
+          textStyle: { color: p.textSecondary },
+          pageTextStyle: { color: p.textSecondary },
+        },
+        grid: { left: 2, right: 18, top: 44, bottom: 8, containLabel: true },
         xAxis: {
           type: 'category',
+          boundaryGap: false,
           data: trendPoints.map((day) => (day.date.length > 5 ? day.date.slice(5) : day.date)),
           axisLabel: { color: p.textSecondary },
           axisLine: { lineStyle: { color: p.border } },
@@ -219,22 +230,24 @@ export function DashboardPage() {
         yAxis: {
           type: 'value',
           axisLabel: { color: p.textSecondary, formatter: '¥{value}' },
-          splitLine: { lineStyle: { color: p.border, type: 'dashed' } },
+          splitLine: { lineStyle: { color: p.border, type: 'solid' } },
         },
         series: [
           {
             name: revSeriesName,
             type: 'line',
-            smooth: true,
-            areaStyle: { opacity: 0.1 },
+            showSymbol: false,
+            lineStyle: { width: 2 },
+            areaStyle: { opacity: 0.045 },
             itemStyle: { color: p.primary },
             data: trendPoints.map((pt) => Number(toDecimal(pt.order_revenue_yuan ?? pt.revenue_yuan).toFixed(2))),
           },
           {
             name: salesSeriesName,
             type: 'line',
+            showSymbol: false,
             lineStyle: { type: 'dashed' },
-            itemStyle: { color: p.warning },
+            itemStyle: { color: p.secondary },
             data: trendPoints.map((pt) => Number(toDecimal(pt.model_sales_yuan ?? pt.consumed_yuan).toFixed(2))),
           },
         ],
@@ -252,22 +265,32 @@ export function DashboardPage() {
         borderColor: p.border,
         textStyle: { color: p.text },
       },
-      grid: { left: 12, right: 32, top: 14, bottom: 24, containLabel: true },
+      grid: { left: 12, right: 24, top: 14, bottom: 24, containLabel: true },
       xAxis: {
         type: 'value',
-        axisLabel: { color: p.textSecondary, formatter: '{value}ms' },
-        splitLine: { lineStyle: { color: p.border, type: 'dashed' } },
+        splitNumber: 3,
+        axisLabel: {
+          color: p.textSecondary,
+          hideOverlap: true,
+          formatter: (val: number) =>
+            val >= 1000 ? `${Number((val / 1000).toFixed(1))}s` : `${val}ms`,
+        },
+        splitLine: { lineStyle: { color: p.border, type: 'solid' } },
       },
       yAxis: {
         type: 'category',
-        data: providerHealth.map((c) => c.name || c.provider_code),
-        axisLabel: { color: p.textSecondary },
+        data: providerHealth.map((c) => (c.name || c.provider_code).replace(/\s*\([^)]*\)\s*$/, '')),
+        axisLabel: {
+          color: p.textSecondary,
+          width: 168,
+          overflow: 'truncate',
+        },
         axisLine: { lineStyle: { color: p.border } },
       },
       series: [
         {
           type: 'bar',
-          barWidth: 16,
+          barMaxWidth: 10,
           itemStyle: { color: p.primary, borderRadius: [0, 3, 3, 0] },
           data: providerHealth.map((c) => c.avg_latency_ms || 0),
         },
@@ -285,22 +308,28 @@ export function DashboardPage() {
         borderColor: p.border,
         textStyle: { color: p.text },
       },
-      grid: { left: 40, right: 12, bottom: 44, top: 30 },
+      grid: { left: 12, right: 12, bottom: 24, top: 24, containLabel: true },
       xAxis: {
         type: 'category',
         data: modalityList.map((item) => item.media_type || item.modality || 'unknown'),
         axisLabel: { color: p.textSecondary, interval: 0 },
+        axisLine: { lineStyle: { color: p.border } },
       },
-      yAxis: { type: 'value', minInterval: 1, axisLabel: { color: p.textSecondary } },
+      yAxis: {
+        type: 'value',
+        minInterval: 1,
+        axisLabel: { color: p.textSecondary },
+        splitLine: { lineStyle: { color: p.border, type: 'solid' } },
+      },
       series: [
         {
           type: 'bar',
-          barMaxWidth: 42,
+          barMaxWidth: 28,
           label: { show: true, position: 'top', color: p.text },
           data: modalityList.map(
             (item) => item.calls ?? item.count ?? Number(toDecimal(item.sale_yuan ?? item.sales_yuan).toFixed(2)),
           ),
-          itemStyle: { color: p.primary },
+          itemStyle: { color: p.primary, borderRadius: [3, 3, 0, 0] },
         },
       ],
     }),
@@ -309,7 +338,7 @@ export function DashboardPage() {
 
   if (summaryQuery.isError) {
     return (
-      <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-card p-5 text-destructive">
+      <div role="alert" className="ui-panel flex flex-wrap items-center gap-3 p-5 text-destructive">
         {t('common.loadFailed')}
         <Button variant="outline" disabled={summaryQuery.isFetching} onClick={() => void summaryQuery.refetch()}>
           {t('common.refresh')}
@@ -331,101 +360,98 @@ export function DashboardPage() {
       title: t('dashboard.revenue'),
       value: formatYuan(orderRevenue, { minDecimals: 2, maxDecimals: 2 }),
       desc: `${t('dashboard.activePaid')} ${activeSubs.toLocaleString(locale)}`,
-      icon: <CircleDollarSignIcon />,
+      icon: <CircleDollarSignIcon className="size-4" />,
     },
     {
       title: t('dashboard.walletPool'),
       value: formatYuan(walletBalance, { minDecimals: 2, maxDecimals: 4 }),
       desc: t('dashboard.walletPoolNote', { frozen: formatYuan(walletFrozen, { minDecimals: 2, maxDecimals: 4 }) }),
-      icon: <WalletIcon />,
+      icon: <WalletIcon className="size-4" />,
     },
     {
       title: t('dashboard.creditsConsumed'),
       value: formatYuan(modelSales, { minDecimals: 2, maxDecimals: 4 }),
       desc: `${t('dashboard.creditsConsumedNote', { cost: formatYuan(modelCost, { minDecimals: 2, maxDecimals: 4 }) })} · ${t('dashboard.grossMarginNote', { rate: marginPct })}`,
-      icon: <ZapIcon />,
+      icon: <ZapIcon className="size-4" />,
     },
     {
       title: t('dashboard.totalUsers'),
       value: `${(data.total_users ?? 0).toLocaleString(locale)} / ${(data.community_canvases_count ?? 0).toLocaleString(locale)}`,
       desc: `${t('dashboard.totalUsers')} ${(data.total_users ?? 0).toLocaleString(locale)} · ${t('dashboard.communityWorks')} ${(data.community_canvases_count ?? 0).toLocaleString(locale)}`,
-      icon: <UsersRoundIcon />,
+      icon: <UsersRoundIcon className="size-4" />,
     },
   ];
 
-  const card =
-    'min-w-0 rounded-2xl border border-solid border-border/85 bg-card p-4 shadow-[0_1px_3px_rgb(15_23_42/0.03),0_1px_2px_rgb(15_23_42/0.02)] md:p-5';
+  const card = 'ui-panel min-w-0 p-4 md:p-5';
+  const heading = 'm-0 text-base font-semibold leading-6 tracking-tight';
   const emptyChart = (text: string) => (
-    <div className="flex h-[250px] items-center justify-center rounded-xl bg-muted/25 text-sm text-muted-foreground">
+    <div className="mt-3 flex min-h-44 flex-col items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground">
+      <ChartNoAxesColumn aria-hidden className="size-5" />
       {text}
     </div>
   );
 
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 [overflow-wrap:anywhere]">
-          <h1 className="m-0 text-2xl font-semibold tracking-tight">{t('auth.loginSuccess', { name: shortName })}</h1>
-          <p className="m-0 mt-1.5 text-sm text-muted-foreground">
-            {`${t('dashboard.walletPool')} ${formatYuan(walletBalance, { minDecimals: 2, maxDecimals: 2 })} · ${t('dashboard.walletPoolNote', { frozen: formatYuan(walletFrozen, { minDecimals: 2, maxDecimals: 2 }) })}`}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="rounded-lg border border-solid border-border/75 bg-card px-3 py-1.5 text-[0.8125rem] text-muted-foreground shadow-2xs">
-            {dateText} · {weekText}
-          </span>
-          <Button
-            size="icon"
-            variant="outline"
-            className="pointer-fine:size-9"
-            aria-label={t('common.refresh')}
-            disabled={summaryQuery.isFetching}
-            onClick={() => void summaryQuery.refetch()}
-          >
-            <RefreshCwIcon className={summaryQuery.isFetching ? 'motion-safe:animate-spin' : ''} />
-          </Button>
-        </div>
-      </div>
-
-      <dl className="m-0 grid grid-cols-1 gap-3.5 @lg/content:grid-cols-2 @4xl/content:grid-cols-4">
+    <div className="grid min-w-0 grid-cols-1 gap-5">
+      <dl className="m-0 grid grid-cols-2 gap-y-5 border-0 border-b border-solid border-border pb-5 @4xl/content:grid-cols-4">
         {stats.map(({ title, icon, value, desc }) => (
-          <div key={title} className={card}>
-            <dt className="flex items-center justify-between gap-2 text-[0.8125rem] font-medium text-muted-foreground">
+          <div
+            key={title}
+            className="min-w-0 border-0 border-solid border-border px-3 odd:pl-0 even:border-l @4xl/content:not-first:border-l @4xl/content:not-first:pl-5"
+          >
+            <dt className="flex items-center gap-2 text-[0.8125rem] font-medium text-muted-foreground">
+              <span className="hidden @md/content:inline-flex">{icon}</span>
               <span>{title}</span>
-              <span className="grid size-8.5 shrink-0 place-items-center rounded-xl bg-accent/85 text-primary [&_svg]:size-4">
-                {icon}
-              </span>
             </dt>
-            <dd className="m-0 my-2.5 text-2xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">
+            <dd className="m-0 mt-1.5 text-xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] @xl/content:text-[1.75rem]">
               {value}
             </dd>
-            {desc && <dd className="m-0 text-xs leading-relaxed text-muted-foreground">{desc}</dd>}
+            {desc && <dd className="m-0 mt-1 text-xs leading-relaxed text-muted-foreground">{desc}</dd>}
           </div>
         ))}
       </dl>
 
-      <section className={card}>
-        <h2 className="m-0 mb-4 text-base font-semibold tracking-tight">{t('dashboard.trendTitle')}</h2>
+      <section className="grid min-w-0 grid-cols-1 gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className={heading}>{t('dashboard.trendTitle')}</h2>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarDays className="size-3.5" />
+              {dateText} · {weekText}
+            </span>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="pointer-fine:size-8"
+              aria-label={t('common.refresh')}
+              title={t('common.refresh')}
+              disabled={summaryQuery.isFetching}
+              onClick={() => void summaryQuery.refetch()}
+            >
+              <RefreshCwIcon className={summaryQuery.isFetching ? 'motion-safe:animate-spin' : ''} />
+            </Button>
+          </div>
+        </div>
         {trendPoints.length > 0 ? (
-          <DashboardChart label={t('dashboard.trendTitle')} buildOption={buildTrendOption} height={280} />
+          <DashboardChart label={t('dashboard.trendTitle')} buildOption={buildTrendOption} height={256} />
         ) : (
           emptyChart(t('common.emptyData'))
         )}
       </section>
 
-      <div className="grid grid-cols-1 gap-4 @3xl/content:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-4 @3xl/content:grid-cols-2">
         <section className={card}>
-          <h2 className="m-0 mb-4 text-base font-semibold tracking-tight">{t('dashboard.providerHealth')}</h2>
+          <h2 className={heading}>{t('dashboard.providerHealth')}</h2>
           {providerHealth.length > 0 ? (
-            <DashboardChart label={t('dashboard.providerHealth')} buildOption={buildLatencyOption} height={250} />
+            <DashboardChart label={t('dashboard.providerHealth')} buildOption={buildLatencyOption} height={220} />
           ) : (
             emptyChart(t('common.emptyData'))
           )}
         </section>
         <section className={card}>
-          <h2 className="m-0 mb-4 text-base font-semibold tracking-tight">{t('dashboard.modalityTitle')}</h2>
+          <h2 className={heading}>{t('dashboard.modalityTitle')}</h2>
           {modalityList.length > 0 ? (
-            <DashboardChart label={t('dashboard.modalityTitle')} buildOption={buildModalityOption} height={250} />
+            <DashboardChart label={t('dashboard.modalityTitle')} buildOption={buildModalityOption} height={220} />
           ) : (
             emptyChart(t('common.emptyData'))
           )}

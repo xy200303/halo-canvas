@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   ChevronRight,
   ExternalLink,
-  Globe,
+  Languages,
   LogOut,
   Maximize,
   Minimize,
@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { adminRequest } from '@/api/client';
+import { PaletteMenu } from '@/components/common/PaletteMenu';
 import { useAdminStore } from '@/stores/useAdminStore';
 import { useTagsViewStore } from '@/stores/useTagsViewStore';
 import type { AdminMenuItem } from '@/router/adminMenus';
@@ -32,6 +33,7 @@ import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar';
 
 interface AdminHeaderProps {
   chain: AdminMenuItem[];
+  tabs?: ReactNode;
   onPersonal: () => void;
   onSettings: () => void;
   onPreloadModals?: () => void;
@@ -39,7 +41,7 @@ interface AdminHeaderProps {
 
 const itemClass = 'gap-3 pointer-fine:min-h-9 [&_svg]:text-muted-foreground';
 
-export function AdminHeader({ chain, onPersonal, onSettings, onPreloadModals }: AdminHeaderProps) {
+export function AdminHeader({ chain, tabs, onPersonal, onSettings, onPreloadModals }: AdminHeaderProps) {
   const { t } = useTranslation();
   const { isMobile } = useSidebar();
   const navigate = useNavigate();
@@ -89,9 +91,12 @@ export function AdminHeader({ chain, onPersonal, onSettings, onPreloadModals }: 
   const initial = Array.from(name)[0] ?? '?';
 
   return (
-    <header className="flex min-h-14 shrink-0 items-center gap-2 border-0 border-b border-solid border-border/65 bg-background/90 px-2 backdrop-blur-sm md:gap-3 md:px-5">
+    <header className="flex min-h-14 shrink-0 items-center gap-1 border-0 border-b border-solid border-border bg-card px-2 max-[360px]:gap-0 max-[360px]:px-1 md:min-h-16 md:gap-4 md:px-5">
       {isMobile && <SidebarTrigger />}
-      <nav aria-label={t('brand.consoleTitle')} className="flex min-w-0 flex-1 items-center gap-2">
+      <nav
+        aria-label={t('brand.consoleTitle')}
+        className={tabs ? 'sr-only' : 'flex min-w-0 flex-1 items-center gap-2'}
+      >
         {chain.map((item, i) => (
           <span
             key={item.key}
@@ -104,7 +109,8 @@ export function AdminHeader({ chain, onPersonal, onSettings, onPreloadModals }: 
           </span>
         ))}
       </nav>
-      <div className="flex shrink-0 items-center gap-0.5">
+      {tabs}
+      <div className="ml-auto flex shrink-0 items-center md:gap-0.5 md:border-0 md:border-l md:border-solid md:border-border md:pl-3">
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
@@ -117,15 +123,19 @@ export function AdminHeader({ chain, onPersonal, onSettings, onPreloadModals }: 
               />
             }
           >
-            <Globe />
+            <Languages />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-36">
-            <DropdownMenuRadioGroup value={locale} onValueChange={(value) => setLocale(value === 'zh-CN' ? 'zh-CN' : 'en-US')}>
+            <DropdownMenuRadioGroup
+              value={locale}
+              onValueChange={(value) => setLocale(value === 'zh-CN' ? 'zh-CN' : 'en-US')}
+            >
               <DropdownMenuRadioItem value="zh-CN">{t('common.langZh')}</DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="en-US">{t('common.langEn')}</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
+        <PaletteMenu />
         <Button
           variant="ghost"
           size="icon"
@@ -157,7 +167,7 @@ export function AdminHeader({ chain, onPersonal, onSettings, onPreloadModals }: 
                 variant="ghost"
                 size="icon"
                 data-account-trigger=""
-                className="ml-1 rounded-full pointer-fine:size-9"
+                className="ml-0.5 rounded-lg lg:ml-2 lg:w-auto lg:gap-2 lg:px-1.5 pointer-fine:h-10 lg:pointer-fine:w-auto"
                 aria-label={name}
                 onPointerEnter={onPreloadModals}
               />
@@ -177,6 +187,10 @@ export function AdminHeader({ chain, onPersonal, onSettings, onPreloadModals }: 
                   }}
                 />
               )}
+            </span>
+            <span className="hidden max-w-36 shrink-0 text-start leading-tight lg:grid">
+              <span className="truncate text-[0.8125rem] font-semibold text-foreground">{name}</span>
+              {role && <span className="mt-0.5 truncate text-xs text-muted-foreground">{role}</span>}
             </span>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-56 max-w-72 rounded-2xl p-1.5">
@@ -221,7 +235,10 @@ export function AdminHeader({ chain, onPersonal, onSettings, onPreloadModals }: 
               <Settings aria-hidden="true" />
               {t('settingsModal.title')}
             </DropdownMenuItem>
-            <DropdownMenuItem className={itemClass} onClick={() => window.open('/', '_blank', 'noopener,noreferrer')}>
+            <DropdownMenuItem
+              className={itemClass}
+              onClick={() => window.open('/', '_blank', 'noopener,noreferrer')}
+            >
               <ExternalLink aria-hidden="true" />
               {t('common.openOfficialSite')}
             </DropdownMenuItem>

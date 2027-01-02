@@ -15,6 +15,103 @@ export const MODALITY_TABS: Array<{
   { key: 'asr', label: '语音识别', shortLabel: '识别', tagColor: 'green', defaultPricingMode: 'fixed' },
 ];
 
+export const MODALITIES: readonly ModalityKey[] = ['text', 'image', 'video', 'tts', 'music', 'asr'];
+
+export const TEXT_CAPABILITIES = [
+  'tool_call',
+  'vision',
+  'reasoning',
+  'audio_input',
+  'structured_output',
+  'prompt_cache',
+] as const;
+export type TextCapabilityKey = (typeof TEXT_CAPABILITIES)[number];
+export type ReasoningEffort = 'low' | 'medium' | 'high';
+
+export const CONTEXT_WINDOW_PRESETS = [
+  { label: '32K', tokens: 32768 },
+  { label: '64K', tokens: 65536 },
+  { label: '128K', tokens: 131072 },
+  { label: '200K', tokens: 200000 },
+  { label: '256K', tokens: 262144 },
+  { label: '1M', tokens: 1048576 },
+] as const;
+
+export const MAX_OUTPUT_PRESETS = [
+  { label: '4K', tokens: 4096 },
+  { label: '8K', tokens: 8192 },
+  { label: '16K', tokens: 16384 },
+  { label: '32K', tokens: 32768 },
+  { label: '64K', tokens: 65536 },
+  { label: '128K', tokens: 131072 },
+] as const;
+
+export function formatTokenCountShort(tokens?: number): string {
+  if (!tokens || !Number.isFinite(tokens) || tokens <= 0) return '128K';
+  if (tokens % 1048576 === 0) return `${tokens / 1048576}M`;
+  if (tokens % 1000000 === 0) return `${tokens / 1000000}M`;
+  if ((tokens & (tokens - 1)) === 0 && tokens % 1024 === 0) return `${tokens / 1024}K`;
+  if (tokens % 1000 === 0) return `${tokens / 1000}K`;
+  if (tokens % 1024 === 0) return `${tokens / 1024}K`;
+  return tokens.toLocaleString();
+}
+
+export function canDiscoverProtocol(protocol?: string | null): boolean {
+  const p = (protocol || '').trim().toLowerCase();
+  if (!p) return false;
+  if (
+    p.startsWith('volc_') ||
+    p.startsWith('ark_') ||
+    p.startsWith('aliyun_') ||
+    p.startsWith('dashscope_') ||
+    p === 'kling_video' ||
+    p === 'minimax_hailuo_video' ||
+    p === 'vidu_video'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function inferMediaModalityFromCode(code: string): ModalityKey | undefined {
+  const name = code.toLowerCase();
+  if (/whisper|transcribe|paraformer|sensevoice/.test(name)) return 'asr';
+  if (/tts|cosyvoice/.test(name)) return 'tts';
+  if (/lyria|suno|music|chirp|stable-audio|elevenlabs-sfx/.test(name)) return 'music';
+  if (/sora|veo-|seedance|gemini-omni|kling|hailuo|vidu|grok-video|wan.*(t2v|i2v)/.test(name)) return 'video';
+  if (/gpt-image|dall-e|imagen-|seedream|wan.*t2i|wanx|flux|qwen-image|gemini.*(image|banana)/.test(name)) return 'image';
+  return undefined;
+}
+
+export function inferTextCapabilitiesFromCode(modelId: string): TextCapabilityKey[] {
+  const lower = modelId.toLowerCase();
+  const caps: TextCapabilityKey[] = ['tool_call'];
+  if (
+    lower.includes('reason') ||
+    lower.includes('-r1') ||
+    lower.includes('/r1') ||
+    lower.startsWith('o1') ||
+    lower.startsWith('o3') ||
+    lower.startsWith('o4') ||
+    lower.includes('thinking') ||
+    lower.includes('t1')
+  ) {
+    caps.push('reasoning');
+  }
+  if (
+    lower.includes('vl') ||
+    lower.includes('vision') ||
+    lower.includes('4o') ||
+    lower.includes('gpt-4.1') ||
+    lower.includes('claude') ||
+    lower.includes('gemini')
+  ) {
+    caps.push('vision');
+  }
+  caps.push('structured_output');
+  return caps;
+}
+
 export function isModalityKey(raw?: string | null): raw is ModalityKey {
   return raw === 'text' || raw === 'image' || raw === 'video' || raw === 'tts' || raw === 'music' || raw === 'asr';
 }
@@ -70,6 +167,8 @@ export interface PricingMatrixRowDTO {
 
 export interface PricingRuleDTO {
   mode: 'fixed' | 'matrix' | 'token' | 'char';
+  context_window_tokens?: number;
+  max_output_tokens_cap?: number;
   base_price_yuan?: string;
   upstream_cost_yuan?: string;
   rules?: PricingMatrixRowDTO[];
@@ -93,6 +192,8 @@ export interface PublicModelBenchmarkDTO {
   vendor: string;
   default_protocol: string;
   pricing_mode: 'token' | 'fixed' | 'matrix' | 'char';
+  context_window_tokens?: number;
+  max_output_tokens_cap?: number;
   upstream_cost_yuan: string;
   upstream_input_cost_per_m_yuan: string;
   upstream_output_cost_per_m_yuan: string;
@@ -139,6 +240,7 @@ export interface ModelPriceDiffDTO {
 
 export interface PricingSyncPreviewDTO {
   diffs: ModelPriceDiffDTO[];
+  skipped_keys?: string[];
   conflict_count: number;
   unchanged_count: number;
   unmatched_count: number;
@@ -167,13 +269,29 @@ export interface BoundChannelBriefDTO {
   health_status: 'healthy' | 'cooldown' | 'disabled';
 }
 
+export interface ModelCapabilitiesDTO {
+  resolutions?: string[];
+  durations_sec?: number[];
+  first_last_frame?: boolean;
+  max_ref_images?: number;
+  text_capabilities?: string[];
+}
+
 export interface ModelCatalogDTO {
   id?: string;
   model_key: string;
   display_name: string;
   media_type: string;
   provider_code: string;
+  protocol?: string;
+  script_id?: string;
+  context_window?: string;
+  context_window_tokens?: number;
+  max_output_tokens_cap?: number;
+  reasoning_effort?: ReasoningEffort;
+  rpm_limit?: number;
   min_tier_level: number;
+  capabilities?: ModelCapabilitiesDTO;
   pricing_rule: PricingRuleDTO;
   independent_pricing?: boolean;
   follow_default_multiplier?: boolean;
@@ -212,13 +330,34 @@ export interface ProviderAccountDTO {
   health_status?: 'healthy' | 'cooldown' | 'disabled';
 }
 
+export interface ProviderModelCheckDTO {
+  model_key: string;
+  verified: boolean;
+}
+
 export interface ProviderProbeResultDTO {
-  channel_id: string;
-  channel_name: string;
+  channel_id?: string;
+  channel_name?: string;
   protocol: string;
   reachable: boolean;
+  status_code?: number;
   latency_ms: number;
   status_text: string;
+  discovered_count?: number;
+  checks?: ProviderModelCheckDTO[];
+}
+
+export interface DiscoveredModelItemDTO {
+  id: string;
+  display_name: string;
+  modality: string;
+  capabilities: string[];
+}
+
+export interface ProviderDiscoveryResultDTO {
+  status_code: number;
+  latency_ms: number;
+  models: DiscoveredModelItemDTO[];
 }
 
 export interface RouteAttemptDTO {

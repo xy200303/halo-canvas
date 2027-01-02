@@ -1,4 +1,4 @@
-# HaloCanvas (哈喽画布) 生产多阶段单端口镜像（Go 1.26 云端商业后端 + Astro 官方网站 + React 19 Antd 6 运营管理台 SPA）
+# HaloCanvas (哈喽画布) 生产多阶段单端口镜像（Go 1.26 云端商业后端 + Astro 官方网站 + React 19 Base UI 运营管理台 SPA）
 # 构建启动（在项目根目录执行）：
 #   docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml up -d --build
 ARG GOPROXY=https://goproxy.cn,direct
@@ -11,6 +11,7 @@ ARG NPM_REGISTRY
 RUN npm config set registry $NPM_REGISTRY
 WORKDIR /fe
 COPY web/package.json web/package-lock.json ./
+COPY web/vendor ./vendor
 RUN npm ci --no-audit --no-fund --include=optional || npm install --no-audit --no-fund
 COPY web/ ./
 RUN npm run build

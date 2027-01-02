@@ -5,6 +5,7 @@ import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers';
 import { useEffect, useRef } from 'react';
 import { useAdminStore } from '@/stores/useAdminStore';
+import { usePalette } from '@/theme/palette';
 import { type ChartCssPalette, readChartCssPalette } from '@/theme/chartPalette';
 
 use([BarChart, LineChart, PieChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
@@ -19,6 +20,7 @@ export function EChart({ buildOption, label, height = 280 }: EChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const colorScheme = useAdminStore((s) => s.colorScheme);
   const locale = useAdminStore((s) => s.locale);
+  const paletteId = usePalette((s) => s.palette.id);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -44,7 +46,7 @@ export function EChart({ buildOption, label, height = 280 }: EChartProps) {
       observer.disconnect();
       instance.dispose();
     };
-  }, [buildOption, colorScheme, locale]);
+  }, [buildOption, colorScheme, locale, paletteId]);
 
   return <div role="img" aria-label={label} ref={containerRef} style={{ width: '100%', height }} />;
 }

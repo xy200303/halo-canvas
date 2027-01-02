@@ -54,7 +54,7 @@ export function AppSidebar({ nodes, home }: { nodes: AdminMenuItem[]; home: stri
               <div className="flex size-7 shrink-0 items-center justify-center">
                 <HaloAdminLogo size={26} />
               </div>
-              <span className="truncate text-base font-bold tracking-tight text-foreground">{t('brand.name')}</span>
+              <span className="truncate text-base font-semibold tracking-tight text-foreground">{t('brand.name')}</span>
             </Link>
             {!isMobile && (
               <Tooltip>
@@ -73,7 +73,7 @@ export function AppSidebar({ nodes, home }: { nodes: AdminMenuItem[]; home: stri
         <SidebarMenuTree nodes={nodes} />
       </SidebarContent>
       <SidebarSeparator />
-      <SidebarFooter>
+      <SidebarFooter className="p-3 group-data-[collapsible=icon]:p-2">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton

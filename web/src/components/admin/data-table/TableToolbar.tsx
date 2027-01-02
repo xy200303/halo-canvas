@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Table } from '@tanstack/react-table';
-import { Columns3, Download, ListFilter, LoaderCircle, RefreshCw } from 'lucide-react';
+import { ArrowUpDown, Columns3Cog, Download, ListChevronsUpDown, LoaderCircle, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { AdminHelp } from '../AdminHelp';
+import { tableSorting } from '../tablePage';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -21,13 +23,25 @@ interface Props<T> {
   loading: boolean;
   onRefresh?: () => void | Promise<void>;
   hasSelection?: boolean;
+  description?: ReactNode;
   onExport?: () => Promise<void>;
 }
 
-export function TableToolbar<T>({ table, density, onDensity, loading, onRefresh, onExport, hasSelection }: Props<T>) {
+export function TableToolbar<T>({
+  table,
+  density,
+  onDensity,
+  loading,
+  onRefresh,
+  onExport,
+  hasSelection,
+  description,
+}: Props<T>) {
   const { t } = useTranslation();
   const [exporting, setExporting] = useState(false);
   const columns = table.getAllLeafColumns().filter((column) => column.getCanHide());
+  const sortable = table.getAllLeafColumns().filter((column) => column.getCanSort());
+  const [sort] = table.getState().sorting;
   const onlyOne = columns.filter((column) => column.getIsVisible()).length <= 1;
 
   async function download() {
@@ -42,16 +56,19 @@ export function TableToolbar<T>({ table, density, onDensity, loading, onRefresh,
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-1">
+    <div className="ml-auto flex flex-wrap items-center gap-0.5 text-muted-foreground @max-md/toolbar:w-full @max-md/toolbar:justify-around @max-md/toolbar:gap-0 @2xl/content:before:mr-1.5 @2xl/content:before:h-5 @2xl/content:before:w-px @2xl/content:before:bg-border @2xl/content:only:before:hidden [&_button]:pointer-fine:size-8">
+      {description && <AdminHelp>{description}</AdminHelp>}
       {onExport && (
         <Button
-          variant="outline"
-          className="mr-1 px-3 pointer-fine:min-h-9"
+          variant="ghost"
+          size="icon"
+          className={hasSelection ? 'text-primary' : ''}
+          title={t(hasSelection ? 'common.exportSelected' : 'common.export')}
           onClick={() => void download()}
-          disabled={loading || exporting || table.getRowCount() === 0}
+          disabled={loading || exporting || (!hasSelection && table.getRowCount() === 0)}
         >
           {exporting ? <LoaderCircle className="motion-safe:animate-spin" /> : <Download />}
-          {t(hasSelection ? 'common.exportSelected' : 'common.export')}
+          <span className="sr-only">{t(hasSelection ? 'common.exportSelected' : 'common.export')}</span>
         </Button>
       )}
       {onRefresh && (
@@ -67,11 +84,56 @@ export function TableToolbar<T>({ table, density, onDensity, loading, onRefresh,
           <RefreshCw className={loading ? 'motion-safe:animate-spin' : ''} />
         </Button>
       )}
+      {!!sortable.length && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                size="icon"
+                variant="ghost"
+                className={
+                  sortable.some((column) => column.getIsSorted() && !column.getIsVisible())
+                    ? 'text-primary'
+                    : '@2xl/content:hidden'
+                }
+                title={t('common.sort')}
+                aria-label={t('common.sort')}
+              />
+            }
+          >
+            <ArrowUpDown />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuRadioGroup
+              value={sort ? (sort.desc ? '-' : '') + sort.id : ''}
+              onValueChange={(value) => table.setSorting(tableSorting(value, table.options.columns))}
+            >
+              <DropdownMenuRadioItem value="">{t('common.defaultOrder')}</DropdownMenuRadioItem>
+              {sortable.flatMap((column) => [
+                <DropdownMenuRadioItem key={column.id} value={column.id}>
+                  {t('common.sortAscending', { column: String(column.columnDef.header) })}
+                </DropdownMenuRadioItem>,
+                <DropdownMenuRadioItem key={'-' + column.id} value={'-' + column.id}>
+                  {t('common.sortDescending', { column: String(column.columnDef.header) })}
+                </DropdownMenuRadioItem>,
+              ])}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={<Button size="icon" variant="ghost" className="pointer-fine:size-9" title={t('common.density')} aria-label={t('common.density')} />}
+          render={
+            <Button
+              size="icon"
+              variant="ghost"
+              className="pointer-fine:size-9"
+              title={t('common.density')}
+              aria-label={t('common.density')}
+            />
+          }
         >
-          <ListFilter />
+          <ListChevronsUpDown />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-36">
           <DropdownMenuRadioGroup value={density} onValueChange={onDensity}>
@@ -83,9 +145,17 @@ export function TableToolbar<T>({ table, density, onDensity, loading, onRefresh,
       </DropdownMenu>
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={<Button size="icon" variant="ghost" className="pointer-fine:size-9" title={t('common.columnSetting')} aria-label={t('common.columnSetting')} />}
+          render={
+            <Button
+              size="icon"
+              variant="ghost"
+              className="pointer-fine:size-9"
+              title={t('common.columnSetting')}
+              aria-label={t('common.columnSetting')}
+            />
+          }
         >
-          <Columns3 />
+          <Columns3Cog />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {columns.map((column) => (

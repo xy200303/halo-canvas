@@ -101,10 +101,10 @@ export function SidebarMenuTree({
   }, [activeGroup]);
 
   return (
-    <SidebarGroup>
+    <SidebarGroup className="pt-4">
       {title && <SidebarGroupLabel>{title}</SidebarGroupLabel>}
-      <nav aria-label={t('brand.name')}>
-        <SidebarMenu>
+      <nav aria-label={t('brand.name')} className="px-1 group-data-[collapsible=icon]:px-0">
+        <SidebarMenu className="gap-1">
           {nodes.map((node) => {
             if (!node.children?.length) {
               return <SidebarMenuLink key={node.key} node={node} pathname={pathname} />;
@@ -185,16 +185,17 @@ function SidebarMenuCollapsible({
         }
       >
         {renderAdminMenuIcon(node.icon)}
-        <span>{title}</span>
-        <ChevronDown className="ms-auto size-4 transition-transform duration-200 ease-out group-data-[collapsible=icon]:hidden group-data-[open]/collapsible:rotate-180" />
+        <span className="min-w-0 truncate">{title}</span>
+        <ChevronDown className="ms-auto size-4 transition-transform duration-200 ease-out motion-reduce:transition-none group-data-[collapsible=icon]:hidden group-data-[open]/collapsible:rotate-180" />
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <SidebarMenuSub>
+        <SidebarMenuSub className="ml-5 gap-0.5 border-0 border-l border-solid border-sidebar-border py-0.5 pr-0 pl-2">
           {node.children?.map((subItem) => {
             const subTitle = t(subItem.labelKey);
             return (
               <SidebarMenuSubItem key={subItem.key}>
                 <SidebarMenuSubButton
+                  className="gap-2.5 data-[active=true]:font-medium"
                   render={
                     <Link
                       to={subItem.key}

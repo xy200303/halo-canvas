@@ -27,7 +27,7 @@ export function AuthField({
           name={name}
           type={password && visible ? 'text' : type}
           required
-          className={cn('h-11 w-full rounded-xl px-3.5 pointer-fine:h-10.5', password && 'pr-10.5', className)}
+          className={cn('h-11 w-full rounded-xl px-3.5 pointer-fine:h-10.5', password && 'ui-password pr-10.5', className)}
           {...props}
         />
         {password && (

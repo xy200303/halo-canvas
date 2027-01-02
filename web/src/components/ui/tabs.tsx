@@ -26,7 +26,7 @@ export function TabsList({
           'relative',
           variant === 'line'
             ? 'flex w-full max-w-full items-center gap-6 overflow-x-auto overflow-y-hidden border-0 border-b border-solid border-border bg-transparent p-0 text-muted-foreground [scrollbar-width:none]'
-            : 'inline-flex max-w-full items-center gap-1 rounded-lg bg-muted p-1 text-muted-foreground',
+            : 'inline-flex max-w-full items-center gap-1 rounded-[calc(var(--radius)+2px)] bg-muted p-1 text-muted-foreground',
           className,
         )}
         {...props}
@@ -38,7 +38,7 @@ export function TabsList({
             'pointer-events-none absolute z-0 transition-[left,top,width,height] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
             variant === 'line'
               ? 'bottom-0 left-[var(--active-tab-left)] h-0.5 w-[var(--active-tab-width)] rounded-full bg-primary'
-              : 'top-[var(--active-tab-top)] left-[var(--active-tab-left)] h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-md bg-background shadow-sm dark:bg-[color-mix(in_srgb,var(--foreground)_11%,var(--muted))] dark:ring-1 dark:ring-white/10',
+              : 'top-[var(--active-tab-top)] left-[var(--active-tab-left)] h-[var(--active-tab-height)] w-[var(--active-tab-width)] rounded-md bg-background shadow-control dark:bg-[color-mix(in_srgb,var(--foreground)_11%,var(--muted))] dark:ring-1 dark:ring-white/10',
           )}
         />
       </TabsPrimitive.List>

@@ -11,6 +11,53 @@ import (
 	"halo-canvas/internal/shared/errs"
 )
 
+const (
+	DefaultContextWindowTokens = 131072
+	MinContextWindowTokens     = 1024
+	MaxContextWindowTokens     = 10485760
+	DefaultMaxOutputTokensCap  = 8192
+	MinMaxOutputTokensCap      = 128
+)
+
+// FormatContextWindow 将精确 Token 数量格式化为可读标签（同时兼容 1024 二进制与 1000 十进制口径）。
+func FormatContextWindow(tokens int) string {
+	if tokens <= 0 {
+		return "128K"
+	}
+	if tokens%1048576 == 0 {
+		return fmt.Sprintf("%dM", tokens/1048576)
+	}
+	if tokens%1000000 == 0 {
+		return fmt.Sprintf("%dM", tokens/1000000)
+	}
+	if (tokens&(tokens-1)) == 0 && tokens%1024 == 0 {
+		return fmt.Sprintf("%dK", tokens/1024)
+	}
+	if tokens%1000 == 0 {
+		return fmt.Sprintf("%dK", tokens/1000)
+	}
+	if tokens%1024 == 0 {
+		return fmt.Sprintf("%dK", tokens/1024)
+	}
+	return fmt.Sprintf("%d", tokens)
+}
+
+func NormalizeTokenLimits(contextTokens, maxOutputCap int) (int, int, error) {
+	if contextTokens <= 0 {
+		contextTokens = DefaultContextWindowTokens
+	}
+	if contextTokens < MinContextWindowTokens || contextTokens > MaxContextWindowTokens {
+		return 0, 0, errs.BadRequest()
+	}
+	if maxOutputCap <= 0 {
+		maxOutputCap = min(DefaultMaxOutputTokensCap, contextTokens)
+	}
+	if maxOutputCap < MinMaxOutputTokensCap || maxOutputCap > contextTokens {
+		return 0, 0, errs.BadRequest()
+	}
+	return contextTokens, maxOutputCap, nil
+}
+
 func DefaultPricingSyncConfig() PricingSyncConfig {
 	return PricingSyncConfig{
 		PriceSource:      "hybrid",
@@ -157,6 +204,12 @@ func MergeBenchmarkIntoRule(existing gatewaycontract.PricingRule, b PublicModelB
 			v := *b.UpstreamCachedCostPerMYuan
 			next.UpstreamCachedCostPerMYuan = &v
 		}
+		if next.ContextWindowTokens <= 0 && b.ContextWindowTokens >= MinContextWindowTokens {
+			next.ContextWindowTokens = min(b.ContextWindowTokens, MaxContextWindowTokens)
+		}
+		if next.MaxOutputCap <= 0 && b.MaxOutputTokensCap >= MinMaxOutputTokensCap {
+			next.MaxOutputCap = b.MaxOutputTokensCap
+		}
 	case "char":
 		next.Mode = "char"
 		next.UpstreamCostPerKCharsYuan = b.UpstreamCostPerKCharsYuan
@@ -222,9 +275,12 @@ func NormalizePricingRule(rule gatewaycontract.PricingRule) (gatewaycontract.Pri
 		if rule.BasePriceYuan.LessThanOrEqual(decimal.Zero) {
 			rule.BasePriceYuan = rule.FallbackPriceYuan
 		}
-		if rule.MaxOutputCap <= 0 {
-			rule.MaxOutputCap = 8192
+		cw, mo, err := NormalizeTokenLimits(rule.ContextWindowTokens, rule.MaxOutputCap)
+		if err != nil {
+			return rule, err
 		}
+		rule.ContextWindowTokens = cw
+		rule.MaxOutputCap = mo
 	case "char":
 		if rule.PricePerKCharsYuan.IsNegative() ||
 			rule.UpstreamCostPerKCharsYuan.IsNegative() ||

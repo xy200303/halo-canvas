@@ -60,5 +60,6 @@
   "PROFILE_INVALID": "Name must be 1–64 characters and bio up to 120 characters",
   "AVATAR_INVALID": "Please select a valid JPG or PNG avatar image under 5 MB",
   "CURRENT_PASSWORD_INCORRECT": "Current password is incorrect",
-  "PASSWORD_RULE_INVALID": "New password must differ from current password, with 8+ characters and at most 72 bytes"
+  "PASSWORD_RULE_INVALID": "New password must differ from current password, with 8+ characters and at most 72 bytes",
+  "UPSTREAM_DISCOVERY_FAILED": "Failed to fetch upstream models: {reason}"
 }

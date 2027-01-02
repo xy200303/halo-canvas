@@ -282,9 +282,13 @@ func (r providerRow) toDomain() gatewayservice.ProviderAccount {
 }
 
 type modelExtraMeta struct {
-	DisplayNameI18n  map[string]string                `json:"display_name_i18n,omitempty"`
-	AllowedPlanCodes []string                         `json:"allowed_plan_codes,omitempty"`
-	Capabilities     gatewayservice.ModelCapabilities `json:"capabilities,omitempty"`
+	DisplayNameI18n     map[string]string                `json:"display_name_i18n,omitempty"`
+	AllowedPlanCodes    []string                         `json:"allowed_plan_codes,omitempty"`
+	Capabilities        gatewayservice.ModelCapabilities `json:"capabilities,omitempty"`
+	ContextWindowTokens int                              `json:"context_window_tokens,omitempty"`
+	MaxOutputTokensCap  int                              `json:"max_output_tokens_cap,omitempty"`
+	ReasoningEffort     string                           `json:"reasoning_effort,omitempty"`
+	RPMLimit            int                              `json:"rpm_limit,omitempty"`
 }
 
 type modelRow struct {
@@ -323,6 +327,14 @@ func (r modelRow) toDomain() gatewayservice.ModelCatalogItem {
 	if env.Meta.AllowedPlanCodes == nil {
 		env.Meta.AllowedPlanCodes = []string{}
 	}
+	cw := env.Meta.ContextWindowTokens
+	if cw <= 0 {
+		cw = env.PricingRule.ContextWindowTokens
+	}
+	mo := env.Meta.MaxOutputTokensCap
+	if mo <= 0 {
+		mo = env.PricingRule.MaxOutputCap
+	}
 	return gatewayservice.ModelCatalogItem{
 		ID:                      r.ID,
 		ModelKey:                r.ModelKey,
@@ -332,6 +344,10 @@ func (r modelRow) toDomain() gatewayservice.ModelCatalogItem {
 		ProviderCode:            r.ProviderCode,
 		Protocol:                r.ProviderCode,
 		ScriptID:                r.ScriptID,
+		ContextWindowTokens:     cw,
+		MaxOutputTokensCap:      mo,
+		ReasoningEffort:         env.Meta.ReasoningEffort,
+		RPMLimit:                env.Meta.RPMLimit,
 		MinTierLevel:            r.MinTierLevel,
 		AllowedPlanCodes:        env.Meta.AllowedPlanCodes,
 		Capabilities:            env.Meta.Capabilities,
@@ -595,9 +611,13 @@ func (s *Store) SaveModel(ctx context.Context, item gatewayservice.ModelCatalogI
 		env := storedPricingEnvelope{
 			PricingRule: item.PricingRule,
 			Meta: modelExtraMeta{
-				DisplayNameI18n:  item.DisplayNameI18n,
-				AllowedPlanCodes: item.AllowedPlanCodes,
-				Capabilities:     item.Capabilities,
+				DisplayNameI18n:     item.DisplayNameI18n,
+				AllowedPlanCodes:    item.AllowedPlanCodes,
+				Capabilities:        item.Capabilities,
+				ContextWindowTokens: item.ContextWindowTokens,
+				MaxOutputTokensCap:  item.MaxOutputTokensCap,
+				ReasoningEffort:     item.ReasoningEffort,
+				RPMLimit:            item.RPMLimit,
 			},
 		}
 		ruleJSON, _ := json.Marshal(env)

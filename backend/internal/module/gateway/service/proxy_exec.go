@@ -8,14 +8,18 @@ import (
 )
 
 type CapturedLLMUsage struct {
-	UpstreamID       string
-	OutputText       string
-	PromptTokens     int
-	CompletionTokens int
-	CachedTokens     int
-	HasUsage         bool
-	UpstreamFailed   bool
-	UpstreamError    string
+	UpstreamID          string
+	OutputText          string
+	PromptTokens        int
+	CompletionTokens    int
+	CachedTokens        int
+	HasUsage            bool
+	EmittedOutput       bool
+	SafetyBlockedReason string
+	ClientWriteFailed   bool
+	UpstreamReadFailed  bool
+	UpstreamFailed      bool
+	UpstreamError       string
 }
 
 func RewriteLLMRequestBody(protocol string, rawBody []byte, bodyMap map[string]any, upstreamModelID string, isStream bool, clampedMaxTokens int) []byte {
@@ -41,14 +45,18 @@ func BuildSyncHTTPRequest(
 func RelayAndSniffResponse(w http.ResponseWriter, resp *http.Response, protocol string) CapturedLLMUsage {
 	capOut := provider.RelayAndSniffResponse(w, resp, protocol)
 	return CapturedLLMUsage{
-		UpstreamID:       capOut.UpstreamID,
-		OutputText:       capOut.OutputText,
-		PromptTokens:     capOut.PromptTokens,
-		CompletionTokens: capOut.CompletionTokens,
-		CachedTokens:     capOut.CachedTokens,
-		HasUsage:         capOut.HasUsage,
-		UpstreamFailed:   capOut.UpstreamFailed,
-		UpstreamError:    capOut.UpstreamError,
+		UpstreamID:          capOut.UpstreamID,
+		OutputText:          capOut.OutputText,
+		PromptTokens:        capOut.PromptTokens,
+		CompletionTokens:    capOut.CompletionTokens,
+		CachedTokens:        capOut.CachedTokens,
+		HasUsage:            capOut.HasUsage,
+		EmittedOutput:       capOut.EmittedOutput,
+		SafetyBlockedReason: capOut.SafetyBlockedReason,
+		ClientWriteFailed:   capOut.ClientWriteFailed,
+		UpstreamReadFailed:  capOut.UpstreamReadFailed,
+		UpstreamFailed:      capOut.UpstreamFailed,
+		UpstreamError:       capOut.UpstreamError,
 	}
 }
 
