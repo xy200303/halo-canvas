@@ -9,6 +9,7 @@ import type { ModelRequestOptions } from "@workbench/services/api/models/types";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
 import { emitPluginEvent } from "@workbench/lib/plugins/runtime";
+import { clearNodeErrorDebug, recordNodeErrorDebug } from "@workbench/lib/canvas/node-error-debug";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 
 type Binding = CanvasTaskBinding;
@@ -44,7 +45,11 @@ async function resultMetadata(session: CanvasSession, task: ModelTask, signal: A
     return task.action === "video" ? videoMetadata(media) : audioMetadata(media);
 }
 
-function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNodeMetadata, keep: boolean) {
+function isPausedTaskError(error: unknown) {
+    return error instanceof ModelExecutionError && (error.code === "MODEL_TASK_PAUSED" || error.code === "MODEL_VIDEO_CONNECTION_CHANGED" || error.code === "MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED");
+}
+
+function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNodeMetadata, keep: boolean, hasActiveTasks: boolean) {
     const meta = node.metadata!;
     const tasks = keep ? meta.tasks : meta.tasks?.filter((item) => !sameBinding(item, binding));
     const images = meta.images?.map((item) => item.id === binding.slotId ? { ...item, ...patch, content: patch.content ?? item.content } : item);
@@ -54,7 +59,7 @@ function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNo
     const selected = slots.find((item) => item.id === primaryId);
     const primary = selected && selected.status !== "error" ? selected : slots.find((item) => item.status === "success");
     const success = patch.status === "success" || slots.some((item) => item.status === "success");
-    const status = tasks?.length && !keep ? "loading" : success ? "success" : "error";
+    const status = hasActiveTasks ? "loading" : success ? "success" : "error";
     const metadata: CanvasNodeMetadata = { ...meta, ...(!binding.slotId ? patch : {}), images, texts, tasks, status, errorDetails: status === "error" ? patch.errorDetails : undefined };
     if (binding.slotId && primary) {
         metadata.content = primary.content;
@@ -78,15 +83,19 @@ function updateRecovered(node: CanvasNodeData, binding: Binding, patch: CanvasNo
 export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSignal) => void) {
     const projectId = session.projectId;
     const live = useRef(new Map<string, LiveTask>());
-    useEffect(() => session.subscribe(() => {
-        const nodes = session.getSnapshot().nodes;
-        for (const item of live.current.values()) {
-            if (!hasBinding(nodes, projectId, item.binding)) {
-                if (item.slot) item.slot.abort(new ModelExecutionError("MODEL_TASK_CANCELLED"));
-                else cancel(item.signal);
+    const paused = useRef(new Set<string>());
+    useEffect(() => {
+        paused.current.clear();
+        return session.subscribe(() => {
+            const nodes = session.getSnapshot().nodes;
+            for (const item of live.current.values()) {
+                if (!hasBinding(nodes, projectId, item.binding)) {
+                    if (item.slot) item.slot.abort(new ModelExecutionError("MODEL_TASK_CANCELLED"));
+                    else cancel(item.signal);
+                }
             }
-        }
-    }), [cancel, session]);
+        });
+    }, [cancel, projectId, session]);
     const setNodes = (update: (nodes: CanvasNodeData[]) => CanvasNodeData[]) => session.updateDocument((document) => ({ ...document, nodes: update(document.nodes) }), { source: { kind: "system", id: "model-task" }, history: false });
 
     function forget(item: LiveTask) {
@@ -98,31 +107,60 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
         setNodes((nodes) => nodes.map((node) => node.id === binding.nodeId ? { ...node, metadata: { ...node.metadata, tasks: node.metadata?.tasks?.filter((entry) => !sameBinding(entry, binding)) } } : node));
     }
 
-    function assertOwned(binding: Binding, signal: AbortSignal) {
+    function assertOwned(binding: Binding, signal: AbortSignal, item?: LiveTask) {
         signal.throwIfAborted();
         session.signal.throwIfAborted();
+        if (item && live.current.get(binding.taskId) !== item) throw new ModelExecutionError("MODEL_TASK_CONFLICT");
         if (!hasBinding(session.getSnapshot().nodes, projectId, binding)) throw new ModelExecutionError("MODEL_TASK_CONFLICT");
     }
 
     function publish(item: LiveTask, signal: AbortSignal, patch: CanvasNodeMetadata, keep: boolean, kind?: ModelTask["action"]) {
         const { binding } = item;
-        assertOwned(binding, signal);
+        assertOwned(binding, signal, item);
         forget(item);
-        setNodes((nodes) => nodes.map((node) => node.id === binding.nodeId ? updateRecovered(node, binding, patch, keep) : node));
+        setNodes((nodes) => nodes.map((node) => {
+            if (node.id !== binding.nodeId || !hasBinding([node], projectId, binding)) return node;
+            const remaining = keep ? node.metadata?.tasks : node.metadata?.tasks?.filter((entry) => !sameBinding(entry, binding));
+            const hasActiveTasks = Boolean(remaining?.some((entry) => {
+                const active = live.current.get(entry.taskId);
+                return active && !active.signal.aborted;
+            }));
+            return updateRecovered(node, binding, patch, keep, hasActiveTasks);
+        }));
         if (kind) emitPluginEvent("result.applied", { projectId, kind, nodeIds: [binding.nodeId], taskId: binding.taskId });
     }
 
-    function publishFailure(item: LiveTask, signal: AbortSignal, error: unknown, keep: boolean) {
-        publish(item, signal, { status: "error", errorDetails: error instanceof ModelExecutionError ? error.message : "暂时无法读取生成结果，请重新打开画布。" }, keep);
+    function publishFailure(item: LiveTask, signal: AbortSignal, error: unknown, keep: boolean, failedTask?: ModelTask) {
+        const errorDetails = error instanceof ModelExecutionError ? error.message : "暂时无法读取生成结果，请重新打开画布。";
+        const debugRecord = {
+            projectId,
+            nodeId: item.binding.nodeId,
+            action: "task-restore",
+            displayedError: errorDetails,
+            error,
+            model: failedTask?.model ? { kind: failedTask.action, model: failedTask.model, upstream: failedTask.upstream } : undefined,
+            upstream: failedTask?.upstream,
+            request: { taskId: item.binding.taskId },
+        };
+        recordNodeErrorDebug({ ...debugRecord, slotId: item.binding.slotId });
+        publish(item, signal, { status: "error", errorDetails }, keep);
+        if (item.binding.slotId && session.getSnapshot().nodes.find((node) => node.id === item.binding.nodeId)?.metadata?.status === "error") {
+            recordNodeErrorDebug(debugRecord);
+        }
         return false;
     }
 
-    async function applyCompleted(item: LiveTask, snapshot: ModelTask, signal: AbortSignal) {
-        assertOwned(item.binding, signal);
+    async function applyCompleted(item: LiveTask, snapshot: ModelTask, signal: AbortSignal, onError?: (error: unknown) => void) {
+        assertOwned(item.binding, signal, item);
         assertModelTaskTarget(snapshot, item.binding.taskId, targetOf(item.binding));
         let result: CanvasNodeMetadata;
         try { result = await resultMetadata(session, snapshot, signal); }
-        catch (error) { return publishFailure(item, signal, error, true); }
+        catch (error) {
+            onError?.(error);
+            return publishFailure(item, signal, error, true, snapshot);
+        }
+        paused.current.delete(item.binding.taskId);
+        clearNodeErrorDebug(projectId, item.binding.nodeId, item.binding.slotId, item.binding.slotId ? { clearNodeLevel: true } : undefined);
         publish(item, signal, { ...result, status: "success", errorDetails: undefined }, false, snapshot.action);
         return true;
     }
@@ -204,7 +242,7 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
                     if (snapshot.status === "running") throw new ModelExecutionError("MODEL_UNAVAILABLE");
                     if (snapshot.status !== "cancelled") {
                         if (snapshot.status === "completed") await applyCompleted(item, snapshot, stopping);
-                        else publishFailure(item, stopping, new ModelExecutionError(snapshot.code!, snapshot.message), snapshot.status === "paused");
+                        else publishFailure(item, stopping, new ModelExecutionError(snapshot.code!, snapshot.message), snapshot.status === "paused", snapshot);
                         changed = true;
                         return false;
                     }
@@ -234,42 +272,68 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
             if (node.id !== binding.nodeId || !hasBinding(nodes, projectId, binding) || claimed.has(binding.taskId) || (previous && !replacing)) throw new ModelExecutionError("MODEL_TASK_CONFLICT");
             claimed.add(binding.taskId);
         }
+        let lastError: unknown;
         const results = await Promise.allSettled(bindings.map(async (binding) => {
+            if (resume) paused.current.delete(binding.taskId);
             const slot = binding.slotId !== undefined ? new AbortController() : undefined;
             const signal = slot ? AbortSignal.any([controller.signal, slot.signal]) : controller.signal;
             const item: LiveTask = { binding, signal, owner: controller.signal, slot, terminal: false, restoring: true };
             const target = targetOf(binding);
             live.current.set(binding.taskId, item);
+            let failedTask: ModelTask | undefined;
             try {
                 let snapshot: ModelTask;
                 try {
                     snapshot = await models.tasks!.wait(binding.taskId, {
                         signal, resume, target,
                         onText: (content, task) => {
-                            assertOwned(binding, signal);
+                            assertOwned(binding, signal, item);
                             assertModelTaskTarget(task, binding.taskId, target);
                             setNodes((items) => items.map((entry) => {
-                                if (entry.id !== node.id) return entry;
+                                if (entry.id !== node.id || !hasBinding([entry], projectId, binding)) return entry;
                                 const meta = entry.metadata!;
                                 return { ...entry, metadata: { ...meta, ...(!binding.slotId || meta.primaryTextId === binding.slotId ? { content } : {}), texts: meta.texts?.map((text) => text.id === binding.slotId ? { ...text, content } : text) } };
                             }));
                         },
                         onTerminalFailure: (task) => {
-                            assertOwned(binding, signal);
+                            assertOwned(binding, signal, item);
                             assertModelTaskTarget(task, binding.taskId, target);
                             item.terminal = true;
+                            failedTask = task;
                         },
                     });
                 } catch (error) {
                     if (signal.aborted || session.signal.aborted) return false;
                     if (error instanceof ModelExecutionError && error.code === "MODEL_TASK_CONFLICT") throw error;
-                    return publishFailure(item, signal, error, !item.terminal);
+                    if (isPausedTaskError(error)) paused.current.add(binding.taskId);
+                    else if (item.terminal) paused.current.delete(binding.taskId);
+                    if (lastError === undefined) lastError = error;
+                    return publishFailure(item, signal, error, !item.terminal, failedTask);
                 }
-                return await applyCompleted(item, snapshot, signal);
+                return await applyCompleted(item, snapshot, signal, (error) => {
+                    if (lastError === undefined) lastError = error;
+                });
             } finally { forget(item); }
         }));
         for (const result of results) if (result.status === "rejected") throw result.reason;
-        return results.some((result) => result.status === "fulfilled" && result.value);
+        const restored = results.some((result) => result.status === "fulfilled" && result.value);
+        return { restored, error: lastError };
     }
-    return { options, finish, restore, stop, canApply, applied };
+
+    function clearPaused(taskId: string) {
+        paused.current.delete(taskId);
+    }
+
+    function recoverableBindings(node: CanvasNodeData, changedTaskId: string | null) {
+        const valid = node.metadata?.tasks?.filter((binding) => isCanvasTaskBinding(projectId, node, binding)) ?? [];
+        if (!valid.length) return [];
+        if (changedTaskId !== null && !valid.some((binding) => binding.taskId === changedTaskId)) return [];
+        return valid.filter((binding) => {
+            if (binding.taskId !== changedTaskId && paused.current.has(binding.taskId)) return false;
+            const active = live.current.get(binding.taskId);
+            return !active || active.signal.aborted;
+        });
+    }
+
+    return { options, finish, restore, stop, canApply, applied, clearPaused, recoverableBindings };
 }

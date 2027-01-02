@@ -10,9 +10,6 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react';
-function uid(len = 10): string {
-  return crypto.randomUUID().replace(/-/g, '').slice(0, len);
-}
 import { toast } from 'sonner';
 import { Button } from '@infinite-canvas/plugin-sdk/ui/button';
 import { Input } from '@infinite-canvas/plugin-sdk/ui/input';
@@ -22,6 +19,11 @@ import { prepareCanvasAgentOps } from '@workbench/lib/canvas/canvas-agent-ops';
 import { useCanvasStore } from '@workbench/stores/canvas/use-canvas-store';
 import { useConfigStore, type AiConfig } from '@workbench/stores/use-config-store';
 import { haloLocalApi, haloLocalUploadBinary } from '../api/client';
+import { DotPulseLoader } from '../components/ui/DotPulseLoader';
+
+function uid(len = 10): string {
+  return crypto.randomUUID().replace(/-/g, '').slice(0, len);
+}
 
 export interface AnalyzedShotItem {
   shotIndex: number;
@@ -370,7 +372,7 @@ export function HaloVideoReplicaPanel({
 
   return (
     <div className="mx-auto w-full max-w-[960px] space-y-4">
-      <div className="rounded-[24px] border border-border/90 bg-card p-5 shadow-[0_14px_40px_rgba(0,0,0,0.08)]">
+      <div className="ui-panel p-5">
         {/* Step 1: Drop Local Video or Optional Link */}
         <div className="grid gap-4 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
           <div className="space-y-3">
@@ -381,7 +383,7 @@ export function HaloVideoReplicaPanel({
                 void handleUploadLocalVideo(e.dataTransfer.files?.[0]);
               }}
               onClick={() => !videoSource && videoInputRef.current?.click()}
-              className="flex min-h-[168px] cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-foreground/[0.02] p-4 text-center transition-colors hover:border-foreground/30 hover:bg-foreground/[0.035]"
+              className="flex min-h-[168px] cursor-pointer flex-col items-center justify-center rounded-[14px] bg-tile p-4 text-center transition-colors hover:bg-tile-hover"
             >
               <input
                 ref={videoInputRef}
@@ -396,8 +398,8 @@ export function HaloVideoReplicaPanel({
               />
 
               {uploading ? (
-                <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
-                  <LoaderCircle className="size-6 animate-spin text-foreground" />
+                <div className="flex flex-col items-center gap-2.5 text-xs text-muted-foreground">
+                  <DotPulseLoader grid={10} size={42} className="text-primary" />
                   <span>正在通过 FFmpeg 探测视频流与截取首帧…</span>
                 </div>
               ) : videoSource ? (
@@ -408,7 +410,7 @@ export function HaloVideoReplicaPanel({
                   <video
                     src={`/api/assets/media/${encodeURIComponent(videoSource.storageKey)}`}
                     controls
-                    className="h-28 w-24 shrink-0 rounded-xl border border-border bg-black object-cover"
+                    className="h-28 w-24 shrink-0 rounded-[10px] bg-ink object-cover"
                   />
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="truncate text-sm font-semibold text-foreground">
@@ -421,6 +423,7 @@ export function HaloVideoReplicaPanel({
                       type="button"
                       variant="outline"
                       size="xs"
+                      className="bg-card hover:bg-card/85"
                       onClick={() => videoInputRef.current?.click()}
                     >
                       <Upload className="size-3" />
@@ -430,8 +433,8 @@ export function HaloVideoReplicaPanel({
                 </div>
               ) : (
                 <>
-                  <div className="grid size-10 place-items-center rounded-xl bg-foreground/[0.06] text-foreground">
-                    <Film className="size-5" />
+                  <div className="grid size-10 place-items-center rounded-full bg-card text-foreground shadow-2xs">
+                    <Film className="size-4.5" />
                   </div>
                   <div className="mt-2.5 text-sm font-medium text-foreground">
                     拖入或点击上传对标参考视频（推荐主力方式）
@@ -446,12 +449,12 @@ export function HaloVideoReplicaPanel({
             {/* Optional Direct URL / yt-dlp bar */}
             <div className="flex items-center gap-2">
               <div className="relative min-w-0 flex-1">
-                <Link2 className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Link2 className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={linkInput}
                   onChange={(e) => setLinkInput(e.target.value)}
                   placeholder="或粘贴视频直链 / 分享链接（自动探测本机 yt-dlp）…"
-                  className="h-8 pl-8 text-xs"
+                  className="h-8.5 rounded-full pl-9 text-xs"
                 />
               </div>
               <Button
@@ -467,7 +470,7 @@ export function HaloVideoReplicaPanel({
             </div>
 
             {linkGuidance ? (
-              <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-700 dark:text-amber-300">
+              <div className="flex items-start gap-2 rounded-[12px] bg-warning/12 px-3.5 py-2.5 text-xs leading-5 text-warning">
                 <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                 <span>{linkGuidance}</span>
               </div>
@@ -485,7 +488,7 @@ export function HaloVideoReplicaPanel({
                   value={adaptationGoal}
                   onChange={(e) => setAdaptationGoal(e.target.value)}
                   placeholder="例如：保留原片的快节奏特写钩子与运镜规律，把产品替换成「国风青瓷冷萃茶瓶」，口播改成职场下午茶清爽解腻卖点…"
-                  className="min-h-[88px] w-full resize-none rounded-xl border border-border bg-background p-3 text-xs leading-5 text-foreground outline-none focus:border-foreground/40"
+                  className="ui-field min-h-[88px] w-full resize-none p-3 text-xs leading-5"
                 />
               </div>
 
@@ -497,7 +500,7 @@ export function HaloVideoReplicaPanel({
                   value={manualTranscript}
                   onChange={(e) => setManualTranscript(e.target.value)}
                   placeholder="选填：如已配置语音识别模型将自动转写视频原声…"
-                  className="h-8 text-xs"
+                  className="h-8.5 text-xs"
                 />
               </div>
             </div>
@@ -514,6 +517,7 @@ export function HaloVideoReplicaPanel({
 
               <Button
                 type="button"
+                size="sm"
                 disabled={analyzing || uploading || !videoSource}
                 onClick={() => void handleAnalyze()}
               >
@@ -529,17 +533,36 @@ export function HaloVideoReplicaPanel({
         </div>
       </div>
 
+      {/* Live AI / FFmpeg Dot-Field Progress Card */}
+      {analyzing ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="ui-panel flex items-center gap-4 px-5 py-4"
+        >
+          <DotPulseLoader grid={12} size={46} className="text-primary" />
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-foreground">
+              正在执行本机 FFmpeg 场景切镜与 AI 分镜洗稿…
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              自动提取关键帧、识别音轨台词并生成可编辑的新首帧、运镜与口播脚本。
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       {/* Step 3 & 4: Interactive Shot Cards + One-Click Materialize onto Infinite Canvas */}
       {shots.length > 0 ? (
-        <section className="space-y-3.5 rounded-[24px] border border-border bg-card p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3.5">
+        <section className="ui-panel space-y-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-site-line pb-3.5">
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-semibold">
                   拆镜洗稿结果（共 {shots.length} 镜 · {detectedRatio}）
                 </h3>
                 {asrEngineLabel && asrEngineLabel !== 'none' && asrEngineLabel !== 'unconfigured' ? (
-                  <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                  <span className="rounded-full bg-success/12 px-2.5 py-0.5 text-[11px] font-medium text-success">
                     {`音轨转写: ${asrEngineLabel}`}
                   </span>
                 ) : null}
@@ -549,7 +572,7 @@ export function HaloVideoReplicaPanel({
               </p>
             </div>
 
-            <Button type="button" onClick={handleMaterialize}>
+            <Button type="button" size="sm" onClick={handleMaterialize}>
               <Clapperboard className="size-4" />
               <span>一键铺入无限画布（{shots.length * 3 + 1} 个节点）</span>
             </Button>
@@ -559,18 +582,18 @@ export function HaloVideoReplicaPanel({
             {shots.map((shot) => (
               <div
                 key={shot.shotIndex}
-                className="grid gap-3.5 rounded-2xl border border-border/80 bg-background/60 p-3.5 sm:grid-cols-[128px_minmax(0,1fr)]"
+                className="grid gap-3.5 rounded-[14px] bg-paper p-4 sm:grid-cols-[132px_minmax(0,1fr)]"
               >
                 <div className="space-y-1.5">
                   <img
                     src={`/api/assets/images/${encodeURIComponent(shot.keyframeStorageKey)}`}
                     alt={`镜 ${shot.shotIndex} 关键帧`}
-                    className="aspect-[4/3] w-full rounded-xl border border-border object-cover"
+                    className="aspect-[4/3] w-full rounded-[10px] bg-tile object-cover"
                   />
                   <div className="text-[11px] font-medium tabular-nums text-foreground">
                     {`镜 ${shot.shotIndex} · ${shot.startSec}s–${shot.endSec}s`}
                   </div>
-                  <div className="rounded-md bg-foreground/[0.05] px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                  <div className="inline-block rounded-full bg-tile px-2 py-0.5 text-[11px] font-medium text-foreground">
                     {`${shot.shotScale} · ${shot.cameraMove}`}
                   </div>
                 </div>
@@ -583,7 +606,7 @@ export function HaloVideoReplicaPanel({
                       onChange={(e) =>
                         updateShotField(shot.shotIndex, 'adaptedImagePrompt', e.target.value)
                       }
-                      className="min-h-[68px] w-full rounded-lg border border-border bg-background p-2 text-xs leading-5 text-foreground outline-none focus:border-foreground/40"
+                      className="ui-field min-h-[68px] w-full p-2.5 text-xs leading-5"
                     />
                   </label>
 
@@ -594,13 +617,13 @@ export function HaloVideoReplicaPanel({
                       onChange={(e) =>
                         updateShotField(shot.shotIndex, 'adaptedVideoPrompt', e.target.value)
                       }
-                      className="min-h-[68px] w-full rounded-lg border border-border bg-background p-2 text-xs leading-5 text-foreground outline-none focus:border-foreground/40"
+                      className="ui-field min-h-[68px] w-full p-2.5 text-xs leading-5"
                     />
                   </label>
 
                   <label className="grid gap-1 text-[11px] font-medium text-muted-foreground sm:col-span-2">
                     <span className="inline-flex items-center gap-1">
-                      <Sparkles className="size-3" />
+                      <Sparkles className="size-3 text-primary" />
                       <span>改编口播配音台词（留空则不创建该镜配音节点）</span>
                     </span>
                     <Input
@@ -608,7 +631,7 @@ export function HaloVideoReplicaPanel({
                       onChange={(e) =>
                         updateShotField(shot.shotIndex, 'adaptedVoiceover', e.target.value)
                       }
-                      className="h-8 text-xs"
+                      className="h-8.5 text-xs"
                     />
                   </label>
                 </div>

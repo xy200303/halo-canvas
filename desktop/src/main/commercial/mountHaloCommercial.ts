@@ -411,7 +411,7 @@ export function mountHaloCommercial(
     let signedIn = false;
     let user = st.userJson ? JSON.parse(st.userJson) : null;
     let claims = resolveVerifiedClaims(sqliteStore);
-    let wallet = { available_yuan: '0.00', frozen_yuan: '0.00', debt_yuan: '0.00' };
+    let wallet = { available_yuan: '0.00', frozen_yuan: '0.00' };
     if (st.walletJson) {
       try {
         wallet = { ...wallet, ...(JSON.parse(st.walletJson) as Partial<typeof wallet>) };
@@ -523,7 +523,7 @@ export function mountHaloCommercial(
   app.post('/api/halo/auth/login', async (req, res) => {
     try {
       const st = sqliteStore.readState();
-      const phone = req.body?.phone || req.body?.account;
+      const phone = req.body?.phone;
       const auth = (await cloudFetchJson(st.cloudApiBase, '/api/v1/auth/login', {
         method: 'POST',
         locale: st.locale,

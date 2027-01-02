@@ -1,10 +1,19 @@
 import { startLocal } from '@infinite-canvas/workbench/startup/local';
 
 try {
-  const stored = JSON.parse(localStorage.getItem('infinite-canvas:theme_store') || '{}') as {
-    state?: { theme?: string };
+  const stored = JSON.parse(
+    localStorage.getItem('infinite-canvas-v1:theme_store') || '{}',
+  ) as {
+    state?: { baseTheme?: string; selection?: string | null };
   };
-  const theme = stored.state?.theme === 'light' ? 'light' : 'dark';
+  const sel = stored.state?.selection ?? '';
+  const theme = sel.endsWith('-light')
+    ? 'light'
+    : sel.endsWith('-dark')
+      ? 'dark'
+      : stored.state?.baseTheme === 'light'
+        ? 'light'
+        : 'dark';
   document.documentElement.classList.toggle('dark', theme === 'dark');
   document.documentElement.style.colorScheme = theme;
 } catch {

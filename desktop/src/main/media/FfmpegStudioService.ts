@@ -230,7 +230,7 @@ export class FfmpegStudioService {
   }
 
   /**
-   * MuseCanvas `speech-led` natural narration video composition:
+   * HaloCanvas `speech-led` natural narration video composition:
    * - `fit: 'audio'` (default): trims each shot to `voiceDuration + 0.4s` breathing padding;
    * - Replaces shot original audio with voiceover (played once), concatenates all shots,
    *   and ducks optional BGM underneath at `musicVolume` (default 0.2).

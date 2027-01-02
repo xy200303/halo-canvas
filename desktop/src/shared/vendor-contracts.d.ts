@@ -397,12 +397,34 @@ declare module '@infinite-canvas/plugin-sdk/builtin' {
     }) => PluginMenuItem[];
   }
 
+  export interface PluginAppearanceSpec {
+    id: string;
+    name: string;
+    description: string;
+    useDefaultColors?: boolean;
+    mode: 'light' | 'dark';
+    background: string;
+    panel: string;
+    surface: string;
+    text: string;
+    muted: string;
+    border: string;
+    accent: string;
+    accentText: string;
+    canvasTheme?: {
+      canvas?: Record<string, string>;
+      node?: Record<string, string>;
+      toolbar?: Record<string, string>;
+    };
+  }
+
   export const applicationActions: ExtensionPoint<ApplicationActionsContribution>;
   export const commands: ExtensionPoint<PluginCommandContribution>;
   export const agentTools: ExtensionPoint<PluginAgentToolContribution>;
   export const callScripts: ExtensionPoint<CallScriptContribution>;
   export const pages: ExtensionPoint<PluginPageContribution>;
   export const menus: ExtensionPoint<PluginMenuContribution>;
+  export const themes: ExtensionPoint<PluginAppearanceSpec>;
   export const canvasSession: CapabilityToken<CanvasSessionApi>;
 }
 
@@ -456,6 +478,181 @@ declare module '@infinite-canvas/shared/canvas/schema/canvas' {
 declare module '@infinite-canvas/plugin-sdk/ui/input' {
   export type InputProps = InputHTMLAttributes<HTMLInputElement>;
   export const Input: ComponentType<InputProps>;
+}
+
+declare module '@infinite-canvas/plugin-sdk/ui/textarea' {
+  import type { TextareaHTMLAttributes } from 'react';
+  export type TextareaProps = TextareaHTMLAttributes<HTMLTextAreaElement>;
+  export const Textarea: ComponentType<TextareaProps>;
+}
+
+declare module '@infinite-canvas/plugin-sdk/ui/badge' {
+  import type { HTMLAttributes } from 'react';
+  export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
+    variant?: 'default' | 'secondary' | 'destructive' | 'outline' | 'ghost' | 'link';
+    asChild?: boolean;
+  }
+  export const Badge: ComponentType<BadgeProps>;
+}
+
+declare module '@infinite-canvas/plugin-sdk/ui/switch' {
+  export function Switch(props: {
+    checked?: boolean;
+    defaultChecked?: boolean;
+    onCheckedChange?: (checked: boolean) => void;
+    disabled?: boolean;
+    size?: 'sm' | 'default';
+    className?: string;
+    id?: string;
+    'aria-label'?: string;
+  }): ReactNode;
+}
+
+declare module '@infinite-canvas/plugin-sdk/ui/dialog' {
+  export function Dialog(props: {
+    open?: boolean;
+    defaultOpen?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    children: ReactNode;
+  }): ReactNode;
+  export function DialogTrigger(props: { asChild?: boolean; children: ReactNode }): ReactNode;
+  export function DialogPortal(props: { children: ReactNode }): ReactNode;
+  export function DialogClose(props: {
+    asChild?: boolean;
+    className?: string;
+    'aria-label'?: string;
+    children?: ReactNode;
+  }): ReactNode;
+  export function DialogOverlay(props: { className?: string }): ReactNode;
+  export function DialogContent(props: {
+    className?: string;
+    overlayClassName?: string;
+    'aria-describedby'?: string;
+    children: ReactNode;
+  }): ReactNode;
+  export function DialogHeader(props: { className?: string; children: ReactNode }): ReactNode;
+  export function DialogFooter(props: { className?: string; children: ReactNode }): ReactNode;
+  export function DialogTitle(props: { className?: string; children: ReactNode }): ReactNode;
+  export function DialogDescription(props: { className?: string; children: ReactNode }): ReactNode;
+}
+
+declare module '@infinite-canvas/plugin-sdk/ui/tabs' {
+  export function Tabs(props: {
+    value?: string;
+    defaultValue?: string;
+    orientation?: 'horizontal' | 'vertical';
+    onValueChange?: (value: string) => void;
+    className?: string;
+    children: ReactNode;
+  }): ReactNode;
+  export function TabsList(props: {
+    variant?: 'default' | 'line';
+    className?: string;
+    'aria-label'?: string;
+    children: ReactNode;
+  }): ReactNode;
+  export function TabsTrigger(props: {
+    value: string;
+    disabled?: boolean;
+    title?: string;
+    className?: string;
+    children: ReactNode;
+  }): ReactNode;
+  export function TabsContent(props: {
+    value: string;
+    className?: string;
+    children: ReactNode;
+  }): ReactNode;
+}
+
+declare module '@workbench/components/ui/animated-theme-toggler' {
+  import type { ButtonHTMLAttributes } from 'react';
+  export interface AnimatedThemeTogglerProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+    duration?: number;
+    variant?: 'circle' | 'square' | 'triangle' | 'diamond' | 'hexagon' | 'rectangle' | 'star';
+    fromCenter?: boolean;
+    theme?: 'light' | 'dark';
+    targetTheme?: 'light' | 'dark';
+    onThemeChange?: (theme: 'light' | 'dark') => void;
+    signal?: AbortSignal;
+  }
+  export const AnimatedThemeToggler: ComponentType<AnimatedThemeTogglerProps>;
+}
+
+declare module '@workbench/components/ui/react-bits' {
+  import type { HTMLAttributes, MouseEventHandler } from 'react';
+  export const MOTION_EASE: readonly [number, number, number, number];
+  export const MOTION_SPRING: {
+    readonly type: 'spring';
+    readonly stiffness: number;
+    readonly damping: number;
+    readonly mass: number;
+  };
+  export const MOTION_TAB_SPRING: {
+    readonly type: 'spring';
+    readonly stiffness: number;
+    readonly damping: number;
+    readonly mass: number;
+  };
+  export const MOTION_POPOVER_SPRING: {
+    readonly type: 'spring';
+    readonly stiffness: number;
+    readonly damping: number;
+    readonly mass: number;
+  };
+  export function AnimatedContent(
+    props: HTMLAttributes<HTMLDivElement> & {
+      children: ReactNode;
+      distance?: number;
+      direction?: 'vertical' | 'horizontal';
+      reverse?: boolean;
+      duration?: number;
+      delay?: number;
+      initialOpacity?: number;
+      animateOpacity?: boolean;
+      scale?: number;
+      spring?: boolean;
+    },
+  ): ReactNode;
+  export function FadeContent(
+    props: HTMLAttributes<HTMLDivElement> & {
+      children: ReactNode;
+      blur?: boolean;
+      duration?: number;
+      delay?: number;
+      initialOpacity?: number;
+      y?: number;
+    },
+  ): ReactNode;
+  export function SpotlightCard(
+    props: HTMLAttributes<HTMLDivElement> & {
+      children: ReactNode;
+      spotlightColor?: string;
+    },
+  ): ReactNode;
+  export function ClickSpark(props: {
+    children: ReactNode;
+    sparkColor?: string;
+    sparkSize?: number;
+    sparkRadius?: number;
+    sparkCount?: number;
+    duration?: number;
+    className?: string;
+  }): ReactNode;
+  export function OptionHighlightGroup(props: {
+    children: ReactNode;
+    className?: string;
+  }): ReactNode;
+  export function OptionHighlightItem(props: {
+    value: string;
+    selected: boolean;
+    disabled?: boolean;
+    roundedClassName?: string;
+    className?: string;
+    onClick: MouseEventHandler<HTMLButtonElement> | (() => void);
+    children: ReactNode;
+  }): ReactNode;
+  export function Skeleton(props: HTMLAttributes<HTMLDivElement>): ReactNode;
 }
 
 declare module '@infinite-canvas/plugin-sdk/ui/utils' {
@@ -674,7 +871,10 @@ declare module '@workbench/stores/use-config-store' {
 declare module '@workbench/stores/use-theme-store' {
   export type ThemeName = 'light' | 'dark';
   export interface ThemeStoreApi {
+    baseTheme: ThemeName;
     theme: ThemeName;
+    appearance: { id: string; useDefaultColors?: boolean } | null;
+    selection: string | null;
     setTheme: (theme: ThemeName) => void;
   }
   export const useThemeStore: {
@@ -940,7 +1140,7 @@ declare module '@workbench/lib/canvas/canvas-agent-ops' {
 
 declare module '@workbench/lib/canvas-theme' {
   export interface CanvasThemeTokens {
-    toolbar: { panel: string; activeBg: string; border: string };
+    toolbar: { panel: string; activeBg: string; activeText: string; border: string };
     node: { panel: string; stroke: string; text: string };
   }
   export const canvasThemes: Record<'light' | 'dark', CanvasThemeTokens>;

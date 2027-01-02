@@ -145,22 +145,22 @@ export function CommunityCanvasDetailDialog({
     >
       {item ? (
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-[1050] bg-black/50 backdrop-blur-[1px]" />
+          <Dialog.Overlay className="fixed inset-0 z-[1050] bg-(--overlay) backdrop-blur-[4px]" />
           <Dialog.Content
             aria-describedby={undefined}
-            className="workbench-dialog fixed top-1/2 left-1/2 z-[1051] flex h-[min(640px,calc(100dvh-32px))] w-[min(960px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) shadow-2xl outline-none md:flex-row"
+            className="workbench-dialog fixed top-1/2 left-1/2 z-[1051] flex h-[min(640px,calc(100dvh-32px))] w-[min(960px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden bg-popover text-popover-foreground outline-none md:flex-row"
           >
             <Dialog.Close
               aria-label="关闭"
-              className="absolute top-3 right-3 z-20 grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="absolute top-3.5 right-3.5 z-20 grid size-7 cursor-pointer place-items-center rounded-full bg-tile/80 text-muted-foreground transition-colors hover:bg-tile hover:text-foreground"
             >
               <X className="size-4" />
             </Dialog.Close>
 
-            {/* Left Column: Visual Cover / Authentic Spatial Topology Preview & Remix Action */}
-            <div className="flex min-h-0 flex-col justify-between border-b border-stone-200/80 bg-[#f6f4ef] p-5 md:w-[56%] md:border-r md:border-b-0 dark:border-white/10 dark:bg-stone-950/60">
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
-                <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-stone-200/80 dark:border-white/10">
+            {/* Left Column: Cover / Spatial Topology Preview & Remix Action */}
+            <div className="flex min-h-0 flex-col justify-between border-b border-site-line bg-paper p-5 md:w-[56%] md:border-r md:border-b-0">
+              <div className="thin-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+                <div className="ui-panel relative aspect-[16/10] w-full overflow-hidden">
                   {item.cover_url ? (
                     <img
                       src={item.cover_url}
@@ -174,20 +174,20 @@ export function CommunityCanvasDetailDialog({
                       className="size-full"
                     />
                   )}
-                  <span className="absolute top-2.5 left-2.5 rounded-md bg-background/85 px-2 py-0.5 text-[11px] font-medium text-foreground backdrop-blur-xs">
+                  <span className="absolute top-2.5 left-2.5 rounded-full bg-card/90 px-2.5 py-0.5 text-[11px] font-medium text-foreground backdrop-blur-[6px]">
                     {item.category}
                   </span>
-                  <span className="absolute top-2.5 right-2.5 rounded-md bg-background/85 px-2 py-0.5 text-[11px] tabular-nums text-muted-foreground backdrop-blur-xs">
+                  <span className="absolute top-2.5 right-2.5 rounded-full bg-card/90 px-2.5 py-0.5 text-[11px] tabular-nums text-muted-foreground backdrop-blur-[6px]">
                     {`${item.aspect_ratio} · ${item.node_count} 节点 · ${item.connection_count} 连线`}
                   </span>
                 </div>
 
                 <div>
-                  <Dialog.Title className="text-lg font-semibold tracking-tight text-foreground">
+                  <Dialog.Title className="text-base font-semibold tracking-tight text-foreground">
                     {item.title}
                   </Dialog.Title>
                   {item.summary ? (
-                    <p className="mt-2 text-xs leading-6 text-stone-600 dark:text-stone-300">
+                    <p className="mt-1.5 text-xs leading-6 text-muted-foreground">
                       {item.summary}
                     </p>
                   ) : null}
@@ -198,7 +198,7 @@ export function CommunityCanvasDetailDialog({
                     {item.models_used.map((m) => (
                       <span
                         key={m}
-                        className="rounded-md bg-background px-2 py-0.5 text-[11px] text-stone-600 dark:bg-white/[0.06] dark:text-stone-300"
+                        className="rounded-full bg-tile px-2.5 py-0.5 text-[11px] text-muted-foreground"
                       >
                         {m}
                       </span>
@@ -207,10 +207,10 @@ export function CommunityCanvasDetailDialog({
                 ) : null}
               </div>
 
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-stone-200/80 pt-4 dark:border-white/10">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-site-line pt-4">
                 <div className="flex items-center gap-1.5">
                   <Button type="button" variant="outline" size="sm" onClick={handleCopyShare}>
-                    {copiedCode ? <Check className="size-3.5" /> : <Share2 className="size-3.5" />}
+                    {copiedCode ? <Check className="size-3.5 text-success" /> : <Share2 className="size-3.5" />}
                     <span>{`口令 ${item.share_code}`}</span>
                   </Button>
                   {item.is_mine ? (
@@ -220,7 +220,7 @@ export function CommunityCanvasDetailDialog({
                       size="sm"
                       disabled={unpublishing}
                       onClick={() => void handleUnpublish()}
-                      className="text-destructive hover:text-destructive"
+                      className="rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
                     >
                       <Trash2 className="size-3.5" />
                       <span>取消分享</span>
@@ -245,24 +245,24 @@ export function CommunityCanvasDetailDialog({
             </div>
 
             {/* Right Column: Author Bar, Like Button & Live Comment Thread */}
-            <div className="flex min-h-0 flex-1 flex-col justify-between">
-              <header className="flex items-center justify-between gap-3 border-b border-stone-200/80 px-5 py-3.5 pr-12 dark:border-white/10">
+            <div className="flex min-h-0 flex-1 flex-col justify-between bg-popover">
+              <header className="flex items-center justify-between gap-3 border-b border-site-line px-5 py-3.5 pr-12">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-stone-200 text-xs font-semibold text-stone-800 dark:bg-stone-800 dark:text-stone-100">
+                  <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-tile text-xs font-semibold text-foreground">
                     {(item.author_name || '创').slice(0, 1)}
                   </span>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-medium text-foreground">
+                      <span className="truncate text-[13px] font-medium text-foreground">
                         {item.author_name}
                       </span>
                       {item.is_featured ? (
-                        <span className="shrink-0 rounded bg-foreground/[0.07] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        <span className="shrink-0 rounded-full bg-tile px-2 py-0.5 text-[10px] font-medium text-foreground">
                           精选
                         </span>
                       ) : null}
                     </div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-[11px] tabular-nums text-muted-foreground">
                       {formatRelativeDate(item.created_at)}
                     </div>
                   </div>
@@ -272,10 +272,10 @@ export function CommunityCanvasDetailDialog({
                   type="button"
                   onClick={() => onToggleLike(item)}
                   className={cn(
-                    'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors',
+                    'inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors',
                     item.liked_by_me
-                      ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400'
-                      : 'border-border text-muted-foreground hover:text-foreground',
+                      ? 'bg-destructive/12 text-destructive'
+                      : 'bg-tile text-muted-foreground hover:bg-tile-hover hover:text-foreground',
                   )}
                 >
                   <Heart className={cn('size-3.5', item.liked_by_me && 'fill-current')} />
@@ -297,14 +297,14 @@ export function CommunityCanvasDetailDialog({
                   <div className="space-y-3">
                     {comments.map((c) => (
                       <div key={c.id} className="group flex items-start gap-2.5 text-xs">
-                        <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-[11px] font-medium text-foreground">
+                        <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-tile text-[11px] font-medium text-foreground">
                           {(c.author_name || '友').slice(0, 1)}
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-foreground/90">{c.author_name}</span>
+                            <span className="font-medium text-foreground">{c.author_name}</span>
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[11px] text-muted-foreground">
+                              <span className="text-[11px] tabular-nums text-muted-foreground">
                                 {formatRelativeDate(c.created_at)}
                               </span>
                               {c.can_delete ? (
@@ -319,7 +319,7 @@ export function CommunityCanvasDetailDialog({
                               ) : null}
                             </div>
                           </div>
-                          <p className="mt-1 whitespace-pre-wrap leading-5 text-stone-700 dark:text-stone-300">
+                          <p className="mt-1 whitespace-pre-wrap leading-5 text-muted-foreground">
                             {c.content}
                           </p>
                         </div>
@@ -333,7 +333,7 @@ export function CommunityCanvasDetailDialog({
                 )}
               </div>
 
-              <div className="flex items-center gap-2 border-t border-stone-200/80 px-4 py-3 dark:border-white/10">
+              <div className="flex items-center gap-2 border-t border-site-line px-4 py-3">
                 <input
                   type="text"
                   maxLength={500}
@@ -346,12 +346,12 @@ export function CommunityCanvasDetailDialog({
                     }
                   }}
                   placeholder="写下评论或替换经验…"
-                  className="h-9 min-w-0 flex-1 rounded-full border border-border bg-background px-3.5 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-foreground/35"
+                  className="ui-field h-8.5 min-w-0 flex-1 rounded-full px-3.5 text-xs placeholder:text-muted-foreground"
                 />
                 <Button
                   type="button"
                   size="icon-sm"
-                  className="shrink-0 rounded-full"
+                  className="shrink-0"
                   disabled={submitting || !draft.trim()}
                   onClick={() => void handleSendComment()}
                   aria-label="发送评论"

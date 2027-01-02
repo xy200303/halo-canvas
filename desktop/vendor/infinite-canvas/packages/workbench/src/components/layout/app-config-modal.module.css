@@ -7,6 +7,7 @@
     --settings-active: color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 .settingsTab {
+    position: relative;
     display: flex;
     min-width: 0;
     flex-shrink: 0;
@@ -16,15 +17,13 @@
     border-radius: 9px;
     text-align: left;
     color: var(--channel-secondary);
-    transition: background-color 140ms ease, color 140ms ease;
     cursor: pointer;
+    transition: background-color 150ms, color 150ms;
 }
 .settingsTab:hover {
-    background: var(--settings-hover);
     color: var(--foreground);
 }
 .settingsTab[data-state="active"] {
-    background: var(--settings-active);
     color: var(--foreground);
     font-weight: 500;
 }
@@ -35,6 +34,7 @@
 }
 
 .channelOption {
+    position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
@@ -98,4 +98,5 @@
 .channelOption[data-active="true"] {
     background: var(--settings-active);
     color: var(--foreground);
+    font-weight: 500;
 }

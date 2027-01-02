@@ -1,7 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import Decimal from 'decimal.js';
 
 declare const __HALO_CLOUD_API_BASE__: string | undefined;
 
@@ -20,8 +19,7 @@ export interface StoredCommercialState {
 }
 
 export function resolveCloudApiBase(): string {
-  const fromRuntimeEnv =
-    process.env.HALO_CLOUD_API_BASE?.trim() || process.env.CLOUD_API_BASE?.trim();
+  const fromRuntimeEnv = process.env.HALO_CLOUD_API_BASE?.trim();
   if (fromRuntimeEnv) return fromRuntimeEnv.replace(/\/+$/, '');
   if (typeof __HALO_CLOUD_API_BASE__ === 'string' && __HALO_CLOUD_API_BASE__.trim()) {
     return __HALO_CLOUD_API_BASE__.trim().replace(/\/+$/, '');
@@ -80,19 +78,7 @@ export class SqliteCommercialStore {
     const rawLocale = this.get('locale', 'zh-CN');
     const rawDisplayMode = this.get('billing_display_mode', 'credits');
     const rawRatio = this.get('credits_per_yuan', '100');
-    let thresholdYuan = this.get('spend_confirm_threshold_yuan', '');
-    if (!thresholdYuan) {
-      const legacyCredits = this.get('spend_confirm_threshold', '');
-      if (legacyCredits) {
-        try {
-          thresholdYuan = Decimal.max(0, new Decimal(legacyCredits).div(100)).toString();
-        } catch {
-          thresholdYuan = '1.00';
-        }
-      } else {
-        thresholdYuan = '1.00';
-      }
-    }
+    const thresholdYuan = this.get('spend_confirm_threshold_yuan', '1.00') || '1.00';
 
     return {
       locale: rawLocale === 'en-US' ? 'en-US' : 'zh-CN',

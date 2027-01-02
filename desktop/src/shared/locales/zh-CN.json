@@ -3,6 +3,15 @@
     "name": "哈喽画布",
     "subtitle": "HaloCanvas"
   },
+  "palette": {
+    "title": "主题点缀色",
+    "ink": "曜石纯墨",
+    "blue": "中国蓝",
+    "pine": "松花绿",
+    "amber": "琥珀",
+    "rouge": "胭脂紫",
+    "violet": "雪青"
+  },
   "status": {
     "fullscreen": "切换全屏 (F11)",
     "switchLang": "EN",

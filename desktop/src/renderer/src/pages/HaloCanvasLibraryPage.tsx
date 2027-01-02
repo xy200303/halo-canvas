@@ -21,6 +21,11 @@ import type { ScopeBinding } from '@infinite-canvas/plugin-sdk/runtime';
 import { cn } from '@infinite-canvas/plugin-sdk/ui/utils';
 import { CanvasDeleteProjectsDialog } from '@workbench/components/canvas/canvas-delete-projects-dialog';
 import { CanvasProjectCard } from '@workbench/components/canvas/canvas-project-card';
+import {
+  OptionHighlightGroup,
+  OptionHighlightItem,
+  Skeleton,
+} from '@workbench/components/ui/react-bits';
 import { workbenchMessageOptions } from '@workbench/components/ui/sonner';
 import { useCanvasProjectActions } from '@workbench/hooks/use-canvas-project-actions';
 import { useProjectExport } from '@workbench/hooks/use-project-export';
@@ -31,6 +36,7 @@ import '@workbench/pages/canvas/canvas-library.css';
 import { formatBeijingDateTime } from '../../../shared/beijingTime';
 import { haloLocalApi } from '../api/client';
 import { openHaloExportShareModal } from '../commercial/HaloExportPublishModal';
+import { GlassFolderCard } from '../components/ui/GlassFolderCard';
 
 interface LocalSnapshotItem {
   dateFolder: string;
@@ -61,7 +67,7 @@ function HaloProjectCard({ project }: { project: CanvasProject }) {
           disabled={Boolean(deletionStatus)}
           title="分享到社区"
           aria-label="分享到社区"
-          className="absolute right-4 top-4 opacity-0 transition group-hover/halo:opacity-100 focus-visible:opacity-100"
+          className="absolute right-4 top-4 rounded-full bg-card/88 opacity-0 backdrop-blur-[4px] transition group-hover/halo:opacity-100 focus-visible:opacity-100"
           onClick={(event) => {
             event.stopPropagation();
             openHaloExportShareModal(project.id, 'community');
@@ -115,6 +121,10 @@ export function HaloCanvasLibraryPage() {
       // Best-effort snapshot query
     }
   }, []);
+
+  useEffect(() => {
+    void loadSyncSnapshots();
+  }, [loadSyncSnapshots]);
 
   useEffect(() => {
     if (searchParams.get('sync') === '1') {
@@ -190,32 +200,36 @@ export function HaloCanvasLibraryPage() {
 
   if (hydrated && (mode === 'new' || mode === 'recent') && (!scope || failedAutoScope !== scope)) {
     return (
-      <main className="flex h-full items-center justify-center bg-background text-sm text-stone-500">
+      <main className="flex h-full items-center justify-center bg-paper text-sm text-muted-foreground">
         正在打开画布...
       </main>
     );
   }
 
   return (
-    <main className="canvas-library generation-workspace-controls thin-scrollbar h-full overflow-y-auto bg-background text-stone-950 dark:text-stone-100">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 py-8">
-        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-6 dark:border-stone-800">
-          <div>
-            <p className="text-xs text-stone-500">画布库</p>
-            <h1 className="mt-2.5 text-3xl font-semibold">我的画布</h1>
+    <main className="canvas-library generation-workspace-controls thin-scrollbar h-full overflow-y-auto bg-paper text-foreground">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-6 py-7">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-site-line pb-4">
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-semibold tracking-tight text-foreground">我的画布</h1>
+            {hydrated ? (
+              <span className="rounded-full bg-tile px-2.5 py-0.5 text-xs font-medium tabular-nums text-foreground">
+                {projects.length}
+              </span>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {projects.length > 3 ? (
-              <div className="flex h-9 w-48 items-center gap-2 rounded-lg border border-border bg-background px-3">
-                <Search className="size-3.5 shrink-0 text-stone-500" />
+            {projects.length > 2 ? (
+              <div className="ui-field flex h-8.5 w-56 items-center gap-2 rounded-full px-3.5">
+                <Search className="size-3.5 shrink-0 text-muted-foreground" />
                 <input
                   type="search"
                   value={keyword}
                   onChange={(e) => setKeyword(e.target.value)}
                   placeholder="搜索画布…"
                   aria-label="搜索画布"
-                  className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-stone-500 focus:outline-none"
+                  className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
                 />
               </div>
             ) : null}
@@ -245,11 +259,6 @@ export function HaloCanvasLibraryPage() {
               </>
             ) : null}
 
-            <Button type="button" variant="outline" onClick={() => setSyncOpen(true)}>
-              <Cloud className="size-4" />
-              同步与备份
-            </Button>
-
             <Button
               variant="outline"
               disabled={!hydrated}
@@ -270,19 +279,45 @@ export function HaloCanvasLibraryPage() {
           </div>
         </header>
 
+        {/* Frosted Fan Folder Quick Collections (Cloud Sync & Local Snapshots) */}
+        <section className="grid gap-3.5 sm:grid-cols-2" aria-label="同步与快照空间">
+          <GlassFolderCard
+            title="云端同步空间"
+            subtitle="跨设备同步画布节点连线拓扑与封面缩略图"
+            countLabel={`${cloudSnapshots.length} 个云端画布`}
+            icon={<Cloud className="size-3.5" />}
+            onClick={() => {
+              setSyncTab('cloud');
+              setSyncOpen(true);
+            }}
+          />
+          <GlassFolderCard
+            title="本机历史快照"
+            subtitle="按日期自动与手动归档本机全部画布工程，支持一键回滚"
+            countLabel={`${localSnapshots.length} 份本机快照`}
+            icon={<HardDriveDownload className="size-3.5" />}
+            onClick={() => {
+              setSyncTab('local');
+              setSyncOpen(true);
+            }}
+          />
+        </section>
+
         {!hydrated ? (
-          <section className="flex min-h-[360px] items-center justify-center border-y border-stone-200 text-sm text-stone-500 dark:border-stone-800">
-            正在加载画布...
-          </section>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 3 }, (_, idx) => (
+              <Skeleton key={idx} className="aspect-[16/11] rounded-[15px] bg-tile" />
+            ))}
+          </div>
         ) : filteredProjects.length > 0 ? (
-          <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {filteredProjects.map((project) => (
               <HaloProjectCard key={project.id} project={project} />
             ))}
           </div>
         ) : projects.length > 0 ? (
-          <section className="flex min-h-[280px] flex-col items-center justify-center rounded-2xl bg-[#f1eee8] text-center dark:bg-white/5">
-            <p className="text-sm text-stone-600 dark:text-stone-400">
+          <section className="ui-panel flex min-h-[260px] flex-col items-center justify-center text-center">
+            <p className="text-sm text-muted-foreground">
               没有找到匹配「{keyword}」的画布
             </p>
             <Button variant="outline" size="sm" className="mt-4" onClick={() => setKeyword('')}>
@@ -290,12 +325,12 @@ export function HaloCanvasLibraryPage() {
             </Button>
           </section>
         ) : (
-          <section className="flex min-h-[360px] flex-col items-center justify-center border-y border-stone-200 text-center dark:border-stone-800">
-            <h2 className="text-xl font-medium">还没有画布</h2>
-            <p className="mt-3 text-sm text-stone-500">
+          <section className="ui-panel flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
+            <h2 className="text-base font-semibold text-foreground">还没有画布</h2>
+            <p className="mt-2 max-w-md text-xs leading-5 text-muted-foreground">
               新建一个画布后，就可以独立保存节点、连线，或一键分享到首页画布社区。
             </p>
-            <Button disabled={creating} aria-busy={creating} className="mt-6" onClick={createAndEnter}>
+            <Button disabled={creating} aria-busy={creating} className="mt-5" onClick={createAndEnter}>
               {creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}
               新建画布
             </Button>
@@ -312,49 +347,53 @@ export function HaloCanvasLibraryPage() {
       />
       <CanvasDeleteProjectsDialog />
 
-      {/* Compact Single-Column Native Sync & Snapshot Dialog */}
+      {/* Compact Single-Column Borderless Sync & Snapshot Dialog */}
       <Dialog.Root open={syncOpen} onOpenChange={setSyncOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45" />
+          <Dialog.Overlay className="fixed inset-0 z-[1100] bg-(--overlay) backdrop-blur-[4px]" />
           <Dialog.Content
             aria-describedby={undefined}
-            className="workbench-dialog fixed top-1/2 left-1/2 z-[1101] flex max-h-[min(560px,calc(100dvh-32px))] w-[min(540px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) px-6 py-5 text-(--workbench-elevated-text) shadow-2xl outline-none"
+            className="workbench-dialog fixed top-1/2 left-1/2 z-[1101] flex max-h-[min(560px,calc(100dvh-32px))] w-[min(540px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden bg-popover px-6 py-5 text-popover-foreground outline-none"
           >
             <Dialog.Close
               aria-label="关闭"
-              className="absolute top-3.5 right-3.5 grid size-8 cursor-pointer place-items-center rounded text-muted-foreground transition hover:bg-muted hover:text-foreground"
+              className="absolute top-3.5 right-3.5 grid size-7 cursor-pointer place-items-center rounded-full bg-tile/80 text-muted-foreground transition hover:bg-tile hover:text-foreground"
             >
               <X className="size-4" />
             </Dialog.Close>
             <Dialog.Title className="text-base font-semibold">同步与备份</Dialog.Title>
 
-            <div className="mt-4 flex items-center justify-between gap-2 border-b border-stone-200/80 pb-3 dark:border-white/10">
-              <div className="inline-flex rounded-xl bg-foreground/[0.05] p-1">
-                <button
-                  type="button"
+            <div className="mt-4 flex items-center justify-between gap-2 border-b border-site-line pb-3">
+              <OptionHighlightGroup className="inline-flex items-center gap-0.5 rounded-full bg-tile p-0.5">
+                <OptionHighlightItem
+                  value="cloud"
+                  selected={syncTab === 'cloud'}
+                  roundedClassName="rounded-full"
                   onClick={() => setSyncTab('cloud')}
                   className={cn(
-                    'cursor-pointer rounded-lg px-3 py-1 text-xs transition-colors',
+                    'rounded-full px-3.5 py-1 text-xs transition-colors',
                     syncTab === 'cloud'
-                      ? 'bg-background font-medium text-foreground shadow-2xs'
+                      ? 'font-semibold text-foreground'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
                   云端同步
-                </button>
-                <button
-                  type="button"
+                </OptionHighlightItem>
+                <OptionHighlightItem
+                  value="local"
+                  selected={syncTab === 'local'}
+                  roundedClassName="rounded-full"
                   onClick={() => setSyncTab('local')}
                   className={cn(
-                    'cursor-pointer rounded-lg px-3 py-1 text-xs transition-colors',
+                    'rounded-full px-3.5 py-1 text-xs transition-colors',
                     syncTab === 'local'
-                      ? 'bg-background font-medium text-foreground shadow-2xs'
+                      ? 'font-semibold text-foreground'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
                   本机快照
-                </button>
-              </div>
+                </OptionHighlightItem>
+              </OptionHighlightGroup>
 
               {syncTab === 'cloud' ? (
                 <Button
@@ -428,10 +467,10 @@ export function HaloCanvasLibraryPage() {
                   cloudSnapshots.map((cp) => (
                     <div
                       key={cp.id}
-                      className="flex items-center justify-between gap-3 rounded-xl bg-[#f1eee8] px-3.5 py-2.5 text-xs dark:bg-white/[0.05]"
+                      className="flex items-center justify-between gap-3 rounded-[12px] bg-paper px-3.5 py-2.5 text-xs"
                     >
                       <div className="min-w-0">
-                        <div className="truncate font-medium">{cp.title || cp.id}</div>
+                        <div className="truncate font-medium text-foreground">{cp.title || cp.id}</div>
                         <div className="tabular-nums text-[11px] text-muted-foreground">
                           {`${cp.node_count} 节点 · v${cp.version}${cp.updated_at ? ` · ${formatBeijingDateTime(cp.updated_at)}` : ''}`}
                         </div>
@@ -521,11 +560,11 @@ export function HaloCanvasLibraryPage() {
                 localSnapshots.map((item) => (
                   <div
                     key={item.dateFolder}
-                    className="flex items-center justify-between gap-3 rounded-xl bg-[#f1eee8] px-3.5 py-2.5 text-xs dark:bg-white/[0.05]"
+                    className="flex items-center justify-between gap-3 rounded-[12px] bg-paper px-3.5 py-2.5 text-xs"
                   >
                     <div>
-                      <div className="font-medium">{item.dateFolder}</div>
-                      <div className="text-[11px] text-muted-foreground">
+                      <div className="font-medium text-foreground">{item.dateFolder}</div>
+                      <div className="text-[11px] tabular-nums text-muted-foreground">
                         {`${item.projectCount} 个画布 · ${(item.totalBytes / 1024).toFixed(1)} KB`}
                       </div>
                     </div>

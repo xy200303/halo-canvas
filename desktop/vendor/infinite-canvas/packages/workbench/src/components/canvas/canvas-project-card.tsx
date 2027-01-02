@@ -3,6 +3,7 @@ import { Check, Download, LoaderCircle, Pencil, Trash2, X } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
+import { SpotlightCard } from "@workbench/components/ui/react-bits";
 
 import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@workbench/stores/canvas/use-canvas-ui-store";
@@ -56,7 +57,10 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
     };
 
     return (
-        <article className="group flex min-h-44 cursor-pointer flex-col justify-between rounded-2xl bg-[#f1eee8] p-5 transition hover:bg-[#ebe6dc] dark:bg-white/5 dark:hover:bg-white/10" onClick={() => !editing && open()}>
+        <SpotlightCard
+            className="group flex min-h-44 cursor-pointer flex-col justify-between rounded-2xl bg-[#f1eee8] p-5 transition-[transform,background-color] duration-200 hover:-translate-y-0.5 hover:bg-[#ebe6dc] dark:bg-white/5 dark:hover:bg-white/10"
+            onClick={() => !editing && open()}
+        >
             <div className="flex items-start gap-3">
                 <input
                     type="checkbox"
@@ -85,7 +89,7 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
                 )}
             </div>
             <div className="mt-8 flex items-end justify-between gap-3">
-                <p className="text-xs text-stone-500">{`更新于 ${new Date(project.updatedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })}`}</p>
+                <p className="text-xs text-stone-500">{`更新于 ${new Date(project.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}`}</p>
                 <div className="flex items-center gap-1" onClick={(event) => event.stopPropagation()}>
                     {editing ? (
                         <>
@@ -103,6 +107,6 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
                     )}
                 </div>
             </div>
-        </article>
+        </SpotlightCard>
     );
 }

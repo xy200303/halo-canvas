@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { motion } from "motion/react";
 import { ArrowUp, LoaderCircle, Maximize2, Square } from "lucide-react";
+import { MOTION_POPOVER_SPRING } from "@workbench/components/ui/react-bits";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import { toast } from "sonner";
@@ -19,12 +21,15 @@ import { CanvasPromptChipInput } from "./canvas-prompt-chip-input";
 import { CanvasVideoSettingsPopover } from "./canvas-video-settings-popover";
 import { CanvasTextSettingsPopover } from "./canvas-text-settings-popover";
 import { type CanvasGenerationMode, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
-import type { CanvasNodeContext, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
+import type { CanvasNodeContext, CanvasPluginHost, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, nodeGenerate, nodeStop } from "@infinite-canvas/plugin-sdk/builtin";
 import { hostActions } from "@workbench/lib/canvas/host-actions";
-import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
+import { executeCommand } from "@workbench/lib/plugins/commands";
+import { workspaceBinding } from "@workbench/lib/plugins/registry";
+import { getCommandErrorMessage } from "@workbench/lib/error-debug";
 import { buildNodeMentionReferences } from "@workbench/lib/canvas/canvas-resource-references";
 import { applyNodeConfigPatch } from "@workbench/lib/canvas/canvas-node-factory";
+import { isStandaloneImportedImage, resolveNodeImageScale } from "@workbench/lib/canvas/canvas-generation-helpers";
 import { isNodeGenerationStopped } from "@workbench/lib/canvas/confirm-node-stop";
 import { CanvasNodeReferenceBar } from "./canvas-node-reference-bar";
 
@@ -32,11 +37,12 @@ export type CanvasNodeGenerationMode = CanvasGenerationMode;
 
 type CanvasNodePromptPanelProps = {
     ctx: CanvasNodeContext;
+    session: CanvasPluginHost["canvas"];
     mode: CanvasNodeGenerationMode;
     onImageSettingsOpenChange?: (open: boolean) => void;
 };
 
-export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: CanvasNodePromptPanelProps) {
+export function CanvasNodePromptPanel({ ctx, session, mode, onImageSettingsOpenChange }: CanvasNodePromptPanelProps) {
     const { node, isGenerating: isRunning } = ctx;
     const nodes = ctx.getNodes();
     const connectedNodes = ctx.getUpstream();
@@ -47,13 +53,16 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const fixedRatio = mode === "image" ? getNodeDefinition(node.type)?.useBuiltinPanel?.imageAspectRatio : undefined;
     const nodeConfig = buildNodeConfig(globalConfig, node, mode);
     // 固定宽高比的节点只保留分辨率选择，尺寸统一按该比例换算，一次生成一张。
-    const config = fixedRatio ? { ...nodeConfig, size: computeMediaSize(inferMediaScale(nodeConfig.size) === "auto" ? "2k" : inferMediaScale(nodeConfig.size), fixedRatio), count: "1" } : nodeConfig;
+    const fixedScale = inferMediaScale(nodeConfig.size, nodeConfig.imageScale);
+    const resolvedFixedScale = fixedScale === "auto" ? "2k" : fixedScale;
+    const config = fixedRatio ? { ...nodeConfig, size: computeMediaSize(resolvedFixedScale, fixedRatio), imageScale: resolvedFixedScale, count: "1" } : nodeConfig;
     const hasTextContent = mode === "text" && Boolean(node.metadata?.content);
-    const hasImageContent = mode === "image" && Boolean(node.metadata?.storageKey || node.metadata?.content);
+    const hasUpstreamReferences = mentionReferences.some((reference) => reference.nodeId !== node.id);
+    const hasImageContent = mode === "image" && !hasUpstreamReferences && (isStandaloneImportedImage(node) || node.metadata?.imageEditMode === "source" && Boolean(node.metadata?.references?.length));
     const canUseReferences = mentionReferences.some((reference) => reference.nodeId !== node.id && (mode === "audio" ? reference.kind === "text" : mode !== "text" || reference.kind === "text" || reference.kind === "image"));
     const [prompt, setPrompt] = useState(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
     const [expanded, setExpanded] = useState(false);
-    const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); };
+    const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(getCommandErrorMessage(error), workbenchMessageOptions.error); };
     const onConfigChange = (nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => {
         const current = ctx.getNode(nodeId);
         if (!current) return;
@@ -81,8 +90,12 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const submit = () => {
         const text = prompt;
         if ((!text && !canUseReferences) || isRunning) return;
-        void ctx.commands.execute(nodeGenerate, { nodeId: node.id, mode, prompt: text }, { scope: ctx.scope }).catch((error) => {
-            if (!isNodeGenerationStopped(error)) report(error);
+        // 生成绑定画布会话。面板收起只取消选中，不能中断已经提交并计费的请求。
+        const scope = Object.freeze({ ...workspaceBinding, kind: "project" as const, projectId: session.projectId, signal: session.signal });
+        void executeCommand(nodeGenerate, { nodeId: node.id, mode, prompt: text }, { scope }).catch((error) => {
+            if (!session.signal.aborted && !isNodeGenerationStopped(error)) {
+                void toast.error(getCommandErrorMessage(error), workbenchMessageOptions.error);
+            }
         });
     };
 
@@ -93,9 +106,13 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const promptPlaceholder = ({ "image": "描述要生成的图片内容", "video": "描述要生成的视频内容", "audio": "描述要生成的音频内容", "text": "请输入你想要生成的文本内容", "editImage": "请输入你想要把这张图修改成什么", "editText": "请输入你想要将本段文本修改成什么" } as Record<string, string>)[mode === "image" && hasImageContent ? "editImage" : mode === "text" && hasTextContent ? "editText" : mode];
 
     return (
-        <div
+        <motion.div
+            key={node.id}
+            initial={{ opacity: 0, y: 10, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={MOTION_POPOVER_SPRING}
             data-canvas-no-zoom
-            className="rounded-2xl border p-3 shadow-2xl backdrop-blur"
+            className="origin-top rounded-2xl border p-3 shadow-2xl backdrop-blur"
             style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
@@ -127,6 +144,10 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                                 placement="topLeft"
                                 buttonClassName="!h-10 !max-w-[170px] !justify-start !rounded-full !px-3"
                                 onConfigChange={(key, value) => onConfigChange(node.id, key === "count" ? { count: Number(value) || 1 } : { [key]: value })}
+                                onConfigPatch={(patch) => {
+                                    const { count, ...rest } = patch;
+                                    onConfigChange(node.id, { ...rest, ...(count !== undefined ? { count: Number(count) || 1 } : {}) });
+                                }}
                                 onMissingConfig={() => openConfigDialog(true)}
                                 onOpenChange={onImageSettingsOpenChange}
                             />
@@ -181,7 +202,7 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                     />
                 </div>
             </CanvasDialog>
-        </div>
+        </motion.div>
     );
 }
 
@@ -192,6 +213,7 @@ function buildNodeConfig(globalConfig: AiConfig, node: ReadonlyCanvasNode, mode:
         reasoningEffort: node.metadata?.reasoningEffort || globalConfig.reasoningEffort || defaultConfig.reasoningEffort,
         quality: node.metadata?.quality || globalConfig.quality || defaultConfig.quality,
         size: node.metadata?.size || (mode === "video" ? globalConfig.videoSize : globalConfig.size) || defaultConfig.size,
+        imageScale: mode === "image" ? resolveNodeImageScale(node.metadata, globalConfig.imageScale) : globalConfig.imageScale,
         videoSize: node.metadata?.size || globalConfig.videoSize || defaultConfig.videoSize,
         background: node.metadata?.background ?? globalConfig.background ?? defaultConfig.background,
         videoSeconds: node.metadata?.seconds || globalConfig.videoSeconds || defaultConfig.videoSeconds,

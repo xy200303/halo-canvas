@@ -9,6 +9,7 @@ import { createSettingsWriter } from "@workbench/utils/settings-writer";
 import { channels } from "@workbench/services/channels/runtime";
 import { defaultCallScriptId } from "@workbench/lib/model-utils";
 import { defaultGenerationOptions, normalizeGenerationOptions, type GenerationOptions } from "@workbench/lib/generation-options";
+import type { MediaScale } from "@workbench/lib/media-size";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { listCallScripts } from "./use-call-script-store";
 import type { ModelChannel, ModelGroup, ChannelModel } from "@infinite-canvas/shared/channels";
@@ -41,12 +42,14 @@ export type AiConfig = {
     models: string[];
     quality: string;
     size: string;
+    imageScale?: MediaScale;
     background: string;
     count: string;
     canvasImageCount: string;
     proxyEnabled: boolean;
     proxyUrl: string;
     autoFocusOnSelect: boolean;
+    generateImageThumbnails: boolean;
     generationOptions: GenerationOptions;
 };
 
@@ -87,6 +90,7 @@ export const defaultConfig: AiConfig = {
     proxyEnabled: false,
     proxyUrl: DEFAULT_LOCAL_PROXY_URL,
     autoFocusOnSelect: false,
+    generateImageThumbnails: false,
     generationOptions: defaultGenerationOptions,
 };
 

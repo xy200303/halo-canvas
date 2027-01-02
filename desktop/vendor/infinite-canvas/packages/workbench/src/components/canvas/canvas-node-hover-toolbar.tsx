@@ -1,5 +1,7 @@
 import { assetKindLabels } from "@workbench/constant/labels";
+import { motion } from "motion/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { MOTION_POPOVER_SPRING } from "@workbench/components/ui/react-bits";
 import { CanvasDialog } from "./canvas-dialog";
 import { CanvasSegments } from "./canvas-segments";
 import { Ellipsis } from "lucide-react";
@@ -14,6 +16,7 @@ import type { CanvasNodeToolbarItem, PluginMenuItem } from "@infinite-canvas/plu
 import { CanvasToolbarContent } from "./canvas-toolbar-content";
 import { ImageToolSettingsModal } from "./canvas-image-toolbar-settings-modal";
 import { IMAGE_TOOLBAR_PREFERENCES_KEY, isImageToolbarToolVisible, type ImageToolbarPreferences } from "./canvas-image-toolbar-preferences";
+import { CopyErrorButton } from "./nodes/copy-error-button";
 
 type CanvasNodeHoverToolbarProps = {
     node: CanvasNodeData | null;
@@ -73,9 +76,8 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
     return (
         <>
             <div
-                className="absolute z-[70] flex h-12 -translate-x-1/2 -translate-y-full items-center overflow-visible rounded-[18px] border text-[15px] shadow-lg"
-                data-node-toolbar={node.id}
-                style={{ left, top, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
+                className="absolute z-[70] -translate-x-1/2 -translate-y-full overflow-visible"
+                style={{ left, top }}
                 onMouseEnter={() => onKeep(node.id)}
                 onMouseLeave={() => {
                     if (!imageToolSettingsOpen) onLeave();
@@ -83,7 +85,17 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
                 onMouseDown={(event) => event.stopPropagation()}
                 onPointerDown={(event) => event.stopPropagation()}
             >
-                <CanvasToolbarContent target={{ location: "canvas.nodeToolbar", nodeId: node.id }} items={toolbarTools} showLabels={!isImage || preferences.showLabels} />
+                <motion.div
+                    key={node.id}
+                    initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={MOTION_POPOVER_SPRING}
+                    className="flex h-12 origin-bottom items-center overflow-visible rounded-[18px] border text-[15px] shadow-lg"
+                    data-node-toolbar={node.id}
+                    style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
+                >
+                    <CanvasToolbarContent target={{ location: "canvas.nodeToolbar", nodeId: node.id }} items={toolbarTools} showLabels={!isImage || preferences.showLabels} />
+                </motion.div>
             </div>
             {isImage ? (
                 <ImageToolSettingsModal
@@ -101,7 +113,7 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
     );
 }
 
-export function CanvasNodeInfoModal({ node, open, onClose }: { node: CanvasNodeData | null; open: boolean; onClose: () => void }) {
+export function CanvasNodeInfoModal({ node, projectId, open, onClose }: { node: CanvasNodeData | null; projectId?: string; open: boolean; onClose: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
 
     const [view, setView] = useState<"info" | "json">("info");
@@ -147,8 +159,12 @@ export function CanvasNodeInfoModal({ node, open, onClose }: { node: CanvasNodeD
                             {node.metadata?.webVideoTask ? <InfoRow label="任务 ID" value={node.metadata.webVideoTask.id} /> : null}
                             {imageBytes ? <InfoRow label="图片大小" value={formatBytes(imageBytes)} /> : null}
                             {node.metadata?.errorDetails ? (
-                                <div className="rounded-lg border p-3 text-red-400" style={{ borderColor: theme.node.stroke }}>
-                                    {node.metadata.errorDetails}
+                                <div className="space-y-2 rounded-lg border p-3" style={{ borderColor: theme.node.stroke }}>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-medium text-red-400">错误信息</span>
+                                        <CopyErrorButton node={node} projectId={projectId} variant="inline" theme={theme} />
+                                    </div>
+                                    <div className="whitespace-pre-wrap break-words text-red-400">{node.metadata.errorDetails}</div>
                                 </div>
                             ) : null}
                         </div>

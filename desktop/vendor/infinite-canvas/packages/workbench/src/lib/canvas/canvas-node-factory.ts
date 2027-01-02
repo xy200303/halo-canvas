@@ -1,11 +1,12 @@
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { getNodeSpec } from "@workbench/constant/canvas";
 import { nodeSizeFromRatio } from "@workbench/lib/canvas/canvas-node-size";
+import { inferMediaScale } from "@workbench/lib/media-size";
 import type { AiConfig } from "@workbench/stores/use-config-store";
 import type { UploadedImage } from "@workbench/services/image-storage";
 import type { UploadedFile } from "@workbench/services/file-storage";
 import type { ReferenceImage } from "@workbench/types/image";
-import { CanvasNodeType, type CanvasImageGenerationType, type CanvasMediaReference, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, type CanvasImageEditMode, type CanvasImageGenerationType, type CanvasMediaReference, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 
 export function createCanvasNode(type: CanvasNodeTypeId, position: Position, metadata?: CanvasNodeMetadata): CanvasNodeData {
     const spec = getNodeSpec(type);
@@ -49,11 +50,13 @@ export function canvasMediaReferences(kind: CanvasMediaReference["kind"], items:
     return references;
 }
 
-export function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[]): CanvasNodeMetadata {
+export function buildImageGenerationMetadata(type: CanvasImageGenerationType, config: AiConfig, count: number, references: ReferenceImage[], imageEditMode?: CanvasImageEditMode): CanvasNodeMetadata {
     return {
         generationType: type,
+        imageEditMode,
         model: config.model,
         size: config.size,
+        imageScale: inferMediaScale(config.size || "auto", config.imageScale),
         quality: config.quality,
         ...(config.background ? { background: config.background } : {}),
         count,

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lexer, walkTokens } from "marked";
 import { builtinCallScripts } from "@infinite-canvas/model-runtime/call-scripts/builtin";
+import { buildModelApiUrl } from "@infinite-canvas/model-runtime/script";
 import type { CallScript } from "@infinite-canvas/shared/models";
 
 // 只运行真实脚本 main；网络、流事件与素材转换使用固定样例，不需要账号。
@@ -14,6 +15,10 @@ const audioUrl = "https://cdn.example/audio.mp3";
 const imageData = "data:image/png;base64,AA==";
 const videoData = "data:video/mp4;base64,AA==";
 const audioData = "data:audio/wav;base64,AA==";
+const localImage = "asset://images/image%3Aabc";
+const localVideo = "asset://media/video%3Adef";
+const localAudio = "asset://media/audio%3Aghi";
+const publicVideoUrl = "https://cdn.example/uploaded-video.mp4";
 const imageBlob = new Blob(["image"], { type: "image/png" });
 const videoBlob = new Blob(["video"], { type: "video/mp4" });
 const audioBlob = new Blob(["audio"], { type: "audio/mpeg" });
@@ -32,6 +37,7 @@ const options = {
 
 type Input = {
     model?: string;
+    baseUrl?: string;
     images?: string[];
     videos?: string[];
     audios?: string[];
@@ -72,11 +78,12 @@ async function checkCase(script: CallScript, sample: Case) {
     const main = new Function(script.source + "\nreturn main;")();
     let result: unknown;
     let failure: unknown;
+    const baseUrl = sample.input?.baseUrl ?? root + "/v1";
     try {
         result = await main({
             capability: script.capability,
             model: "test-model",
-            baseUrl: root + "/v1",
+            baseUrl,
             apiKey: "test-key",
             prompt: "测试提示词",
             systemPrompt: "请用中文回答",
@@ -90,9 +97,9 @@ async function checkCase(script: CallScript, sample: Case) {
             utils: {
                 request,
                 http: {
-                    url: (path: string) => root + "/v1" + path,
-                    post: (path: string, data: unknown, config: Partial<Request> = {}) => request({ method: "post", url: root + "/v1" + path, headers: bearer, data, ...config }),
-                    get: (path: string, config: Partial<Request> = {}) => request({ method: "get", url: root + "/v1" + path, headers: bearer, ...config }),
+                    url: (path: string) => buildModelApiUrl(baseUrl, path),
+                    post: (path: string, data: unknown, config: Partial<Request> = {}) => request({ method: "post", url: buildModelApiUrl(baseUrl, path), headers: bearer, data, ...config }),
+                    get: (path: string, config: Partial<Request> = {}) => request({ method: "get", url: buildModelApiUrl(baseUrl, path), headers: bearer, ...config }),
                 },
                 stream: async (value: Request, onEvent: (event: unknown) => void) => {
                     const events = await request({ ...value, method: "post" }) as unknown[];
@@ -104,12 +111,12 @@ async function checkCase(script: CallScript, sample: Case) {
                     return source === videoUrl ? videoBlob : source === audioUrl ? audioBlob : imageBlob;
                 },
                 toDataUrl: async (source: string) => {
-                    assert.ok([imageUrl, lastImageUrl, imageData, "blob:image", "blob:video", "blob:audio"].includes(source), "未知素材输入");
-                    return source === "blob:video" ? videoData : source === "blob:audio" ? audioData : imageData;
+                    assert.ok([imageUrl, lastImageUrl, imageData, "blob:image", "blob:video", "blob:audio", localImage, localAudio].includes(source), "未知素材输入");
+                    return source === "blob:video" ? videoData : source === "blob:audio" || source === localAudio ? audioData : imageData;
                 },
                 toPublicUrl: async (source: string) => {
-                    assert.ok([imageUrl, lastImageUrl, videoUrl, audioUrl].includes(source), "未知公开素材");
-                    return source;
+                    assert.ok([imageUrl, lastImageUrl, videoUrl, audioUrl, localVideo].includes(source), "未知公开素材");
+                    return source === localVideo ? publicVideoUrl : source;
                 },
                 markdownImages: (text: string) => {
                     const urls: string[] = [];
@@ -168,6 +175,26 @@ const fixtures: Fixture[] = [
                 }],
                 result: [{ url: imageUrl }],
             },
+            {
+                name: "4K 与宽高比自动共存：仅传 resolution，省略 aspect_ratio",
+                input: { model: "grok-imagine-image-2.0", options: { size: undefined, ratio: undefined, resolution: "4K", quality: undefined } },
+                steps: [{
+                    method: "post", url: root + "/v1/images/generations", headers: bearer,
+                    data: { model: "grok-imagine-image-2.0", prompt: "测试提示词", n: 1, response_format: "url", resolution: "4k" },
+                    response: { data: [{ url: imageUrl }] },
+                }],
+                result: [{ url: imageUrl }],
+            },
+            {
+                name: "分辨率自动 + 21:9：仅传 aspect_ratio，省略 resolution",
+                input: { model: "grok-imagine-image-2.0", options: { size: undefined, ratio: "21:9", resolution: undefined, quality: undefined } },
+                steps: [{
+                    method: "post", url: root + "/v1/images/generations", headers: bearer,
+                    data: { model: "grok-imagine-image-2.0", prompt: "测试提示词", n: 1, response_format: "url", aspect_ratio: "21:9" },
+                    response: { data: [{ url: imageUrl }] },
+                }],
+                result: [{ url: imageUrl }],
+            },
             ...[imageUrl, "blob:image"].map((source): Case => ({
                 name: "单图 JSON 编辑：" + (source === imageUrl ? "保留公开链接" : "本地图片转 Base64"),
                 input: { model: "grok-imagine-image-2.0", images: [source], options: { quality: "low" } },
@@ -200,97 +227,351 @@ const fixtures: Fixture[] = [
     },
     {
         id: "openai-image",
-        cases: [{
-            name: "文生图字段与 Base64 结果",
-            input: { model: "gpt-image-1" },
-            steps: [{
-                method: "post", url: root + "/v1/images/generations", headers: bearer,
-                data: {
-                    model: "gpt-image-1",
-                    prompt: "测试提示词",
-                    n: 1,
-                    output_format: "png",
-                    size: "1024x1024",
-                    quality: "high",
-                    background: "transparent",
+        cases: [
+            {
+                name: "文生图字段与 Base64 结果",
+                input: { model: "gpt-image-1" },
+                steps: [{
+                    method: "post", url: root + "/v1/images/generations", headers: bearer,
+                    data: {
+                        model: "gpt-image-1",
+                        prompt: "测试提示词",
+                        n: 1,
+                        output_format: "png",
+                        size: "1024x1024",
+                        quality: "high",
+                        background: "transparent",
+                    },
+                    response: { created: 123, data: [{ b64_json: "AA==" }] },
+                }],
+                result: [{ b64_json: "AA==" }],
+            },
+            ...[
+                {
+                    label: "4K + 21:9 透传像素尺寸",
+                    options: { size: "3840x1648", ratio: "21:9", resolution: "4K" },
+                    expectedSize: "3840x1648",
                 },
-                response: { created: 123, data: [{ b64_json: "AA==" }] },
-            }],
-            result: [{ b64_json: "AA==" }],
-        }],
+                {
+                    label: "4K + 1:1 透传像素尺寸",
+                    options: { size: "2880x2880", ratio: "1:1", resolution: "4K" },
+                    expectedSize: "2880x2880",
+                },
+                {
+                    label: "自定义 WxH 透传像素尺寸",
+                    options: { size: "1200x800", ratio: "1200:800", resolution: undefined },
+                    expectedSize: "1200x800",
+                },
+                {
+                    label: "4K + 宽高比自动传 4K",
+                    options: { size: undefined, ratio: undefined, resolution: "4K" },
+                    expectedSize: "4K",
+                },
+                {
+                    label: "分辨率自动 + 21:9 传 21:9",
+                    options: { size: undefined, ratio: "21:9", resolution: undefined },
+                    expectedSize: "21:9",
+                },
+                {
+                    label: "自动 + 自动传 auto",
+                    options: { size: undefined, ratio: undefined, resolution: undefined },
+                    expectedSize: "auto",
+                },
+            ].flatMap((entry): Case[] => [
+                {
+                    name: `文生图：${entry.label}`,
+                    input: { model: "gpt-image-1", options: entry.options },
+                    steps: [{
+                        method: "post", url: root + "/v1/images/generations", headers: bearer,
+                        data: {
+                            model: "gpt-image-1",
+                            prompt: "测试提示词",
+                            n: 1,
+                            output_format: "png",
+                            size: entry.expectedSize,
+                            quality: "high",
+                            background: "transparent",
+                        },
+                        response: { created: 123, data: [{ b64_json: "AA==" }] },
+                    }],
+                    result: [{ b64_json: "AA==" }],
+                },
+                {
+                    name: `图生图：${entry.label}`,
+                    input: { model: "gpt-image-1", images: [imageUrl], options: entry.options },
+                    steps: [{
+                        method: "post", url: root + "/v1/images/edits", headers: bearer,
+                        data: [
+                            ["model", "gpt-image-1"],
+                            ["prompt", "测试提示词"],
+                            ["n", "1"],
+                            ["output_format", "png"],
+                            ["size", entry.expectedSize],
+                            ["quality", "high"],
+                            ["background", "transparent"],
+                            ["image", { name: "ref.png", type: "image/png", text: "image" }],
+                        ],
+                        response: { created: 123, data: [{ b64_json: "AA==" }] },
+                    }],
+                    result: [{ b64_json: "AA==" }],
+                },
+            ]),
+            {
+                name: "resolution 小写与空白规范化为大写档位",
+                input: { model: "gpt-image-1", options: { size: undefined, ratio: undefined, resolution: " 2k " } },
+                steps: [{
+                    method: "post", url: root + "/v1/images/generations", headers: bearer,
+                    data: {
+                        model: "gpt-image-1",
+                        prompt: "测试提示词",
+                        n: 1,
+                        output_format: "png",
+                        size: "2K",
+                        quality: "high",
+                        background: "transparent",
+                    },
+                    response: { created: 123, data: [{ b64_json: "AA==" }] },
+                }],
+                result: [{ b64_json: "AA==" }],
+            },
+            {
+                name: "ratio 前后空白清理后透传",
+                input: { model: "gpt-image-1", options: { size: undefined, ratio: " 21:9 ", resolution: undefined } },
+                steps: [{
+                    method: "post", url: root + "/v1/images/generations", headers: bearer,
+                    data: {
+                        model: "gpt-image-1",
+                        prompt: "测试提示词",
+                        n: 1,
+                        output_format: "png",
+                        size: "21:9",
+                        quality: "high",
+                        background: "transparent",
+                    },
+                    response: { created: 123, data: [{ b64_json: "AA==" }] },
+                }],
+                result: [{ b64_json: "AA==" }],
+            },
+            {
+                name: "有 size 时仍执行 WxH 尺寸校验",
+                input: { model: "gpt-image-1", options: { size: "100x100", resolution: "4K" } },
+                steps: [],
+                error: /unsupported image size/,
+            },
+            {
+                name: "仅传非法 ratio 时拒绝请求",
+                input: { model: "gpt-image-1", options: { size: undefined, ratio: "4:1", resolution: undefined } },
+                steps: [],
+                error: /unsupported image size/,
+            },
+        ],
     },
     {
         id: "openai-chat-image",
-        cases: [{
-            name: "聊天生图参考图与结构化图片结果",
-            input: { images: [imageUrl] },
-            steps: [{
-                method: "post", url: root + "/v1/chat/completions", headers: bearer,
-                data: {
-                    model: "test-model",
-                    messages: [{ role: "user", content: [{ type: "text", text: "测试提示词" }, { type: "image_url", image_url: { url: imageUrl } }] }],
-                    modalities: ["text", "image"],
-                    stream: false,
-                    image_config: { aspect_ratio: "1:1", image_size: "1K" },
-                },
-                response: { choices: [{ finish_reason: "stop", message: { content: "完成", images: [{ type: "image_url", image_url: { url: imageData } }] } }] },
-            }],
-            result: [imageData],
-        }],
+        cases: [
+            {
+                name: "聊天生图参考图与结构化图片结果",
+                input: { images: [imageUrl] },
+                steps: [{
+                    method: "post", url: root + "/v1/chat/completions", headers: bearer,
+                    data: {
+                        model: "test-model",
+                        messages: [{ role: "user", content: [{ type: "text", text: "测试提示词" }, { type: "image_url", image_url: { url: imageUrl } }] }],
+                        modalities: ["text", "image"],
+                        stream: false,
+                        image_config: { aspect_ratio: "1:1", image_size: "1K" },
+                    },
+                    response: { choices: [{ finish_reason: "stop", message: { content: "完成", images: [{ type: "image_url", image_url: { url: imageData } }] } }] },
+                }],
+                result: [imageData],
+            },
+            {
+                name: "4K 与宽高比自动共存：image_config 仅传 image_size",
+                input: { options: { size: undefined, ratio: undefined, resolution: "4K" } },
+                steps: [{
+                    method: "post", url: root + "/v1/chat/completions", headers: bearer,
+                    data: {
+                        model: "test-model",
+                        messages: [{ role: "user", content: [{ type: "text", text: "测试提示词" }] }],
+                        modalities: ["text", "image"],
+                        stream: false,
+                        image_config: { image_size: "4K" },
+                    },
+                    response: { choices: [{ finish_reason: "stop", message: { content: "完成", images: [{ type: "image_url", image_url: { url: imageData } }] } }] },
+                }],
+                result: [imageData],
+            },
+            {
+                name: "分辨率自动 + 21:9：image_config 仅传 aspect_ratio",
+                input: { options: { size: undefined, ratio: "21:9", resolution: undefined } },
+                steps: [{
+                    method: "post", url: root + "/v1/chat/completions", headers: bearer,
+                    data: {
+                        model: "test-model",
+                        messages: [{ role: "user", content: [{ type: "text", text: "测试提示词" }] }],
+                        modalities: ["text", "image"],
+                        stream: false,
+                        image_config: { aspect_ratio: "21:9" },
+                    },
+                    response: { choices: [{ finish_reason: "stop", message: { content: "完成", images: [{ type: "image_url", image_url: { url: imageData } }] } }] },
+                }],
+                result: [imageData],
+            },
+        ],
     },
     {
         id: "openai-responses-image",
-        cases: [{
-            name: "图片工具请求与混合 output 解析",
-            input: { images: [imageUrl] },
-            steps: [{
-                method: "post", url: root + "/v1/responses", headers: bearer,
-                data: {
-                    model: "test-model",
-                    input: [{ role: "user", content: [{ type: "input_text", text: "测试提示词" }, { type: "input_image", image_url: imageUrl }] }],
-                    tools: [{ type: "image_generation", output_format: "png", size: "1024x1024", quality: "high", background: "transparent" }],
-                    tool_choice: { type: "image_generation" },
-                    stream: false,
-                },
-                response: { status: "completed", output: [{ type: "message", content: [] }, { type: "image_generation_call", status: "completed", result: "AA==" }] },
-            }],
-            result: [imageData],
-        }],
+        cases: [
+            {
+                name: "图片工具请求与混合 output 解析",
+                input: { images: [imageUrl] },
+                steps: [{
+                    method: "post", url: root + "/v1/responses", headers: bearer,
+                    data: {
+                        model: "test-model",
+                        input: [{ role: "user", content: [{ type: "input_text", text: "测试提示词" }, { type: "input_image", image_url: imageUrl }] }],
+                        tools: [{ type: "image_generation", output_format: "png", size: "1024x1024", quality: "high", background: "transparent" }],
+                        tool_choice: { type: "image_generation" },
+                        stream: false,
+                    },
+                    response: { status: "completed", output: [{ type: "message", content: [] }, { type: "image_generation_call", status: "completed", result: "AA==" }] },
+                }],
+                result: [imageData],
+            },
+            {
+                name: "4K 与宽高比自动共存：tool 省略 size 字段",
+                input: { options: { size: undefined, ratio: undefined, resolution: "4K" } },
+                steps: [{
+                    method: "post", url: root + "/v1/responses", headers: bearer,
+                    data: {
+                        model: "test-model",
+                        input: [{ role: "user", content: [{ type: "input_text", text: "测试提示词" }] }],
+                        tools: [{ type: "image_generation", output_format: "png", quality: "high", background: "transparent" }],
+                        tool_choice: { type: "image_generation" },
+                        stream: false,
+                    },
+                    response: { status: "completed", output: [{ type: "image_generation_call", status: "completed", result: "AA==" }] },
+                }],
+                result: [imageData],
+            },
+            {
+                name: "分辨率自动 + 21:9：tool 省略 size 字段",
+                input: { options: { size: undefined, ratio: "21:9", resolution: undefined } },
+                steps: [{
+                    method: "post", url: root + "/v1/responses", headers: bearer,
+                    data: {
+                        model: "test-model",
+                        input: [{ role: "user", content: [{ type: "input_text", text: "测试提示词" }] }],
+                        tools: [{ type: "image_generation", output_format: "png", quality: "high", background: "transparent" }],
+                        tool_choice: { type: "image_generation" },
+                        stream: false,
+                    },
+                    response: { status: "completed", output: [{ type: "image_generation_call", status: "completed", result: "AA==" }] },
+                }],
+                result: [imageData],
+            },
+        ],
     },
     {
         id: "gemini-image",
-        cases: [{
-            name: "内联参考图、图片设置与混合图文结果",
-            input: { images: [imageData] },
-            steps: [{
-                method: "post", url: root + "/v1beta/models/test-model:generateContent", headers: google,
-                data: {
-                    contents: [{ role: "user", parts: [{ text: "测试提示词" }, { inlineData: { mimeType: "image/png", data: "AA==" } }] }],
-                    generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "1:1", imageSize: "1K" } },
-                },
-                response: { candidates: [{ content: { parts: [{ text: "完成" }, { inlineData: { mimeType: "image/png", data: "AA==" } }, { fileData: { fileUri: imageUrl } }] } }] },
-            }],
-            result: [imageData, imageUrl],
-        }],
+        cases: [
+            {
+                name: "内联参考图、图片设置与混合图文结果",
+                input: { images: [imageData] },
+                steps: [{
+                    method: "post", url: root + "/v1beta/models/test-model:generateContent", headers: google,
+                    data: {
+                        contents: [{ role: "user", parts: [{ text: "测试提示词" }, { inlineData: { mimeType: "image/png", data: "AA==" } }] }],
+                        generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "1:1", imageSize: "1K" } },
+                    },
+                    response: { candidates: [{ content: { parts: [{ text: "完成" }, { inlineData: { mimeType: "image/png", data: "AA==" } }, { fileData: { fileUri: imageUrl } }] } }] },
+                }],
+                result: [imageData, imageUrl],
+            },
+            {
+                name: "4K 与宽高比自动共存：imageConfig 仅传 imageSize",
+                input: { options: { size: undefined, ratio: undefined, resolution: "4K" } },
+                steps: [{
+                    method: "post", url: root + "/v1beta/models/test-model:generateContent", headers: google,
+                    data: {
+                        contents: [{ role: "user", parts: [{ text: "测试提示词" }] }],
+                        generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { imageSize: "4K" } },
+                    },
+                    response: { candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "AA==" } }] } }] },
+                }],
+                result: [imageData],
+            },
+            {
+                name: "分辨率自动 + 21:9：imageConfig 仅传 aspectRatio，不推导 imageSize",
+                input: { options: { size: undefined, ratio: "21:9", resolution: undefined } },
+                steps: [{
+                    method: "post", url: root + "/v1beta/models/test-model:generateContent", headers: google,
+                    data: {
+                        contents: [{ role: "user", parts: [{ text: "测试提示词" }] }],
+                        generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "21:9" } },
+                    },
+                    response: { candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "AA==" } }] } }] },
+                }],
+                result: [imageData],
+            },
+        ],
     },
     {
         id: "agnes-image",
-        cases: [{
-            name: "参考图扩展字段与 URL 结果",
-            input: { images: [imageUrl] },
-            steps: [{
-                method: "post", url: root + "/v1/images/generations", headers: bearer,
-                data: {
-                    model: "test-model",
-                    prompt: "测试提示词",
-                    size: "1K",
-                    ratio: "1:1",
-                    extra_body: { image: [imageUrl], response_format: "b64_json" },
-                },
-                response: { data: [{ url: imageUrl }] },
-            }],
-            result: [{ url: imageUrl }],
-        }],
+        cases: [
+            {
+                name: "参考图扩展字段与 URL 结果",
+                input: { images: [imageUrl] },
+                steps: [{
+                    method: "post", url: root + "/v1/images/generations", headers: bearer,
+                    data: {
+                        model: "test-model",
+                        prompt: "测试提示词",
+                        size: "1K",
+                        ratio: "1:1",
+                        extra_body: { image: [imageUrl], response_format: "b64_json" },
+                    },
+                    response: { data: [{ url: imageUrl }] },
+                }],
+                result: [{ url: imageUrl }],
+            },
+            {
+                name: "4K 与宽高比自动共存：仅传 resolution 放行并省略 ratio",
+                input: { options: { size: undefined, ratio: undefined, resolution: "4K" } },
+                steps: [{
+                    method: "post", url: root + "/v1/images/generations", headers: bearer,
+                    data: {
+                        model: "test-model",
+                        prompt: "测试提示词",
+                        size: "4K",
+                        return_base64: true,
+                    },
+                    response: { data: [{ url: imageUrl }] },
+                }],
+                result: [{ url: imageUrl }],
+            },
+            {
+                name: "分辨率自动 + 21:9：仅传 ratio 放行并省略 size",
+                input: { options: { size: undefined, ratio: "21:9", resolution: undefined } },
+                steps: [{
+                    method: "post", url: root + "/v1/images/generations", headers: bearer,
+                    data: {
+                        model: "test-model",
+                        prompt: "测试提示词",
+                        ratio: "21:9",
+                        return_base64: true,
+                    },
+                    response: { data: [{ url: imageUrl }] },
+                }],
+                result: [{ url: imageUrl }],
+            },
+            {
+                name: "未传 size、ratio 且无合法 resolution 时仍拒绝请求",
+                input: { options: { size: undefined, ratio: undefined, resolution: undefined } },
+                steps: [],
+                error: /SCRIPT_IMAGE_SIZE_REQUIRED/,
+            },
+        ],
     },
     {
         id: "openai-text",
@@ -777,6 +1058,53 @@ for (const input of [
     wan.cases.push({ name: "缺少模型要求的素材时阻止创建", input, steps: [], error: /SCRIPT_/ });
 }
 
+const seedance = fixtures.find((fixture) => fixture.id === "seedance-video")!;
+seedance.cases.push({
+    name: "本地工作区素材转换后再提交，保留上游素材 ID",
+    input: { images: [localImage, "asset://asset-id"], videos: [localVideo], audios: [localAudio] },
+    steps: [{
+        method: "post", url: root + "/api/v3/contents/generations/tasks", headers: bearer,
+        data: {
+            model: "test-model",
+            content: [
+                { type: "text", text: "测试提示词" },
+                { type: "image_url", image_url: { url: imageData }, role: "reference_image" },
+                { type: "image_url", image_url: { url: "asset://asset-id" }, role: "reference_image" },
+                { type: "video_url", video_url: { url: publicVideoUrl }, role: "reference_video" },
+                { type: "audio_url", audio_url: { url: audioData }, role: "reference_audio" },
+            ],
+            duration: 6,
+            resolution: "720p",
+            ratio: "16:9",
+            generate_audio: true,
+            watermark: false,
+        },
+        response: { id: "task-1" },
+    }],
+    result: { id: "task-1" },
+});
+for (const arkBase of ["https://ark.cn-beijing.volces.com/api/v3", "https://ark.cn-beijing.volces.com/api/plan/v3/"]) {
+    const cleanBase = arkBase.replace(/\/+$/, "");
+    seedance.cases.push({
+        name: `保留方舟版本路径 ${cleanBase}`,
+        input: { baseUrl: arkBase },
+        steps: [{
+            method: "post", url: cleanBase + "/contents/generations/tasks", headers: bearer,
+            data: {
+                model: "test-model",
+                content: [{ type: "text", text: "测试提示词" }],
+                duration: 6,
+                resolution: "720p",
+                ratio: "16:9",
+                generate_audio: true,
+                watermark: false,
+            },
+            response: { id: "task-1" },
+        }],
+        result: { id: "task-1" },
+    });
+}
+
 const kling = fixtures.find((fixture) => fixture.id === "kling-video")!;
 for (const images of [[imageUrl], [imageUrl, lastImageUrl]]) {
     kling.cases.push({
@@ -884,6 +1212,18 @@ for (const response of [{ status: "expired" }, { status: "done", video: { url: v
         result: { status: "failed" },
     });
 }
+
+test("buildModelApiUrl 保留已有版本前缀（如火山方舟 /api/v3 与 /api/plan/v3）", () => {
+    assert.equal(buildModelApiUrl("https://api.openai.com", "/models"), "https://api.openai.com/v1/models");
+    assert.equal(buildModelApiUrl("https://api.openai.com/v1/", "/images/generations"), "https://api.openai.com/v1/images/generations");
+    assert.equal(buildModelApiUrl("https://ark.cn-beijing.volces.com/api/v3", "/models"), "https://ark.cn-beijing.volces.com/api/v3/models");
+    assert.equal(buildModelApiUrl("https://ark.cn-beijing.volces.com/api/v3", "/chat/completions"), "https://ark.cn-beijing.volces.com/api/v3/chat/completions");
+    assert.equal(buildModelApiUrl("https://ark.cn-beijing.volces.com/api/plan/v3", "/images/generations"), "https://ark.cn-beijing.volces.com/api/plan/v3/images/generations");
+    assert.equal(buildModelApiUrl("https://ark.cn-beijing.volces.com/api/plan/v3/", "/models"), "https://ark.cn-beijing.volces.com/api/plan/v3/models");
+    assert.equal(buildModelApiUrl("https://open.bigmodel.cn/api/paas/v4", "/chat/completions"), "https://open.bigmodel.cn/api/paas/v4/chat/completions");
+    assert.equal(buildModelApiUrl("https://proxy.example/gateway", "/models"), "https://proxy.example/gateway/v1/models");
+    assert.equal(buildModelApiUrl("http://v3", "/models"), "http://v3/v1/models");
+});
 
 test("每个内置脚本都有独立输入输出样例，且 ID 不重复", () => {
     const actual = builtinCallScripts.map((script) => script.id).sort();

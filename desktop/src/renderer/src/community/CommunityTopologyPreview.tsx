@@ -78,7 +78,7 @@ export function CommunityTopologyPreview({
   return (
     <div
       className={cn(
-        'relative overflow-hidden bg-[#efeae1] bg-[radial-gradient(rgba(120,113,108,0.22)_1px,transparent_1px)] [background-size:14px_14px] dark:bg-stone-900/90 dark:bg-[radial-gradient(rgba(245,245,244,0.12)_1px,transparent_1px)]',
+        'relative overflow-hidden bg-tile [background-image:radial-gradient(color-mix(in_srgb,var(--foreground)_12%,transparent)_1px,transparent_1px)] [background-size:16px_16px]',
         className,
       )}
     >
@@ -94,9 +94,8 @@ export function CommunityTopologyPreview({
               key={edge.key}
               d={edge.d}
               fill="none"
-              stroke="currentColor"
-              strokeWidth={3}
-              className="text-stone-400/75 dark:text-stone-500/70"
+              stroke="color-mix(in srgb, var(--foreground) 20%, transparent)"
+              strokeWidth={2.25}
             />
           ))}
 
@@ -110,33 +109,34 @@ export function CommunityTopologyPreview({
                 <rect
                   width={node.rw}
                   height={node.rh}
-                  rx={18}
-                  className="fill-white/95 stroke-stone-300/90 dark:fill-stone-800/95 dark:stroke-stone-700"
-                  strokeWidth={2.5}
+                  rx={16}
+                  fill="var(--card)"
+                  stroke="var(--site-line)"
+                  strokeWidth={1}
                 />
                 <rect
                   x={16}
                   y={16}
-                  width={Math.max(58, kindLabel.length * 22 + 18)}
+                  width={Math.max(60, kindLabel.length * 22 + 20)}
                   height={28}
-                  rx={8}
-                  className="fill-stone-100 dark:fill-stone-700/80"
+                  rx={14}
+                  fill="var(--tile)"
                 />
                 <text
-                  x={26}
+                  x={27}
                   y={35}
-                  fontSize={16}
+                  fontSize={14}
                   fontWeight={600}
-                  className="fill-stone-600 dark:fill-stone-300"
+                  fill="var(--foreground)"
                 >
                   {kindLabel}
                 </text>
                 <text
                   x={16}
                   y={68}
-                  fontSize={20}
+                  fontSize={18}
                   fontWeight={600}
-                  className="fill-stone-900 dark:fill-stone-100"
+                  fill="var(--foreground)"
                 >
                   {shortTitle}
                 </text>
@@ -146,7 +146,7 @@ export function CommunityTopologyPreview({
                   width={Math.max(48, node.rw - 32)}
                   height={Math.max(24, node.rh - 102)}
                   rx={10}
-                  className="fill-stone-100/85 dark:fill-stone-900/65"
+                  fill="var(--paper)"
                 />
               </g>
             );

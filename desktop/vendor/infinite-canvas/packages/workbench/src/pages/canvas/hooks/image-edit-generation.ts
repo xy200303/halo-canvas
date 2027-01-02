@@ -13,6 +13,7 @@ import { buildAngleLabel, buildAnglePrompt, buildGenerationConfig, isGenerationC
 import { buildImageGenerationMetadata, imageMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
+import { recordNodeErrorDebug } from "@workbench/lib/canvas/node-error-debug";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { pluginRegistry } from "@workbench/lib/plugins/registry";
 import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
@@ -53,7 +54,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         const mask = "maskDataUrl" in input ? input : undefined;
         const generate = mask ? mask.generate : true;
         const { node, resource } = source(nodeId, context);
-        const config = generate ? { ...buildGenerationConfig(generation.getConfig(), node, "image"), count: "1", ...(mask ? { size: node.metadata?.size || "auto" } : {}) } : undefined;
+        const config = generate ? { ...buildGenerationConfig(generation.getConfig(), node, "image"), count: "1", ...(mask ? { size: node.metadata?.size || "auto", imageScale: node.metadata?.imageScale } : {}) } : undefined;
         if (config && !useConfigStore.getState().isAiConfigReady(config, config.model)) {
             const settings = useConfigStore.getState();
             settings.openConfigDialog(true, "builtin:channels", config.model);
@@ -103,7 +104,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                     nodes.push({ id: maskId, type: CanvasNodeType.Image, title: "遮罩标注", position: { x: node.position.x, y: node.position.y + node.height + 96 }, width: node.width, height: node.height, metadata: imageMetadata(image) });
                     references.push({ id: maskId, name: "mask.png", type: image.mimeType || "image/png", dataUrl: image.url, storageKey: image.storageKey });
                 }
-                generationMetadata = config ? buildImageGenerationMetadata("edit", config, 1, references) : undefined;
+                generationMetadata = config ? buildImageGenerationMetadata("edit", config, 1, references, mask ? "mask" : "angle") : undefined;
                 nodes.push({ id: childId, type: CanvasNodeType.Image, title: mask ? mask.prompt.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: node.position.x + node.width + 96, y: node.position.y }, width: size.width, height: size.height, metadata: generate ? { prompt, status: "loading", ...generationMetadata } : { prompt } });
                 signal.throwIfAborted();
                 if (generate) {
@@ -138,6 +139,16 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             canceled = signal.aborted || isGenerationCanceled(error);
             if (generate && created && !resultAccepted && !canceled && !session.signal.aborted) {
                 const errorDetails = error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error);
+                recordNodeErrorDebug({
+                    projectId: session.projectId,
+                    nodeId: childId,
+                    pluginId: "builtin",
+                    commandId: mask ? "builtin:node-edit-image-mask" : "builtin:node-generate-image-angle",
+                    action: mask ? "mask-edit" : "angle-edit",
+                    displayedError: errorDetails,
+                    error,
+                    request: { prompt, model: config?.model, size: config?.size, referenceCount: references.length },
+                });
                 session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
             }
             throw error;

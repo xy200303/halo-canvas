@@ -1,6 +1,8 @@
 import { CircleAlert, Download, HardDrive, Lock, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, Terminal, Upload, X } from "lucide-react";
+import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { Dialog, Tabs } from "radix-ui";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { FadeContent, MOTION_TAB_SPRING } from "@workbench/components/ui/react-bits";
 import { toast } from "sonner";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
@@ -36,6 +38,7 @@ const allTabs: SettingsTab[] = [
 function AppConfigPanel() {
     const configInputRef = useRef<HTMLInputElement>(null);
     const [view, setView] = useState<{ tabId: string; scope: PluginScope } | null>(null);
+    const [hoveredTabId, setHoveredTabId] = useState<string | null>(null);
     const open = useConfigStore((state) => state.isConfigOpen);
     const selection = useConfigStore((state) => state.configSelection);
     const config = useConfigStore((state) => state.config);
@@ -92,24 +95,34 @@ function AppConfigPanel() {
 
     return <Tabs.Root orientation="vertical" className="flex h-[min(740px,calc(100dvh_-_128px))] min-h-0" value={activeId} onValueChange={(tab) => useConfigStore.setState({ configSelection: { tab } })}>
         <div className="flex w-16 min-h-0 shrink-0 flex-col border-r border-(--channel-line) px-2 py-4 sm:w-42 sm:px-3 sm:py-5 lg:w-44">
-            <Tabs.List aria-label="设置页签" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
-                {appTabs.map((tab) => <Tabs.Trigger key={tab.id} value={tab.id} title={tab.title} className={styles.settingsTab}>
-                    {tab.icon}<span className="sr-only sm:not-sr-only">{tab.title}</span>
-                </Tabs.Trigger>)}
-            </Tabs.List>
+            <LayoutGroup id="settings-tabs">
+                <Tabs.List aria-label="设置页签" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto" onMouseLeave={() => setHoveredTabId(null)}>
+                    {appTabs.map((tab) => {
+                        const active = activeId === tab.id;
+                        return <Tabs.Trigger key={tab.id} value={tab.id} title={tab.title} className={styles.settingsTab} onMouseEnter={() => setHoveredTabId(tab.id)}>
+                            <AnimatePresence>
+                                {hoveredTabId === tab.id && !active ? (
+                                    <motion.span layoutId="settings-tab-hover" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ layout: MOTION_TAB_SPRING, opacity: { duration: 0.14 } }} aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-lg bg-foreground/[0.04]" />
+                                ) : null}
+                            </AnimatePresence>
+                            {active ? <motion.span layoutId="settings-tab-active" transition={MOTION_TAB_SPRING} aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-lg bg-(--settings-hover)" /> : null}
+                            <span className="relative z-10 flex items-center gap-3">{tab.icon}<span className="sr-only sm:not-sr-only">{tab.title}</span></span>
+                        </Tabs.Trigger>;
+                    })}
+                </Tabs.List>
+            </LayoutGroup>
             <div className="mt-3 shrink-0 pt-1">
-                <div className="flex flex-col gap-1 rounded-xl border border-(--channel-line) bg-foreground/[0.02] p-1 sm:flex-row sm:items-center sm:gap-0">
+                <div className="flex flex-col gap-1 rounded-xl bg-(--settings-hover) p-1 sm:flex-row sm:items-center sm:gap-0">
                     <button
                         type="button"
                         title="导入配置"
                         aria-label="导入配置"
                         onClick={() => configInputRef.current?.click()}
-                        className="flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-(--channel-secondary) transition-colors outline-none hover:bg-(--settings-hover) hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                        className="flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-(--channel-secondary) transition-colors outline-none hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
                     >
                         <Upload aria-hidden className="size-3.5 shrink-0" />
                         <span className="hidden sm:inline">导入</span>
                     </button>
-                    <span aria-hidden className="mx-0.5 hidden h-3.5 w-px shrink-0 bg-(--channel-line) sm:block" />
                     <button
                         type="button"
                         title="导出配置（含 API 密钥，请妥善保管）"
@@ -121,7 +134,7 @@ function AppConfigPanel() {
                                 }
                             });
                         }}
-                        className="flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-(--channel-secondary) transition-colors outline-none hover:bg-(--settings-hover) hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                        className="flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-(--channel-secondary) transition-colors outline-none hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
                     >
                         <Download aria-hidden className="size-3.5 shrink-0" />
                         <span className="hidden sm:inline">导出</span>
@@ -134,14 +147,14 @@ function AppConfigPanel() {
             </div>
         </div>
         <Tabs.Content key={activeId} value={activeId} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            {current.page ? <>
+            {current.page ? <FadeContent y={6} duration={0.2} className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 {configNotice ? <div className="shrink-0 px-4 pt-4">{configNotice}</div> : null}
                 {content}
-            </> : <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
+            </FadeContent> : <FadeContent y={6} duration={0.2} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 lg:px-8">
                 <h2 className="m-0 mb-6 text-base font-semibold">{current.title}</h2>
                 {configNotice}
                 {content}
-            </div>}
+            </FadeContent>}
         </Tabs.Content>
         <input ref={configInputRef} type="file" accept="application/json,.json" className="hidden" onChange={(event) => {
             const file = event.currentTarget.files?.[0];
@@ -166,8 +179,8 @@ export function AppConfigModal({ noticeOpen }: { noticeOpen: boolean }) {
         clearPromptContinue();
     }}>
         <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-[1000] flex items-center justify-center overflow-y-auto bg-black/55 p-4 backdrop-blur-[2px]">
-                <Dialog.Content ref={dialog} aria-describedby={undefined} className={`${styles.settings} ${styles.channels} workbench-dialog relative w-full max-w-[1280px] overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) outline-none`}
+            <Dialog.Overlay className="fixed inset-0 z-[1000] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-[3px] duration-200 motion-safe:data-[state=open]:animate-in motion-safe:data-[state=open]:fade-in-0 motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:fade-out-0">
+                <Dialog.Content ref={dialog} aria-describedby={undefined} className={`${styles.settings} ${styles.channels} workbench-dialog relative w-full max-w-[1280px] overflow-hidden rounded-[15px] bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) outline-none duration-200 motion-safe:data-[state=open]:animate-in motion-safe:data-[state=open]:fade-in-0 motion-safe:data-[state=open]:zoom-in-95 motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=closed]:zoom-out-95`}
                     onOpenAutoFocus={() => { if (document.activeElement instanceof HTMLElement && !dialog.current?.contains(document.activeElement)) returnFocus.current = document.activeElement; }}
                     onCloseAutoFocus={(event) => {
                         event.preventDefault();
@@ -183,9 +196,9 @@ export function AppConfigModal({ noticeOpen }: { noticeOpen: boolean }) {
                         else event.stopPropagation();
                     }}
                     onPointerDownOutside={(event) => { if (noticeOpen) event.preventDefault(); }}>
-                    <header className="flex items-center justify-between border-b border-(--channel-line) py-[18px] pr-3 pl-6">
+                    <header className="flex items-center justify-between border-b border-(--channel-line) py-[16px] pr-3 pl-6">
                         <Dialog.Title className="m-0 text-base leading-6 font-semibold">设置</Dialog.Title>
-                        <Dialog.Close aria-label="关闭" className="absolute top-3.5 right-3.5 grid size-8 cursor-pointer place-items-center rounded text-(--channel-tertiary) hover:bg-muted hover:text-foreground"><X aria-hidden className="size-4" /></Dialog.Close>
+                        <Dialog.Close aria-label="关闭" className="absolute top-3.5 right-3.5 grid size-8 cursor-pointer place-items-center rounded-full text-(--channel-tertiary) hover:bg-muted hover:text-foreground"><X aria-hidden className="size-4" /></Dialog.Close>
                     </header>
                     {isConfigOpen && <AppConfigPanel />}
                 </Dialog.Content>
@@ -193,4 +206,3 @@ export function AppConfigModal({ noticeOpen }: { noticeOpen: boolean }) {
         </Dialog.Portal>
     </Dialog.Root>;
 }
-

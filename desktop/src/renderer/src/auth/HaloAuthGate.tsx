@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import {
+  ArrowRight,
   ArrowUpCircle,
   CircleAlert,
   ExternalLink,
@@ -7,13 +8,23 @@ import {
   EyeOff,
   Globe,
   LoaderCircle,
+  Lock,
   Moon,
+  QrCode,
   RefreshCw,
+  Smartphone,
   Sun,
+  UserRound,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@infinite-canvas/plugin-sdk/ui/button';
 import { cn } from '@infinite-canvas/plugin-sdk/ui/utils';
+import { AnimatedThemeToggler } from '@workbench/components/ui/animated-theme-toggler';
+import {
+  FadeContent,
+  OptionHighlightGroup,
+  OptionHighlightItem,
+} from '@workbench/components/ui/react-bits';
 import { useThemeStore } from '@workbench/stores/use-theme-store';
 import { formatComputeAmount, toDecimal } from '../../../shared/billingDisplay';
 import type { HaloWindowBridgeState } from '../commercial/registerHaloCommercial';
@@ -21,8 +32,10 @@ import {
   type HaloWeChatQrPayload,
   useHaloCommercialStore,
 } from '../commercial/useHaloCommercialStore';
+import { OtpCapsuleInput } from '../components/ui/OtpCapsuleInput';
 import { HaloLogoMark, HaloWindowControls } from '../layout/HaloLayout';
 import type { HaloRendererUpdateStatus } from '../layout/HaloUpdateModal';
+import { HaloPaletteMenu } from '../theme/HaloPaletteMenu';
 import { HaloQrCornerSwitch } from './HaloQrCornerSwitch';
 
 const DRAG_REGION_STYLE = { WebkitAppRegion: 'drag' } as CSSProperties;
@@ -36,7 +49,7 @@ type LoginMethod = 'password' | 'sms';
 const VALID_PHONE_PATTERN = /^(1\d{10}|\+[1-9]\d{6,14})$/;
 
 const FIELD_SHELL_CLASS =
-  'flex h-11 w-full items-center gap-2.5 rounded-xl border border-border/80 bg-foreground/[0.025] px-3.5 text-sm transition-colors focus-within:border-foreground/40 focus-within:bg-foreground/[0.045] dark:border-white/[0.09] dark:bg-white/[0.025] dark:focus-within:border-white/[0.24] dark:focus-within:bg-white/[0.045]';
+  'ui-field flex h-10 w-full items-center gap-2.5 px-3.5 text-sm';
 
 export function HaloAuthGate({
   hasDesktopWindowControls,
@@ -90,9 +103,12 @@ export function HaloAuthGate({
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [nickname, setNickname] = useState('');
   const [smsCode, setSmsCode] = useState('');
+  const [otpInvalid, setOtpInvalid] = useState(false);
   const [smsCooldown, setSmsCooldown] = useState(0);
   const [busy, setBusy] = useState(false);
   const [retrying, setRetrying] = useState(false);
+
+  const isEn = locale === 'en-US';
 
   useEffect(() => {
     if (smsCooldown <= 0) return;
@@ -113,6 +129,7 @@ export function HaloAuthGate({
     setPassword('');
     setConfirmPassword('');
     setSmsCode('');
+    setOtpInvalid(false);
   };
 
   const toggleWeChatCorner = () => {
@@ -127,10 +144,8 @@ export function HaloAuthGate({
   };
 
   const availableLoginMethods: Array<{ id: LoginMethod; label: string }> = [
-    { id: 'password', label: locale === 'en-US' ? 'Password' : '密码登录' },
-    ...(smsEnabled
-      ? [{ id: 'sms' as const, label: locale === 'en-US' ? 'SMS Code' : '短信登录' }]
-      : []),
+    { id: 'password', label: isEn ? 'Password' : '密码登录' },
+    ...(smsEnabled ? [{ id: 'sms' as const, label: isEn ? 'SMS Code' : '短信登录' }] : []),
   ];
 
   const activeLoginMethod: LoginMethod =
@@ -157,7 +172,6 @@ export function HaloAuthGate({
     }
   }, [loadWeChatQr, loadingQr, pendingBindTicket, qrPayload, showWeChatView]);
 
-  // Poll WeChat QR `state` every 2s while QR stage is active (cleaned up strictly on unmount/switch)
   useEffect(() => {
     if (!showWeChatView || !qrPayload?.state || qrExpired || pendingBindTicket) return;
     const stateToken = qrPayload.state;
@@ -165,12 +179,12 @@ export function HaloAuthGate({
       void pollWeChatStatus(stateToken)
         .then((res) => {
           if (res.status === 'authenticated') {
-            toast.success(locale === 'en-US' ? 'Signed in via WeChat' : '微信扫码登录成功');
+            toast.success(isEn ? 'Signed in via WeChat' : '微信扫码登录成功');
           } else if (res.status === 'bind_required' && res.bind_ticket) {
             setPendingBindTicket(res.bind_ticket);
             setPendingWechatNick(res.nickname || '');
             toast.info(
-              locale === 'en-US'
+              isEn
                 ? 'First-time WeChat login: please bind your phone number'
                 : '首次微信登录，请绑定手机号完成开通',
             );
@@ -181,23 +195,44 @@ export function HaloAuthGate({
         .catch(() => undefined);
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [locale, pendingBindTicket, pollWeChatStatus, qrExpired, qrPayload?.state, showWeChatView]);
+  }, [isEn, pendingBindTicket, pollWeChatStatus, qrExpired, qrPayload?.state, showWeChatView]);
 
   const headingText = showWeChatView
     ? pendingBindTicket
-      ? locale === 'en-US'
+      ? isEn
         ? 'Bind Phone Number'
         : '绑定手机账号'
-      : locale === 'en-US'
-        ? 'WeChat QR Login'
+      : isEn
+        ? 'WeChat QR Sign In'
         : '微信扫码登录'
     : activePage === 'register'
-      ? locale === 'en-US'
+      ? isEn
         ? 'Create HaloCanvas Account'
         : '注册哈喽画布账号'
-      : locale === 'en-US'
+      : isEn
         ? 'Sign in to HaloCanvas'
         : '登录哈喽画布';
+
+  const subHeadingText = showWeChatView
+    ? pendingBindTicket
+      ? isEn
+        ? 'Link your phone number to activate workspace sync and balance'
+        : '关联手机号以同步会员权益与单钱包余额'
+      : isEn
+        ? 'Scan with WeChat on your mobile device to enter workspace'
+        : '使用手机微信扫一扫安全登录客户端'
+    : activePage === 'register'
+      ? isEn
+        ? 'Standalone creator account for infinite canvas directing'
+        : '创建独立创作者账号，开启无限画布多模态工作流'
+      : isEn
+        ? 'Sync BYOK channels, canvas snapshots, and single-wallet compute'
+        : '同步会员权益、单钱包算力与无限画布创作工程';
+
+  const triggerOtpShake = () => {
+    setOtpInvalid(true);
+    window.setTimeout(() => setOtpInvalid(false), 380);
+  };
 
   const handleWeChatBindSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -205,16 +240,14 @@ export function HaloAuthGate({
     const trimmedPhone = phone.trim();
     if (!VALID_PHONE_PATTERN.test(trimmedPhone)) {
       toast.error(
-        locale === 'en-US'
+        isEn
           ? 'Please enter a valid mobile phone number'
           : '请输入有效的手机号码（如 11 位中国大陆手机号）',
       );
       return;
     }
     if (password.length < 6) {
-      toast.error(
-        locale === 'en-US' ? 'Password must be at least 6 characters' : '登录密码至少需要 6 位',
-      );
+      toast.error(isEn ? 'Password must be at least 6 characters' : '登录密码至少需要 6 位');
       return;
     }
     setBusy(true);
@@ -225,7 +258,7 @@ export function HaloAuthGate({
         password,
         nickname: pendingWechatNick || undefined,
       });
-      toast.success(locale === 'en-US' ? 'WeChat bound & signed in' : '微信绑定成功，已登录');
+      toast.success(isEn ? 'WeChat bound & signed in' : '微信绑定成功，已登录');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
@@ -237,7 +270,7 @@ export function HaloAuthGate({
     const trimmedPhone = phone.trim();
     if (!VALID_PHONE_PATTERN.test(trimmedPhone)) {
       toast.error(
-        locale === 'en-US'
+        isEn
           ? 'Please enter a valid mobile phone number'
           : '请输入有效的手机号码（如 11 位中国大陆手机号）',
       );
@@ -248,9 +281,7 @@ export function HaloAuthGate({
       const sec = await sendSmsCode(trimmedPhone);
       setSmsCooldown(sec || 60);
       toast.success(
-        locale === 'en-US'
-          ? 'Verification code sent'
-          : `验证码已发送（${sec || 60} 秒后可重发）`,
+        isEn ? 'Verification code sent' : `验证码已发送（${sec || 60} 秒后可重发）`,
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -263,12 +294,12 @@ export function HaloAuthGate({
     event.preventDefault();
     const trimmedPhone = phone.trim();
     if (!trimmedPhone) {
-      toast.error(locale === 'en-US' ? 'Please enter your phone number' : '请输入 11 位手机号');
+      toast.error(isEn ? 'Please enter your phone number' : '请输入 11 位手机号');
       return;
     }
     if (!VALID_PHONE_PATTERN.test(trimmedPhone)) {
       toast.error(
-        locale === 'en-US'
+        isEn
           ? 'Please enter a valid mobile phone number'
           : '请输入有效的手机号码（如 11 位中国大陆手机号）',
       );
@@ -276,29 +307,25 @@ export function HaloAuthGate({
     }
 
     if (activePage === 'register') {
-      if (smsEnabled && !smsCode.trim()) {
-        toast.error(
-          locale === 'en-US' ? 'Please enter the SMS verification code' : '请输入短信验证码',
-        );
+      if (smsEnabled && smsCode.trim().length < 6) {
+        triggerOtpShake();
+        toast.error(isEn ? 'Please enter the 6-digit SMS verification code' : '请输入完整 6 位短信验证码');
         return;
       }
       if (password.length < 6) {
-        toast.error(
-          locale === 'en-US' ? 'Password must be at least 6 characters' : '登录密码至少需要 6 位',
-        );
+        toast.error(isEn ? 'Password must be at least 6 characters' : '登录密码至少需要 6 位');
         return;
       }
       if (password !== confirmPassword) {
-        toast.error(locale === 'en-US' ? 'Passwords do not match' : '两次输入的密码不一致');
+        toast.error(isEn ? 'Passwords do not match' : '两次输入的密码不一致');
         return;
       }
     } else if (activeLoginMethod === 'password' && !password) {
-      toast.error(locale === 'en-US' ? 'Please enter your password' : '请输入登录密码');
+      toast.error(isEn ? 'Please enter your password' : '请输入登录密码');
       return;
-    } else if (activeLoginMethod === 'sms' && !smsCode.trim()) {
-      toast.error(
-        locale === 'en-US' ? 'Please enter the SMS verification code' : '请输入短信验证码',
-      );
+    } else if (activeLoginMethod === 'sms' && smsCode.trim().length < 6) {
+      triggerOtpShake();
+      toast.error(isEn ? 'Please enter the 6-digit SMS verification code' : '请输入完整 6 位短信验证码');
       return;
     }
 
@@ -313,24 +340,31 @@ export function HaloAuthGate({
         });
         const afterSt = useHaloCommercialStore.getState();
         const hasWelcome = toDecimal(afterSt.availableYuan).gt(0);
-        const welcomeLabel = formatComputeAmount(afterSt.availableYuan, afterSt.billingDisplay, locale);
+        const welcomeLabel = formatComputeAmount(
+          afterSt.availableYuan,
+          afterSt.billingDisplay,
+          locale,
+        );
         toast.success(
           hasWelcome
-            ? locale === 'en-US'
+            ? isEn
               ? `Account created with ${welcomeLabel} welcome balance`
               : `注册成功，已赠送 ${welcomeLabel} 体验算力`
-            : locale === 'en-US'
+            : isEn
               ? 'Account created'
               : '注册成功',
         );
       } else if (activeLoginMethod === 'password') {
         await login(trimmedPhone, password);
-        toast.success(locale === 'en-US' ? 'Signed in' : '登录成功');
+        toast.success(isEn ? 'Signed in' : '登录成功');
       } else {
         await loginBySms(trimmedPhone, smsCode.trim());
-        toast.success(locale === 'en-US' ? 'Signed in' : '登录成功');
+        toast.success(isEn ? 'Signed in' : '登录成功');
       }
     } catch (err) {
+      if (activePage === 'register' || activeLoginMethod === 'sms') {
+        triggerOtpShake();
+      }
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
@@ -338,78 +372,77 @@ export function HaloAuthGate({
   };
 
   return (
-    <div className="relative flex h-dvh flex-col overflow-hidden bg-background text-foreground select-none">
-      {/* Radial-Vignetted Infinite Canvas Dot Stage + Subtle Monochrome Overhead Spotlight */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(#d6d3d1_1px,transparent_1px)] [background-size:18px_18px] [mask-image:radial-gradient(ellipse_64%_58%_at_50%_48%,#000_25%,transparent_100%)] dark:bg-[radial-gradient(rgba(250,250,249,0.13)_1px,transparent_1px)]"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(560px_circle_at_50%_18%,rgba(0,0,0,0.025),transparent_70%)] dark:bg-[radial-gradient(560px_circle_at_50%_14%,rgba(255,255,255,0.045),transparent_70%)]"
-      />
-
-      {/* Seamless Frameless Top Bar */}
+    <div className="flex h-dvh flex-col overflow-hidden bg-paper text-foreground select-none">
+      {/* 38px Borderless Frameless Custom Titlebar */}
       <header
         style={DRAG_REGION_STYLE}
-        className="relative z-10 flex h-11 shrink-0 items-center justify-between pl-4 pr-0"
+        className="flex h-[38px] shrink-0 items-center justify-between bg-paper pl-4 pr-0"
       >
-        <div className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground/85">
+        <div className="inline-flex items-center gap-2">
           <HaloLogoMark size={19} />
-          <span>{locale === 'en-US' ? 'HaloCanvas' : '哈喽画布'}</span>
+          <span className="text-[13.5px] font-semibold tracking-[-0.02em] text-foreground">
+            {isEn ? 'HaloCanvas' : '哈喽画布'}
+          </span>
         </div>
 
         <div className="flex items-center" style={NO_DRAG_REGION_STYLE}>
-          <div className="flex items-center gap-0.5 pr-1.5">
+          <div className="flex items-center gap-1 pr-2">
             {onOpenUpdate ? (
               updateStatus?.hasUpdate ? (
                 <button
                   type="button"
                   onClick={onOpenUpdate}
-                  className="mr-1 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border bg-foreground/[0.04] px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.08]"
+                  className="mr-0.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-tile px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-tile-hover"
                 >
-                  <ArrowUpCircle className="size-3.5 text-amber-600 dark:text-amber-400" />
+                  <ArrowUpCircle className="size-3.5" />
                   <span>
-                    {locale === 'en-US'
-                      ? `Update v${updateStatus.latestRelease?.version}`
-                      : `发现新版本 v${updateStatus.latestRelease?.version}`}
+                    {isEn
+                      ? `v${updateStatus.latestRelease?.version}`
+                      : `新版本 v${updateStatus.latestRelease?.version}`}
                   </span>
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={onOpenUpdate}
-                  aria-label={locale === 'en-US' ? 'Check Updates' : '检查版本更新'}
-                  title={locale === 'en-US' ? 'Check Updates' : '检查版本更新'}
-                  className="grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                  aria-label={isEn ? 'Check Updates' : '检查版本更新'}
+                  title={isEn ? 'Check Updates' : '检查版本更新'}
+                  className="grid size-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-tile hover:text-foreground"
                 >
                   <RefreshCw className="size-3.5" />
                 </button>
               )
             ) : null}
+
             <button
               type="button"
               onClick={() => void toggleLocale()}
-              aria-label="切换语言"
-              title="切换语言"
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+              aria-label={isEn ? 'Switch language' : '切换语言'}
+              title={isEn ? 'Switch language' : '切换语言'}
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs text-muted-foreground transition-colors hover:bg-tile hover:text-foreground"
             >
               <Globe className="size-3.5" />
-              <span>{locale === 'zh-CN' ? 'EN' : '中'}</span>
+              <span>{locale === 'zh-CN' ? 'EN' : '中文'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              aria-label="切换明暗外观"
-              title="切换明暗外观"
-              className="grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+
+            <HaloPaletteMenu locale={locale} />
+
+            <AnimatedThemeToggler
+              theme={theme}
+              onThemeChange={setTheme}
+              aria-label={isEn ? 'Toggle theme' : '切换明暗主题'}
+              title={isEn ? 'Toggle theme' : '切换明暗主题'}
+              className="grid size-7 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-tile hover:text-foreground"
             >
               {theme === 'dark' ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-            </button>
+            </AnimatedThemeToggler>
           </div>
-          {hasDesktopWindowControls && !winState.isFullScreen ? (
+
+          {hasDesktopWindowControls ? (
             <HaloWindowControls
               borderless
+              locale={locale}
+              isFullScreen={winState.isFullScreen}
               isMaximized={winState.isMaximized}
               onStateChange={onWindowStateChange}
             />
@@ -417,503 +450,573 @@ export function HaloAuthGate({
         </div>
       </header>
 
-      {/* Main Centered Studio Auth Card */}
-      <main className="relative z-10 flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 pb-8">
-        <div className="relative w-full max-w-[404px] overflow-hidden rounded-[24px] border border-border/80 bg-card/95 px-8 py-9 shadow-[0_20px_50px_-16px_rgba(0,0,0,0.08)] backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#161618]/95 dark:shadow-[0_1px_0_0_rgba(255,255,255,0.06)_inset,0_28px_70px_-16px_rgba(0,0,0,0.65)]">
-          {/* Tier-1 SaaS Top-Right Half-QR + Dog-Ear Page-Curl Switcher (only shown on Login page when WeChat Login is enabled) */}
-          {wechatEnabled && activePage === 'login' ? (
-            <HaloQrCornerSwitch
-              qrActive={showWeChatView}
-              label={
-                showWeChatView
-                  ? locale === 'en-US'
-                    ? 'Password'
-                    : '密码登录'
-                  : locale === 'en-US'
-                    ? 'WeChat QR'
-                    : '微信扫码'
-              }
-              ariaLabel={showWeChatView ? '切换为账号密码登录' : '切换为微信扫码登录'}
-              onToggle={toggleWeChatCorner}
-            />
-          ) : null}
-
-          {/* External Brand Emblem & Page Title */}
-          <div className="flex flex-col items-center text-center">
-            <HaloLogoMark size={46} />
-            <h1 className="mt-3.5 text-[20px] font-semibold tracking-[-0.02em]">{headingText}</h1>
-            {activePage === 'register' ? (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {locale === 'en-US'
-                  ? 'Set up your phone account to enter the workspace'
-                  : '使用手机号创建你的独立创作账号'}
-              </p>
+      {/* LeiBox Centered Editorial Paper & Ink Auth Stage */}
+      <main className="thin-scrollbar relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 py-8">
+        <FadeContent y={8} duration={0.22} className="w-full max-w-[412px]">
+          <div className="ui-panel relative overflow-hidden p-7 sm:p-8">
+            {wechatEnabled && activePage === 'login' ? (
+              <HaloQrCornerSwitch
+                qrActive={showWeChatView}
+                label={
+                  showWeChatView
+                    ? isEn
+                      ? 'Password'
+                      : '密码登录'
+                    : isEn
+                      ? 'WeChat QR'
+                      : '微信扫码'
+                }
+                ariaLabel={showWeChatView ? '切换为账号密码登录' : '切换为微信扫码登录'}
+                onToggle={toggleWeChatCorner}
+              />
             ) : null}
-          </div>
 
-          {!cloudReachable ? (
-            <div
-              role="alert"
-              className="mt-6 flex items-center justify-between gap-2 rounded-xl border border-red-500/25 bg-red-500/[0.06] px-3.5 py-2.5 text-xs text-red-600 dark:text-red-400"
-            >
-              <span className="inline-flex items-center gap-2">
-                <CircleAlert className="size-3.5 shrink-0" />
-                <span>无法连接后端服务</span>
-              </span>
-              <button
-                type="button"
-                disabled={retrying}
-                onClick={async () => {
-                  setRetrying(true);
-                  try {
-                    await hydrate();
-                  } finally {
-                    setRetrying(false);
-                  }
-                }}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 font-medium hover:bg-red-500/10"
-              >
-                <RefreshCw className={cn('size-3', retrying && 'animate-spin')} />
-                <span>重试</span>
-              </button>
-            </div>
-          ) : null}
-
-          {showWeChatView ? (
-            pendingBindTicket ? (
-              /* First-time WeChat scan -> Bind Phone PK */
-              <form className="mt-6 space-y-4" onSubmit={(e) => void handleWeChatBindSubmit(e)}>
-                <div className="rounded-xl border border-border/70 bg-foreground/[0.03] px-3.5 py-2.5 text-xs text-muted-foreground">
-                  {pendingWechatNick
-                    ? `微信「${pendingWechatNick}」已确认授权，输入手机号即可关联已有账号或自动完成注册。`
-                    : '微信扫码已确认，输入手机号即可关联已有账号或自动完成注册。'}
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="halo-bind-phone" className="block text-[13px] font-medium text-foreground/90">
-                    {locale === 'en-US' ? 'Phone Number' : '手机号码'}
-                  </label>
-                  <div className={FIELD_SHELL_CLASS}>
-                    <input
-                      id="halo-bind-phone"
-                      type="tel"
-                      placeholder={locale === 'en-US' ? '11-digit phone number' : '请输入 11 位手机号'}
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="halo-bind-pwd" className="block text-[13px] font-medium text-foreground/90">
-                    {locale === 'en-US' ? 'Account Password' : '验证或设置密码'}
-                  </label>
-                  <div className={FIELD_SHELL_CLASS}>
-                    <input
-                      id="halo-bind-pwd"
-                      type={showPassword ? 'text' : 'password'}
-                      placeholder={locale === 'en-US' ? 'At least 6 characters' : '已有账号填原密码，新号设 6 位以上密码'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground/70 hover:bg-foreground/[0.06] hover:text-foreground"
-                    >
-                      {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex gap-2.5 pt-1">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="h-11 rounded-xl px-4 text-sm"
-                    onClick={() => {
-                      setPendingBindTicket(null);
-                      void loadWeChatQr();
-                    }}
-                  >
-                    返回重扫
-                  </Button>
-                  <Button
-                    type="submit"
-                    disabled={busy || !cloudReachable}
-                    className="h-11 flex-1 rounded-xl text-sm font-medium"
-                  >
-                    {busy ? '正在绑定…' : '绑定并进入画布'}
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              /* WeChat QR Scan Stage */
-              <div className="mt-7 flex flex-col items-center">
-                <div className="relative grid size-[204px] place-items-center overflow-hidden rounded-2xl border border-border/80 bg-white p-3 text-zinc-900 shadow-xs">
-                  {loadingQr ? (
-                    <div className="flex flex-col items-center gap-2 text-xs text-zinc-500">
-                      <LoaderCircle className="size-5 animate-spin" />
-                      <span>正在生成安全二维码…</span>
-                    </div>
-                  ) : qrError ? (
-                    <div className="flex flex-col items-center gap-2.5 px-4 text-center text-xs text-zinc-600">
-                      <span>{qrError}</span>
-                      <Button type="button" size="xs" variant="outline" onClick={() => void loadWeChatQr()}>
-                        <RefreshCw className="size-3" />
-                        重试
-                      </Button>
-                    </div>
-                  ) : qrPayload ? (
-                    <iframe
-                      src={qrPayload.authorize_url}
-                      title="微信扫码登录"
-                      scrolling="no"
-                      className="size-[184px] overflow-hidden rounded-lg border-0"
-                    />
-                  ) : null}
-
-                  {qrExpired ? (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-white/92 backdrop-blur-[2px]">
-                      <span className="text-xs font-medium text-zinc-700">二维码已过期</span>
-                      <Button type="button" size="xs" onClick={() => void loadWeChatQr()}>
-                        <RefreshCw className="size-3" />
-                        点击刷新
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
-
-                <p className="mt-3.5 text-xs text-muted-foreground">
-                  {locale === 'en-US'
-                    ? 'Open WeChat on your phone and scan to sign in'
-                    : '请使用手机微信扫一扫安全登录'}
-                </p>
-
-                <div className="mt-2.5 flex items-center gap-3 text-xs text-muted-foreground">
-                  <button
-                    type="button"
-                    onClick={() => void loadWeChatQr()}
-                    className="inline-flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground"
-                  >
-                    <RefreshCw className="size-3" />
-                    <span>{locale === 'en-US' ? 'Refresh QR' : '刷新二维码'}</span>
-                  </button>
-                  {qrPayload?.authorize_url ? (
-                    <>
-                      <span className="opacity-35">·</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          window.open(qrPayload.authorize_url, '_blank', 'noopener,noreferrer')
-                        }
-                        className="inline-flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground"
-                      >
-                        <ExternalLink className="size-3" />
-                        <span>浏览器打开</span>
-                      </button>
-                    </>
-                  ) : null}
-                </div>
+            <div className="mb-6 flex flex-col items-center text-center">
+              <div className="mb-3.5 grid size-11 place-items-center rounded-[13px] bg-tile">
+                <HaloLogoMark size={24} />
               </div>
-            )
-          ) : activePage === 'register' ? (
-            /* Dedicated Standalone Account Registration View */
-            <>
-              <form className="mt-6 space-y-3.5" onSubmit={(e) => void handleSubmit(e)}>
-                <div className="space-y-1.5">
-                  <label htmlFor="halo-reg-phone" className="block text-[13px] font-medium text-foreground/90">
-                    {locale === 'en-US' ? 'Phone Number' : '手机号码'}
-                  </label>
-                  <div className={FIELD_SHELL_CLASS}>
-                    <input
-                      id="halo-reg-phone"
-                      type="tel"
-                      autoComplete="tel"
-                      placeholder={locale === 'en-US' ? '11-digit phone number' : '请输入 11 位手机号'}
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
-                    />
-                  </div>
-                </div>
+              <h1 className="text-[21px] leading-[1.28] font-semibold tracking-[-0.025em] text-foreground">
+                {headingText}
+              </h1>
+              <p className="mt-1.5 max-w-[310px] text-[13px] leading-5 text-muted-foreground">
+                {subHeadingText}
+              </p>
+            </div>
 
-                {smsEnabled ? (
-                  <div className="space-y-1.5">
-                    <label htmlFor="halo-reg-sms" className="block text-[13px] font-medium text-foreground/90">
-                      {locale === 'en-US' ? 'SMS Verification Code' : '短信验证码'}
-                    </label>
-                    <div className="flex gap-2">
-                      <div className={cn(FIELD_SHELL_CLASS, 'flex-1')}>
-                        <input
-                          id="halo-reg-sms"
-                          type="text"
-                          inputMode="numeric"
-                          placeholder={locale === 'en-US' ? '6-digit code' : '请输入 6 位验证码'}
-                          value={smsCode}
-                          onChange={(e) => setSmsCode(e.target.value)}
-                          className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
-                        />
-                      </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="h-11 shrink-0 rounded-xl px-3.5 text-xs tabular-nums"
-                        disabled={busy || smsCooldown > 0 || !phone.trim() || !cloudReachable}
-                        onClick={() => void handleSendSmsCode()}
-                      >
-                        {smsCooldown > 0
-                          ? `${smsCooldown}s`
-                          : locale === 'en-US'
-                            ? 'Send Code'
-                            : '获取验证码'}
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-
-                <div className="space-y-1.5">
-                  <label htmlFor="halo-reg-nickname" className="block text-[13px] font-medium text-foreground/90">
-                    {locale === 'en-US' ? 'Nickname (Optional)' : '创作者昵称（选填）'}
-                  </label>
-                  <div className={FIELD_SHELL_CLASS}>
-                    <input
-                      id="halo-reg-nickname"
-                      type="text"
-                      placeholder={locale === 'en-US' ? 'Studio nickname' : '请输入创作者昵称'}
-                      value={nickname}
-                      onChange={(e) => setNickname(e.target.value)}
-                      className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="halo-reg-password" className="block text-[13px] font-medium text-foreground/90">
-                    {locale === 'en-US' ? 'Set Password' : '设置密码'}
-                  </label>
-                  <div className={FIELD_SHELL_CLASS}>
-                    <input
-                      id="halo-reg-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      placeholder={locale === 'en-US' ? 'At least 6 characters' : '请设置至少 6 位登录密码'}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      aria-label={showPassword ? '隐藏密码' : '显示密码'}
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground/70 transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-                    >
-                      {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="halo-reg-confirm-password"
-                    className="block text-[13px] font-medium text-foreground/90"
-                  >
-                    {locale === 'en-US' ? 'Confirm Password' : '确认密码'}
-                  </label>
-                  <div className={FIELD_SHELL_CLASS}>
-                    <input
-                      id="halo-reg-confirm-password"
-                      type={showConfirmPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      placeholder={locale === 'en-US' ? 'Re-enter your password' : '请再次输入登录密码'}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      aria-label={showConfirmPassword ? '隐藏确认密码' : '显示确认密码'}
-                      onClick={() => setShowConfirmPassword((prev) => !prev)}
-                      className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground/70 transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-                    >
-                      {showConfirmPassword ? (
-                        <EyeOff className="size-3.5" />
-                      ) : (
-                        <Eye className="size-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="pt-1.5">
-                  <Button
-                    type="submit"
-                    className="h-11 w-full rounded-xl text-sm font-medium tracking-tight transition-transform active:scale-[0.99]"
-                    disabled={busy || !cloudReachable}
-                  >
-                    {busy
-                      ? locale === 'en-US'
-                        ? 'Creating account…'
-                        : '正在注册账号…'
-                      : locale === 'en-US'
-                        ? 'Create Account & Enter'
-                        : '注册并进入画布'}
-                  </Button>
-                </div>
-              </form>
-
-              <div className="mt-5 text-center text-xs text-muted-foreground">
-                <span>{locale === 'en-US' ? 'Already have an account?' : '已有账号？'}</span>{' '}
+            {!cloudReachable ? (
+              <div
+                role="alert"
+                className="mb-5 flex items-center justify-between gap-2 rounded-[12px] bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <CircleAlert className="size-3.5 shrink-0" />
+                  <span>{isEn ? 'Cannot reach cloud service' : '无法连接云端服务'}</span>
+                </span>
                 <button
                   type="button"
-                  onClick={() => switchToPage('login')}
-                  className="cursor-pointer font-medium text-foreground underline-offset-4 transition-colors hover:underline"
+                  disabled={retrying}
+                  onClick={async () => {
+                    setRetrying(true);
+                    try {
+                      await hydrate();
+                    } finally {
+                      setRetrying(false);
+                    }
+                  }}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-card px-2.5 py-1 font-medium text-destructive transition-opacity hover:opacity-90"
                 >
-                  {locale === 'en-US' ? 'Back to sign in' : '返回登录'}
+                  <RefreshCw className={cn('size-3', retrying && 'animate-spin')} />
+                  <span>{isEn ? 'Retry' : '重试'}</span>
                 </button>
               </div>
-            </>
-          ) : (
-            /* Dedicated Sign-In View (only switches login methods: Password | SMS) */
-            <>
-              {availableLoginMethods.length > 1 ? (
-                <div className="mt-7 flex h-10 items-center rounded-xl border border-border/70 bg-foreground/[0.03] p-1 dark:border-white/[0.06] dark:bg-black/25">
-                  {availableLoginMethods.map((item) => {
-                    const active = activeLoginMethod === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setLoginMethod(item.id)}
-                        className={cn(
-                          'h-full flex-1 cursor-pointer rounded-[9px] text-[13px] transition-all',
-                          active
-                            ? 'bg-background font-medium text-foreground shadow-2xs dark:bg-white/[0.11] dark:shadow-[0_1px_0_0_rgba(255,255,255,0.08)_inset]'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        {item.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
+            ) : null}
 
-              <form className="mt-6 space-y-4" onSubmit={(e) => void handleSubmit(e)}>
-                <div className="space-y-1.5">
-                  <label htmlFor="halo-auth-phone" className="block text-[13px] font-medium text-foreground/90">
-                    {locale === 'en-US' ? 'Phone Number' : '手机号码'}
-                  </label>
-                  <div className={FIELD_SHELL_CLASS}>
-                    <input
-                      id="halo-auth-phone"
-                      type="tel"
-                      autoComplete="tel"
-                      placeholder={locale === 'en-US' ? '11-digit phone number' : '请输入 11 位手机号'}
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
-                    />
+            {showWeChatView ? (
+              pendingBindTicket ? (
+                <form className="space-y-4" onSubmit={(e) => void handleWeChatBindSubmit(e)}>
+                  <div className="rounded-[12px] bg-tile px-3.5 py-2.5 text-xs leading-5 text-muted-foreground">
+                    {pendingWechatNick
+                      ? `微信「${pendingWechatNick}」已确认授权，输入手机号即可关联已有账号或自动完成注册。`
+                      : '微信扫码已确认，输入手机号即可关联已有账号或自动完成注册。'}
                   </div>
-                </div>
 
-                {activeLoginMethod === 'sms' ? (
                   <div className="space-y-1.5">
-                    <label htmlFor="halo-auth-sms" className="block text-[13px] font-medium text-foreground/90">
-                      {locale === 'en-US' ? 'SMS Verification Code' : '短信验证码'}
-                    </label>
-                    <div className="flex gap-2">
-                      <div className={cn(FIELD_SHELL_CLASS, 'flex-1')}>
-                        <input
-                          id="halo-auth-sms"
-                          type="text"
-                          inputMode="numeric"
-                          placeholder={locale === 'en-US' ? '6-digit code' : '请输入 6 位验证码'}
-                          value={smsCode}
-                          onChange={(e) => setSmsCode(e.target.value)}
-                          className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
-                        />
-                      </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="h-11 shrink-0 rounded-xl px-3.5 text-xs tabular-nums"
-                        disabled={busy || smsCooldown > 0 || !phone.trim() || !cloudReachable}
-                        onClick={() => void handleSendSmsCode()}
-                      >
-                        {smsCooldown > 0
-                          ? `${smsCooldown}s`
-                          : locale === 'en-US'
-                            ? 'Send Code'
-                            : '获取验证码'}
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <label htmlFor="halo-auth-password" className="block text-[13px] font-medium text-foreground/90">
-                      {locale === 'en-US' ? 'Password' : '登录密码'}
+                    <label
+                      htmlFor="halo-bind-phone"
+                      className="block text-[13px] font-medium text-foreground"
+                    >
+                      {isEn ? 'Phone Number' : '手机号码'}
                     </label>
                     <div className={FIELD_SHELL_CLASS}>
+                      <Smartphone className="size-4 shrink-0 text-muted-foreground" />
                       <input
-                        id="halo-auth-password"
+                        id="halo-bind-phone"
+                        type="tel"
+                        placeholder={isEn ? '11-digit phone number' : '请输入 11 位手机号'}
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="halo-bind-pwd"
+                      className="block text-[13px] font-medium text-foreground"
+                    >
+                      {isEn ? 'Account Password' : '验证或设置密码'}
+                    </label>
+                    <div className={FIELD_SHELL_CLASS}>
+                      <Lock className="size-4 shrink-0 text-muted-foreground" />
+                      <input
+                        id="halo-bind-pwd"
                         type={showPassword ? 'text' : 'password'}
-                        autoComplete="current-password"
-                        placeholder={locale === 'en-US' ? 'Enter your password' : '请输入登录密码'}
+                        placeholder={
+                          isEn ? 'At least 6 characters' : '已有账号填原密码，新号设 6 位以上密码'
+                        }
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
+                        className="ui-password h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
                       />
                       <button
                         type="button"
                         tabIndex={-1}
                         aria-label={showPassword ? '隐藏密码' : '显示密码'}
                         onClick={() => setShowPassword((prev) => !prev)}
-                        className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground/70 transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                        className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground hover:bg-tile hover:text-foreground"
                       >
                         {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                       </button>
                     </div>
                   </div>
-                )}
 
-                <div className="pt-1.5">
+                  <div className="flex gap-2.5 pt-1">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="h-10 px-4 text-sm"
+                      onClick={() => {
+                        setPendingBindTicket(null);
+                        void loadWeChatQr();
+                      }}
+                    >
+                      {isEn ? 'Back' : '返回重扫'}
+                    </Button>
+                    <Button
+                      type="submit"
+                      disabled={busy || !cloudReachable}
+                      className="h-10 flex-1 text-sm font-medium"
+                    >
+                      {busy ? (isEn ? 'Binding…' : '正在绑定…') : isEn ? 'Bind & Enter' : '绑定并进入画布'}
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <div className="flex flex-col items-center rounded-[15px] bg-tile/65 p-5">
+                  <div className="relative grid size-[200px] place-items-center overflow-hidden rounded-[14px] bg-(--qr-surface) p-2.5 text-(--qr-foreground) shadow-[0_2px_10px_rgb(0_0_0/0.06)]">
+                    {loadingQr ? (
+                      <div className="flex flex-col items-center gap-2 text-xs text-(--qr-muted)">
+                        <LoaderCircle className="size-5 animate-spin text-primary" />
+                        <span>{isEn ? 'Generating QR…' : '正在生成安全二维码…'}</span>
+                      </div>
+                    ) : qrError ? (
+                      <div className="flex flex-col items-center gap-2.5 px-4 text-center text-xs text-(--qr-muted)">
+                        <span>{qrError}</span>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => void loadWeChatQr()}
+                        >
+                          <RefreshCw className="size-3" />
+                          {isEn ? 'Retry' : '重试'}
+                        </Button>
+                      </div>
+                    ) : qrPayload ? (
+                      <iframe
+                        src={qrPayload.authorize_url}
+                        title="微信扫码登录"
+                        scrolling="no"
+                        className="size-[180px] overflow-hidden rounded-[10px] border-0 bg-(--qr-surface)"
+                      />
+                    ) : null}
+
+                    {qrExpired ? (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-(--qr-surface)/95">
+                        <span className="text-xs font-medium text-(--qr-foreground)">
+                          {isEn ? 'QR Code Expired' : '二维码已过期'}
+                        </span>
+                        <Button type="button" size="xs" onClick={() => void loadWeChatQr()}>
+                          <RefreshCw className="size-3" />
+                          {isEn ? 'Refresh' : '点击刷新'}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="mt-4 flex items-center gap-3 text-xs text-muted-foreground">
+                    <button
+                      type="button"
+                      onClick={() => void loadWeChatQr()}
+                      className="inline-flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground"
+                    >
+                      <RefreshCw className="size-3" />
+                      <span>{isEn ? 'Refresh QR' : '刷新二维码'}</span>
+                    </button>
+                    {qrPayload?.authorize_url ? (
+                      <>
+                        <span className="opacity-35">·</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            window.open(qrPayload.authorize_url, '_blank', 'noopener,noreferrer')
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground"
+                        >
+                          <ExternalLink className="size-3" />
+                          <span>{isEn ? 'Open in Browser' : '浏览器打开'}</span>
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+
                   <Button
-                    type="submit"
-                    className="h-11 w-full rounded-xl text-sm font-medium tracking-tight transition-transform active:scale-[0.99]"
-                    disabled={busy || !cloudReachable}
+                    type="button"
+                    variant="ghost"
+                    className="mt-3 h-8.5 w-full rounded-full text-xs"
+                    onClick={toggleWeChatCorner}
                   >
-                    {busy
-                      ? locale === 'en-US'
-                        ? 'Signing in…'
-                        : '正在联网验证…'
-                      : locale === 'en-US'
-                        ? 'Sign In & Enter'
-                        : '登录并进入画布'}
+                    {isEn ? 'Use Phone & Password' : '切换为手机号登录'}
                   </Button>
                 </div>
-              </form>
+              )
+            ) : activePage === 'register' ? (
+              /* Dedicated Standalone Account Registration View */
+              <>
+                <form className="space-y-3.5" onSubmit={(e) => void handleSubmit(e)}>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="halo-reg-phone"
+                      className="block text-[13px] font-medium text-foreground"
+                    >
+                      {isEn ? 'Phone Number' : '手机号码'}
+                    </label>
+                    <div className="flex gap-2">
+                      <div className={cn(FIELD_SHELL_CLASS, 'flex-1')}>
+                        <Smartphone className="size-4 shrink-0 text-muted-foreground" />
+                        <input
+                          id="halo-reg-phone"
+                          type="tel"
+                          autoComplete="tel"
+                          placeholder={isEn ? '11-digit phone number' : '请输入 11 位手机号'}
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value)}
+                          className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                        />
+                      </div>
+                      {smsEnabled ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-10 shrink-0 px-4 text-xs font-medium tabular-nums"
+                          disabled={busy || smsCooldown > 0 || !phone.trim() || !cloudReachable}
+                          onClick={() => void handleSendSmsCode()}
+                        >
+                          {smsCooldown > 0
+                            ? `${smsCooldown}s`
+                            : isEn
+                              ? 'Send Code'
+                              : '获取验证码'}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
 
-              {registerEnabled ? (
+                  {smsEnabled ? (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="halo-reg-sms"
+                        className="block text-[13px] font-medium text-foreground"
+                      >
+                        {isEn ? '6-Digit Verification Code' : '6 位短信验证码'}
+                      </label>
+                      <OtpCapsuleInput
+                        id="halo-reg-sms"
+                        value={smsCode}
+                        disabled={busy}
+                        invalid={otpInvalid}
+                        onChange={setSmsCode}
+                      />
+                    </div>
+                  ) : null}
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="halo-reg-nickname"
+                      className="block text-[13px] font-medium text-foreground"
+                    >
+                      {isEn ? 'Nickname (Optional)' : '创作者昵称（选填）'}
+                    </label>
+                    <div className={FIELD_SHELL_CLASS}>
+                      <UserRound className="size-4 shrink-0 text-muted-foreground" />
+                      <input
+                        id="halo-reg-nickname"
+                        type="text"
+                        placeholder={isEn ? 'Studio nickname' : '请输入创作者昵称'}
+                        value={nickname}
+                        onChange={(e) => setNickname(e.target.value)}
+                        className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="halo-reg-password"
+                      className="block text-[13px] font-medium text-foreground"
+                    >
+                      {isEn ? 'Set Password' : '设置密码'}
+                    </label>
+                    <div className={FIELD_SHELL_CLASS}>
+                      <Lock className="size-4 shrink-0 text-muted-foreground" />
+                      <input
+                        id="halo-reg-password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        placeholder={isEn ? 'At least 6 characters' : '请设置至少 6 位登录密码'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="ui-password h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-tile hover:text-foreground"
+                      >
+                        {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="halo-reg-confirm-password"
+                      className="block text-[13px] font-medium text-foreground"
+                    >
+                      {isEn ? 'Confirm Password' : '确认密码'}
+                    </label>
+                    <div className={FIELD_SHELL_CLASS}>
+                      <Lock className="size-4 shrink-0 text-muted-foreground" />
+                      <input
+                        id="halo-reg-confirm-password"
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        placeholder={isEn ? 'Re-enter your password' : '请再次输入登录密码'}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        className="ui-password h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label={showConfirmPassword ? '隐藏确认密码' : '显示确认密码'}
+                        onClick={() => setShowConfirmPassword((prev) => !prev)}
+                        className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-tile hover:text-foreground"
+                      >
+                        {showConfirmPassword ? (
+                          <EyeOff className="size-3.5" />
+                        ) : (
+                          <Eye className="size-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-2">
+                    <Button
+                      type="submit"
+                      className="group h-10.5 w-full rounded-full text-sm font-medium"
+                      disabled={busy || !cloudReachable}
+                    >
+                      {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
+                      <span>
+                        {busy
+                          ? isEn
+                            ? 'Creating account…'
+                            : '正在注册账号…'
+                          : isEn
+                            ? 'Create Account & Enter'
+                            : '注册并进入画布'}
+                      </span>
+                      {!busy ? (
+                        <ArrowRight className="size-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                      ) : null}
+                    </Button>
+                  </div>
+                </form>
+
                 <div className="mt-5 text-center text-xs text-muted-foreground">
-                  <span>{locale === 'en-US' ? "Don't have an account?" : '还没有账号？'}</span>{' '}
+                  <span>{isEn ? 'Already have an account?' : '已有账号？'}</span>{' '}
                   <button
                     type="button"
-                    onClick={() => switchToPage('register')}
+                    onClick={() => switchToPage('login')}
                     className="cursor-pointer font-medium text-foreground underline-offset-4 transition-colors hover:underline"
                   >
-                    {locale === 'en-US' ? 'Create account' : '立即注册'}
+                    {isEn ? 'Back to sign in' : '返回登录'}
                   </button>
                 </div>
-              ) : null}
-            </>
-          )}
-        </div>
+              </>
+            ) : (
+              /* Dedicated Sign-In View (Password | SMS) with Spring Capsule Switcher */
+              <>
+                {availableLoginMethods.length > 1 ? (
+                  <OptionHighlightGroup className="mb-5 grid grid-cols-2 gap-1 rounded-full bg-tile p-1">
+                    {availableLoginMethods.map((item) => (
+                      <OptionHighlightItem
+                        key={item.id}
+                        value={item.id}
+                        selected={activeLoginMethod === item.id}
+                        roundedClassName="rounded-full"
+                        className="h-8.5 text-[13px]"
+                        onClick={() => {
+                          setLoginMethod(item.id);
+                          setOtpInvalid(false);
+                        }}
+                      >
+                        {item.label}
+                      </OptionHighlightItem>
+                    ))}
+                  </OptionHighlightGroup>
+                ) : null}
+
+                <form className="space-y-4" onSubmit={(e) => void handleSubmit(e)}>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="halo-auth-phone"
+                      className="block text-[13px] font-medium text-foreground"
+                    >
+                      {isEn ? 'Phone Number' : '手机号码'}
+                    </label>
+                    <div className="flex gap-2">
+                      <div className={cn(FIELD_SHELL_CLASS, 'flex-1')}>
+                        <Smartphone className="size-4 shrink-0 text-muted-foreground" />
+                        <input
+                          id="halo-auth-phone"
+                          type="tel"
+                          autoComplete="tel"
+                          placeholder={isEn ? '11-digit phone number' : '请输入 11 位手机号'}
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value)}
+                          className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                        />
+                      </div>
+                      {activeLoginMethod === 'sms' ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-10 shrink-0 px-4 text-xs font-medium tabular-nums"
+                          disabled={busy || smsCooldown > 0 || !phone.trim() || !cloudReachable}
+                          onClick={() => void handleSendSmsCode()}
+                        >
+                          {smsCooldown > 0
+                            ? `${smsCooldown}s`
+                            : isEn
+                              ? 'Send Code'
+                              : '获取验证码'}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {activeLoginMethod === 'sms' ? (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="halo-auth-sms"
+                        className="block text-[13px] font-medium text-foreground"
+                      >
+                        {isEn ? '6-Digit Verification Code' : '6 位短信验证码'}
+                      </label>
+                      <OtpCapsuleInput
+                        id="halo-auth-sms"
+                        value={smsCode}
+                        disabled={busy}
+                        invalid={otpInvalid}
+                        onChange={setSmsCode}
+                      />
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="halo-auth-password"
+                        className="block text-[13px] font-medium text-foreground"
+                      >
+                        {isEn ? 'Password' : '登录密码'}
+                      </label>
+                      <div className={FIELD_SHELL_CLASS}>
+                        <Lock className="size-4 shrink-0 text-muted-foreground" />
+                        <input
+                          id="halo-auth-password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete="current-password"
+                          placeholder={isEn ? 'Enter your password' : '请输入登录密码'}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          className="ui-password h-full min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-tile hover:text-foreground"
+                        >
+                          {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="pt-1.5">
+                    <Button
+                      type="submit"
+                      className="group h-10.5 w-full rounded-full text-sm font-medium"
+                      disabled={busy || !cloudReachable}
+                    >
+                      {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
+                      <span>
+                        {busy
+                          ? isEn
+                            ? 'Signing in…'
+                            : '正在联网验证…'
+                          : isEn
+                            ? 'Sign In & Enter'
+                            : '登录并进入画布'}
+                      </span>
+                      {!busy ? (
+                        <ArrowRight className="size-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                      ) : null}
+                    </Button>
+                  </div>
+                </form>
+
+                {wechatEnabled ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="mt-3 h-10 w-full rounded-full text-sm"
+                    disabled={busy}
+                    onClick={toggleWeChatCorner}
+                  >
+                    <QrCode className="size-4" />
+                    <span>{isEn ? 'Sign in with WeChat QR' : '微信扫码登录'}</span>
+                  </Button>
+                ) : null}
+
+                {registerEnabled ? (
+                  <div className="mt-5 text-center text-xs text-muted-foreground">
+                    <span>{isEn ? "Don't have an account?" : '还没有账号？'}</span>{' '}
+                    <button
+                      type="button"
+                      onClick={() => switchToPage('register')}
+                      className="cursor-pointer font-medium text-foreground underline-offset-4 transition-colors hover:underline"
+                    >
+                      {isEn ? 'Create account' : '立即注册'}
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+
+          <p className="mt-4 text-center text-[11px] text-muted-foreground">
+            {isEn
+              ? 'Local MCP & native halo CLI ready on 127.0.0.1:19527 · Non-expiring single wallet'
+              : '单端口网关 127.0.0.1:19527 原生支持 MCP / halo CLI · 单钱包额度到账不过期'}
+          </p>
+        </FadeContent>
       </main>
     </div>
   );

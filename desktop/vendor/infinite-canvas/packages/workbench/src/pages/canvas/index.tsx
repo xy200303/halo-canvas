@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { ArchivePublishError, importProjectArchive } from "@workbench/lib/canvas/work-archive";
 import { CanvasDeleteProjectsDialog } from "@workbench/components/canvas/canvas-delete-projects-dialog";
 import { CanvasProjectCard } from "@workbench/components/canvas/canvas-project-card";
+import { AnimatedContent, ClickSpark, FadeContent, Skeleton } from "@workbench/components/ui/react-bits";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@workbench/stores/canvas/use-canvas-ui-store";
 import { useProjectExport } from "@workbench/hooks/use-project-export";
@@ -67,44 +68,66 @@ export default function CanvasPage() {
     if (hydrated && (mode === "new" || mode === "recent") && (!scope || failedAutoScope !== scope)) return <main className="flex h-full items-center justify-center bg-background text-sm text-stone-500">正在打开画布...</main>;
 
     return (
-        <main className="canvas-library generation-workspace-controls h-full overflow-auto bg-background text-stone-950 dark:text-stone-100">
-            <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 py-10">
-                <header className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-6 dark:border-stone-800">
-                    <div>
-                        <p className="text-xs text-stone-500">画布库</p>
-                        <h1 className="mt-3 text-3xl font-semibold">无限画布</h1>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        {selectedIds.length ? (
-                            <>
-                                <Button variant="outline" disabled={!hydrated} onClick={() => void exportProjects(projects.filter((project) => selectedIds.includes(project.id)), `无限画布-${selectedIds.length}`)}>
-                                    <Download className="size-4" />导出选中
+        <main className="canvas-library generation-workspace-controls h-full overflow-y-auto overflow-x-hidden bg-background text-stone-950 dark:text-stone-100">
+            <div className="flex w-full flex-col gap-8 px-4 py-8 sm:px-6 md:px-8 xl:px-10 lg:py-10">
+                <FadeContent y={6} duration={0.22}>
+                    <header className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-6 dark:border-stone-800">
+                        <div>
+                            <p className="text-xs text-stone-500">画布库</p>
+                            <h1 className="mt-3 text-3xl font-semibold">无限画布</h1>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            {selectedIds.length ? (
+                                <>
+                                    <Button variant="outline" disabled={!hydrated} onClick={() => void exportProjects(projects.filter((project) => selectedIds.includes(project.id)), `无限画布-${selectedIds.length}`)}>
+                                        <Download className="size-4" />导出选中
+                                    </Button>
+                                    <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(selectedIds)}>
+                                        删除选中
+                                    </Button>
+                                </>
+                            ) : null}
+                            {projects.length ? (
+                                <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(projects.map((project) => project.id))}>
+                                    删除全部
                                 </Button>
-                                <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(selectedIds)}>
-                                    删除选中
-                                </Button>
-                            </>
-                        ) : null}
-                        {projects.length ? (
-                            <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(projects.map((project) => project.id))}>
-                                删除全部
+                            ) : null}
+                            <Button variant="outline" disabled={!hydrated} onClick={() => inputRef.current?.click()}>
+                                <FileUp className="size-4" />导入画布
                             </Button>
-                        ) : null}
-                        <Button variant="outline" disabled={!hydrated} onClick={() => inputRef.current?.click()}>
-                            <FileUp className="size-4" />导入画布
-                        </Button>
-                        <Button disabled={!hydrated || creating} aria-busy={creating} onClick={createAndEnter}>
-                            {creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}新建画布
-                        </Button>
-                    </div>
-                </header>
+                            <ClickSpark>
+                                <Button disabled={!hydrated || creating} aria-busy={creating} onClick={createAndEnter}>
+                                    {creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}新建画布
+                                </Button>
+                            </ClickSpark>
+                        </div>
+                    </header>
+                </FadeContent>
 
                 {!hydrated ? (
-                    <section className="flex min-h-[360px] items-center justify-center border-y border-stone-200 text-sm text-stone-500 dark:border-stone-800">正在加载画布...</section>
+                    <section role="status" aria-label="正在加载画布" className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-5">
+                        {Array.from({ length: 6 }, (_, index) => (
+                            <div key={index} className="flex min-h-44 flex-col justify-between rounded-2xl bg-[#f1eee8] p-5 dark:bg-white/5">
+                                <div className="space-y-3">
+                                    <Skeleton className="h-6 w-2/3 rounded-lg" />
+                                    <Skeleton className="h-4 w-1/2 rounded" />
+                                </div>
+                                <div className="mt-8 flex items-center justify-between">
+                                    <Skeleton className="h-3.5 w-28 rounded" />
+                                    <div className="flex gap-1.5">
+                                        <Skeleton className="size-6 rounded-md" />
+                                        <Skeleton className="size-6 rounded-md" />
+                                    </div>
+                                </div>
+                            </div>
+                        ))}
+                    </section>
                 ) : projects.length ? (
-                    <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-                        {projects.map((project) => (
-                            <CanvasProjectCard key={project.id} project={project} />
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-5">
+                        {projects.map((project, index) => (
+                            <AnimatedContent key={project.id} distance={10} duration={0.24} delay={Math.min(index * 0.03, 0.24)}>
+                                <CanvasProjectCard project={project} />
+                            </AnimatedContent>
                         ))}
                     </div>
                 ) : (

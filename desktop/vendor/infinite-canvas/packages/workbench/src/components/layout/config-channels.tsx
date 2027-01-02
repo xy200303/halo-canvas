@@ -1491,8 +1491,8 @@ function OfficialCloudChannelPanel({
     };
 
     return (
-        <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6">
-            <section className="rounded-2xl border border-(--channel-line) p-5">
+        <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain bg-paper p-5 sm:p-6">
+            <section className="ui-panel p-5">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2.5">
@@ -1526,7 +1526,7 @@ function OfficialCloudChannelPanel({
                     </div>
                 </div>
 
-                <div className="mt-4 grid gap-3 rounded-xl bg-foreground/[0.03] p-3.5 sm:grid-cols-3">
+                <div className="mt-4 grid gap-3 rounded-[12px] bg-paper p-3.5 sm:grid-cols-3">
                     <div className="min-w-0">
                         <div className="text-xs text-(--channel-tertiary)">已就绪模型</div>
                         <div className="mt-1 text-xs font-medium tabular-nums text-foreground">
@@ -1534,7 +1534,7 @@ function OfficialCloudChannelPanel({
                         </div>
                     </div>
 
-                    <div className="min-w-0 sm:border-l sm:border-(--channel-line) sm:pl-3.5">
+                    <div className="min-w-0 sm:border-l sm:border-site-line sm:pl-3.5">
                         <div className="text-xs text-(--channel-tertiary)">当前算力费率</div>
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-medium">
                             <span>{discountText}</span>
@@ -1551,7 +1551,7 @@ function OfficialCloudChannelPanel({
                         </div>
                     </div>
 
-                    <div className="min-w-0 sm:border-l sm:border-(--channel-line) sm:pl-3.5">
+                    <div className="min-w-0 sm:border-l sm:border-site-line sm:pl-3.5">
                         <div className="text-xs text-(--channel-tertiary)">当前可用算力</div>
                         <div className="mt-1 text-xs font-semibold tabular-nums text-foreground">
                             {formattedBalance}
@@ -1572,10 +1572,10 @@ function OfficialCloudChannelPanel({
                                     role="tab"
                                     aria-selected={active}
                                     onClick={() => setActiveCategory(tab.key)}
-                                    className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors ${
+                                    className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs transition-colors ${
                                         active
-                                            ? "bg-foreground font-medium text-background"
-                                            : "bg-foreground/[0.04] text-(--channel-secondary) hover:bg-foreground/[0.08] hover:text-foreground"
+                                            ? "bg-primary font-medium text-primary-foreground"
+                                            : "bg-tile text-(--channel-secondary) hover:bg-tile-hover hover:text-foreground"
                                     }`}
                                 >
                                     <span>{tab.label}</span>
@@ -1588,7 +1588,7 @@ function OfficialCloudChannelPanel({
                     </div>
 
                     {models.length > 4 ? (
-                        <div className="settings-network-field flex h-8 w-full max-w-52 items-center gap-1.5 px-2.5">
+                        <div className="ui-field flex h-8 w-full max-w-52 items-center gap-1.5 rounded-full px-3">
                             <Search aria-hidden className="size-3.5 shrink-0 text-(--channel-tertiary)" />
                             <input
                                 type="search"
@@ -1615,7 +1615,7 @@ function OfficialCloudChannelPanel({
                             return (
                                 <div
                                     key={item.model_key}
-                                    className="flex flex-col justify-between rounded-xl border border-(--channel-line) px-4 py-3.5 transition-colors hover:bg-foreground/[0.015]"
+                                    className="ui-panel flex flex-col justify-between px-4 py-3.5"
                                 >
                                     <div className="flex items-center justify-between gap-3">
                                         <div className="flex min-w-0 items-center gap-2">
@@ -1626,7 +1626,7 @@ function OfficialCloudChannelPanel({
                                             <span className="truncate text-sm font-medium" title={item.display_name}>
                                                 {item.display_name}
                                             </span>
-                                            <span className="shrink-0 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-xs text-(--channel-secondary)">
+                                            <span className="shrink-0 rounded-full bg-tile px-2 py-0.5 text-xs text-(--channel-secondary)">
                                                 {mediaTypeLabel(item.media_type)}
                                             </span>
                                         </div>

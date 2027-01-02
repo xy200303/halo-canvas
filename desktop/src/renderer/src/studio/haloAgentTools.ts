@@ -112,7 +112,7 @@ export function registerHaloAgentTools(): void {
     },
   });
 
-  // 2. canvas_compose_video — MuseCanvas speech-led natural narration FFmpeg composition
+  // 2. canvas_compose_video — HaloCanvas speech-led natural narration FFmpeg composition
   const composeCmd = defineCommand({
     id: 'builtin:halo_canvas_compose_video',
     scope: 'project',

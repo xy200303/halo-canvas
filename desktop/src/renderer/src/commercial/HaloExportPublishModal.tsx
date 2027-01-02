@@ -93,11 +93,10 @@ export function HaloCanvasExportAction() {
       variant="ghost"
       onClick={() => openModal(projectId, 'video')}
       title="导出成片、分享到社区或打包画布工程"
-      className="h-10 rounded-xl px-3 font-medium"
+      className="h-10 rounded-xl px-3.5 text-[13px] font-medium shadow-(--panel-shadow)"
       style={{
         background: open ? theme.toolbar.activeBg : theme.toolbar.panel,
-        color: theme.node.text,
-        boxShadow: '0 10px 30px rgba(28,25,23,.10)',
+        color: open ? theme.toolbar.activeText : theme.node.text,
       }}
     >
       <Upload className="size-4" />
@@ -349,13 +348,13 @@ function HaloExportShareDialogInner({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[1050] flex items-center justify-center overflow-y-auto bg-black/55 p-4 backdrop-blur-[2px]">
+        <Dialog.Overlay className="fixed inset-0 z-[1050] flex items-center justify-center overflow-y-auto bg-(--overlay) p-4 backdrop-blur-[4px]">
           <Dialog.Content
             aria-describedby={undefined}
             data-canvas-shortcuts-ignore
-            className="workbench-dialog relative w-full max-w-[820px] overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) shadow-2xl outline-none"
+            className="workbench-dialog relative w-full max-w-[820px] overflow-hidden bg-popover text-popover-foreground outline-none"
           >
-            <header className="flex items-center justify-between border-b border-stone-200/80 py-[18px] pr-3 pl-6 dark:border-white/10">
+            <header className="flex items-center justify-between border-b border-site-line py-3.5 pr-3 pl-5">
               <div className="flex min-w-0 items-baseline gap-2.5 pr-8">
                 <Dialog.Title className="m-0 shrink-0 text-base leading-6 font-semibold">
                   导出与分享
@@ -366,7 +365,7 @@ function HaloExportShareDialogInner({
               </div>
               <Dialog.Close
                 aria-label="关闭"
-                className="absolute top-3.5 right-3.5 grid size-8 cursor-pointer place-items-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="absolute top-3 right-3.5 grid size-7 cursor-pointer place-items-center rounded-full bg-tile/80 text-muted-foreground transition-colors hover:bg-tile hover:text-foreground"
               >
                 <X aria-hidden className="size-4" />
               </Dialog.Close>
@@ -378,7 +377,7 @@ function HaloExportShareDialogInner({
               onValueChange={(next) => onTabChange(next as ExportShareTab)}
               className="flex h-[min(560px,calc(100dvh-128px))] min-h-0"
             >
-              <div className="flex w-16 shrink-0 flex-col border-r border-stone-200/80 px-2 py-4 sm:w-44 sm:px-3 sm:py-5 dark:border-white/10">
+              <div className="flex w-16 shrink-0 flex-col border-r border-site-line bg-card px-2 py-3.5 sm:w-44 sm:px-3">
                 <Tabs.List aria-label="导出与分享选项" className="flex flex-col gap-1">
                   {navItems.map((item) => {
                     const Icon = item.icon;
@@ -387,7 +386,7 @@ function HaloExportShareDialogInner({
                         key={item.id}
                         value={item.id}
                         title={item.title}
-                        className="flex h-9 cursor-pointer items-center justify-center gap-2.5 rounded-lg px-3 text-sm text-muted-foreground transition-colors outline-none hover:bg-foreground/[0.045] hover:text-foreground data-[state=active]:bg-foreground/[0.08] data-[state=active]:font-medium data-[state=active]:text-foreground sm:justify-start"
+                        className="flex h-8.5 cursor-pointer items-center justify-center gap-2.5 rounded-[7px] px-2.5 text-[13px] text-muted-foreground transition-colors outline-none hover:bg-tile/75 hover:text-foreground data-[state=active]:bg-tile data-[state=active]:font-semibold data-[state=active]:text-foreground sm:justify-start"
                       >
                         <Icon className="size-4 shrink-0" />
                         <span className="sr-only sm:not-sr-only">{item.title}</span>
@@ -400,7 +399,7 @@ function HaloExportShareDialogInner({
               {/* 1. Export MP4 Video */}
               <Tabs.Content
                 value="video"
-                className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col justify-between overflow-y-auto p-5 sm:p-6 lg:px-8"
+                className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col justify-between overflow-y-auto bg-paper p-5 sm:p-6 lg:px-8"
               >
                 <div className="space-y-5">
                   <div>
@@ -413,14 +412,14 @@ function HaloExportShareDialogInner({
 
                   <div className="space-y-2">
                     <div className="text-xs font-medium text-muted-foreground">时长对齐方式</div>
-                    <div className="inline-flex rounded-xl bg-foreground/[0.05] p-1">
+                    <div className="inline-flex rounded-full bg-tile p-1">
                       <button
                         type="button"
                         onClick={() => setFitMode('audio')}
                         className={cn(
-                          'cursor-pointer rounded-lg px-3.5 py-1.5 text-xs transition-colors',
+                          'cursor-pointer rounded-full px-3.5 py-1.5 text-xs transition-colors',
                           fitMode === 'audio'
-                            ? 'bg-background font-medium text-foreground shadow-2xs'
+                            ? 'bg-card font-semibold text-foreground shadow-2xs'
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
@@ -430,9 +429,9 @@ function HaloExportShareDialogInner({
                         type="button"
                         onClick={() => setFitMode('video')}
                         className={cn(
-                          'cursor-pointer rounded-lg px-3.5 py-1.5 text-xs transition-colors',
+                          'cursor-pointer rounded-full px-3.5 py-1.5 text-xs transition-colors',
                           fitMode === 'video'
-                            ? 'bg-background font-medium text-foreground shadow-2xs'
+                            ? 'bg-card font-semibold text-foreground shadow-2xs'
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
@@ -446,27 +445,27 @@ function HaloExportShareDialogInner({
                       <video
                         src={`/api/assets/media/${encodeURIComponent(composedResult.storageKey)}`}
                         controls
-                        className="max-h-56 w-full rounded-xl bg-black object-contain"
+                        className="max-h-56 w-full rounded-[14px] bg-ink object-contain"
                       />
                       {composedResult.warnings.map((w, i) => (
-                        <p key={i} className="text-xs text-amber-600 dark:text-amber-400">
+                        <p key={i} className="text-xs text-warning">
                           {w}
                         </p>
                       ))}
                     </div>
                   ) : readyVideos.length > 0 ? (
-                    <div className="space-y-1.5 rounded-xl bg-[#f1eee8] p-3.5 dark:bg-white/[0.04]">
-                      <div className="text-xs font-medium text-stone-700 dark:text-stone-300">
+                    <div className="ui-panel space-y-1.5 p-4">
+                      <div className="text-xs font-medium text-foreground">
                         待拼接片段顺序
                       </div>
                       <div className="space-y-1">
                         {readyVideos.slice(0, 5).map((v, index) => (
                           <div
                             key={v.id}
-                            className="flex items-center justify-between text-xs text-stone-600 dark:text-stone-400"
+                            className="flex items-center justify-between text-xs text-muted-foreground"
                           >
                             <span className="truncate">{`${index + 1}. ${v.title || '视频片段'}`}</span>
-                            <span className="shrink-0 text-[11px] opacity-75">
+                            <span className="shrink-0 text-[11px]">
                               {readyAudios[index] ? '已配对配音' : '原声'}
                             </span>
                           </div>
@@ -474,13 +473,13 @@ function HaloExportShareDialogInner({
                       </div>
                     </div>
                   ) : (
-                    <div className="rounded-xl bg-[#f1eee8] px-4 py-8 text-center text-xs text-stone-500 dark:bg-white/[0.04] dark:text-stone-400">
+                    <div className="ui-tile px-4 py-8 text-center text-xs text-muted-foreground">
                       画布内尚无已生成完成的视频节点。你也可以在左侧切换至「分享到社区」或「导出作品包」。
                     </div>
                   )}
                 </div>
 
-                <footer className="mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-stone-200/80 pt-4 dark:border-white/10">
+                <footer className="mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-site-line pt-4">
                   {composedResult ? (
                     <>
                       <Button
@@ -504,7 +503,7 @@ function HaloExportShareDialogInner({
                       <a
                         href={`/api/assets/media/${encodeURIComponent(composedResult.storageKey)}`}
                         download={`${project?.title || 'halocanvas'}.mp4`}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-full bg-tile px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-tile-hover"
                       >
                         <Download className="size-3.5" />
                         <span>另存为 MP4</span>
@@ -536,7 +535,7 @@ function HaloExportShareDialogInner({
               {/* 2. Share to Community Square / Private Share Code */}
               <Tabs.Content
                 value="community"
-                className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col justify-between overflow-y-auto p-5 sm:p-6 lg:px-8"
+                className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col justify-between overflow-y-auto bg-paper p-5 sm:p-6 lg:px-8"
               >
                 <div className="space-y-4">
                   <div>
@@ -546,117 +545,119 @@ function HaloExportShareDialogInner({
                     </p>
                   </div>
 
-                  <div className="flex items-start gap-3.5">
-                    {firstImageStorageKey ? (
-                      <div className="size-16 shrink-0 overflow-hidden rounded-xl bg-stone-100 dark:bg-stone-800">
-                        <ImageThumbnail
-                          storageKey={firstImageStorageKey}
-                          alt={shareTitle}
-                          className="size-full object-cover"
+                  <div className="ui-panel space-y-4 p-4">
+                    <div className="flex items-start gap-3.5">
+                      {firstImageStorageKey ? (
+                        <div className="size-16 shrink-0 overflow-hidden rounded-[10px] bg-tile">
+                          <ImageThumbnail
+                            storageKey={firstImageStorageKey}
+                            alt={shareTitle}
+                            className="size-full object-cover"
+                          />
+                        </div>
+                      ) : null}
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <label htmlFor="halo-share-title" className="text-xs font-medium">
+                          作品标题
+                        </label>
+                        <Input
+                          id="halo-share-title"
+                          value={shareTitle}
+                          maxLength={80}
+                          onChange={(e) => setShareTitle(e.target.value)}
+                          placeholder="输入分享展示的画布标题"
                         />
                       </div>
-                    ) : null}
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <label htmlFor="halo-share-title" className="text-xs font-medium">
-                        作品标题
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <span className="text-xs font-medium">场景分类</span>
+                        <Select
+                          value={shareCategory}
+                          onValueChange={(v) => setShareCategory(v as CommunityCategory)}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {COMMUNITY_CATEGORIES.map((cat) => (
+                              <SelectItem key={cat} value={cat}>
+                                {cat}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <span className="text-xs font-medium">推荐画幅</span>
+                        <Select
+                          value={shareRatio}
+                          onValueChange={(v) => setShareRatio(v as '9:16' | '16:9' | '1:1')}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="9:16">9:16 竖屏</SelectItem>
+                            <SelectItem value="16:9">16:9 横屏</SelectItem>
+                            <SelectItem value="1:1">1:1 方形</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="halo-share-summary" className="text-xs font-medium">
+                        创作说明与替换提示（选填）
                       </label>
-                      <Input
-                        id="halo-share-title"
-                        value={shareTitle}
-                        maxLength={80}
-                        onChange={(e) => setShareTitle(e.target.value)}
-                        placeholder="输入分享展示的画布标题"
+                      <textarea
+                        id="halo-share-summary"
+                        rows={3}
+                        maxLength={500}
+                        value={shareSummary}
+                        onChange={(e) => setShareSummary(e.target.value)}
+                        placeholder="说明画布的镜头思路，或提示他人做同款时替换哪张锚点图…"
+                        className="ui-field w-full resize-none px-3 py-2 text-xs leading-5"
                       />
                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <span className="text-xs font-medium">场景分类</span>
-                      <Select
-                        value={shareCategory}
-                        onValueChange={(v) => setShareCategory(v as CommunityCategory)}
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {COMMUNITY_CATEGORIES.map((cat) => (
-                            <SelectItem key={cat} value={cat}>
-                              {cat}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
 
                     <div className="space-y-1.5">
-                      <span className="text-xs font-medium">推荐画幅</span>
-                      <Select
-                        value={shareRatio}
-                        onValueChange={(v) => setShareRatio(v as '9:16' | '16:9' | '1:1')}
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="9:16">9:16 竖屏</SelectItem>
-                          <SelectItem value="16:9">16:9 横屏</SelectItem>
-                          <SelectItem value="1:1">1:1 方形</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label htmlFor="halo-share-summary" className="text-xs font-medium">
-                      创作说明与替换提示（选填）
-                    </label>
-                    <textarea
-                      id="halo-share-summary"
-                      rows={3}
-                      maxLength={500}
-                      value={shareSummary}
-                      onChange={(e) => setShareSummary(e.target.value)}
-                      placeholder="说明画布的镜头思路，或提示他人做同款时替换哪张锚点图…"
-                      className="w-full resize-none rounded-md border border-input bg-transparent px-3 py-2 text-xs leading-5 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <span className="text-xs font-medium">可见范围</span>
-                    <div className="inline-flex rounded-xl bg-foreground/[0.05] p-1">
-                      <button
-                        type="button"
-                        onClick={() => setShareVisibility('public')}
-                        className={cn(
-                          'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs transition-colors',
-                          shareVisibility === 'public'
-                            ? 'bg-background font-medium text-foreground shadow-2xs'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        <Globe className="size-3.5" />
-                        <span>公开到首页社区（支持点赞与评论）</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShareVisibility('unlisted')}
-                        className={cn(
-                          'inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs transition-colors',
-                          shareVisibility === 'unlisted'
-                            ? 'bg-background font-medium text-foreground shadow-2xs'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                      >
-                        <Lock className="size-3.5" />
-                        <span>仅私密分享口令</span>
-                      </button>
+                      <span className="text-xs font-medium">可见范围</span>
+                      <div className="inline-flex rounded-full bg-tile p-1">
+                        <button
+                          type="button"
+                          onClick={() => setShareVisibility('public')}
+                          className={cn(
+                            'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs transition-colors',
+                            shareVisibility === 'public'
+                              ? 'bg-card font-semibold text-foreground shadow-2xs'
+                              : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          <Globe className="size-3.5" />
+                          <span>公开到首页社区（支持点赞与评论）</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShareVisibility('unlisted')}
+                          className={cn(
+                            'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs transition-colors',
+                            shareVisibility === 'unlisted'
+                              ? 'bg-card font-semibold text-foreground shadow-2xs'
+                              : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          <Lock className="size-3.5" />
+                          <span>仅私密分享口令</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
 
                   {publishedItem ? (
-                    <div className="flex items-center justify-between gap-3 rounded-xl bg-[#f1eee8] px-3.5 py-2.5 text-xs dark:bg-white/[0.05]">
+                    <div className="ui-panel flex items-center justify-between gap-3 px-4 py-3 text-xs ring-1 ring-primary/25">
                       <div className="min-w-0">
                         <span className="text-muted-foreground">分享口令：</span>
                         <code className="font-semibold text-foreground">
@@ -667,6 +668,7 @@ function HaloExportShareDialogInner({
                         type="button"
                         variant="ghost"
                         size="xs"
+                        className="rounded-full"
                         onClick={() =>
                           void copyToClipboard(
                             'share-code-pill',
@@ -676,7 +678,7 @@ function HaloExportShareDialogInner({
                         }
                       >
                         {copiedId === 'share-code-pill' ? (
-                          <Check className="size-3.5" />
+                          <Check className="size-3.5 text-success" />
                         ) : (
                           <Copy className="size-3.5" />
                         )}
@@ -686,7 +688,7 @@ function HaloExportShareDialogInner({
                   ) : null}
                 </div>
 
-                <footer className="mt-6 flex items-center justify-between gap-3 border-t border-stone-200/80 pt-4 dark:border-white/10">
+                <footer className="mt-6 flex items-center justify-between gap-3 border-t border-site-line pt-4">
                   <span className="text-xs text-muted-foreground">
                     {`共 ${project?.nodes.length ?? 0} 个节点 · ${project?.connections.length ?? 0} 条连线`}
                   </span>
@@ -717,7 +719,7 @@ function HaloExportShareDialogInner({
               {/* 3. Social Platform Copywriting */}
               <Tabs.Content
                 value="copy"
-                className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col justify-between overflow-y-auto p-5 sm:p-6 lg:px-8"
+                className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col justify-between overflow-y-auto bg-paper p-5 sm:p-6 lg:px-8"
               >
                 <div className="space-y-4">
                   <div className="flex items-start justify-between gap-3">
@@ -745,16 +747,16 @@ function HaloExportShareDialogInner({
 
                   {copyItems.length > 0 && currentCopy ? (
                     <div className="space-y-3.5">
-                      <div className="inline-flex flex-wrap gap-1 rounded-xl bg-foreground/[0.05] p-1">
+                      <div className="inline-flex flex-wrap gap-1 rounded-full bg-tile p-1">
                         {copyItems.map((item) => (
                           <button
                             key={item.platform}
                             type="button"
                             onClick={() => setActivePlatform(item.platform)}
                             className={cn(
-                              'cursor-pointer rounded-lg px-3 py-1 text-xs transition-colors',
+                              'cursor-pointer rounded-full px-3.5 py-1 text-xs transition-colors',
                               currentCopy.platform === item.platform
-                                ? 'bg-background font-medium text-foreground shadow-2xs'
+                                ? 'bg-card font-semibold text-foreground shadow-2xs'
                                 : 'text-muted-foreground hover:text-foreground',
                             )}
                           >
@@ -763,7 +765,7 @@ function HaloExportShareDialogInner({
                         ))}
                       </div>
 
-                      <div className="space-y-3 rounded-xl bg-[#f1eee8] p-4 text-xs dark:bg-white/[0.04]">
+                      <div className="ui-panel space-y-3 p-4 text-xs">
                         <div>
                           <div className="flex items-center justify-between text-muted-foreground">
                             <span>{`标题（${currentCopy.title.length}/${currentCopy.titleMax}）`}</span>
@@ -778,7 +780,7 @@ function HaloExportShareDialogInner({
                               className="inline-flex cursor-pointer items-center gap-1 text-foreground hover:underline"
                             >
                               {copiedId === `title-${currentCopy.platform}` ? (
-                                <Check className="size-3" />
+                                <Check className="size-3 text-success" />
                               ) : (
                                 <Copy className="size-3" />
                               )}
@@ -790,7 +792,7 @@ function HaloExportShareDialogInner({
                           </div>
                         </div>
 
-                        <div className="border-t border-stone-200/80 pt-3 dark:border-white/10">
+                        <div className="border-t border-site-line pt-3">
                           <p className="whitespace-pre-wrap leading-5 text-foreground/90">
                             {currentCopy.description}
                           </p>
@@ -798,7 +800,7 @@ function HaloExportShareDialogInner({
                             {currentCopy.hashtags.map((tag) => (
                               <span
                                 key={tag}
-                                className="rounded bg-background/80 px-2 py-0.5 text-[11px] text-muted-foreground"
+                                className="rounded-full bg-tile px-2.5 py-0.5 text-[11px] font-medium text-foreground"
                               >
                                 #{tag}
                               </span>
@@ -808,13 +810,13 @@ function HaloExportShareDialogInner({
                       </div>
                     </div>
                   ) : (
-                    <div className="rounded-xl bg-[#f1eee8] px-4 py-10 text-center text-xs text-stone-500 dark:bg-white/[0.04] dark:text-stone-400">
+                    <div className="ui-tile px-4 py-10 text-center text-xs text-muted-foreground">
                       点击右上角「AI 生成文案」，自动读取当前画布脚本生成四平台发布标题与标签。
                     </div>
                   )}
                 </div>
 
-                <footer className="mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-stone-200/80 pt-4 dark:border-white/10">
+                <footer className="mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-site-line pt-4">
                   {currentCopy ? (
                     <Button
                       type="button"
@@ -852,7 +854,7 @@ function HaloExportShareDialogInner({
               {/* 4. Offline .zip Project Archive */}
               <Tabs.Content
                 value="archive"
-                className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col justify-between overflow-y-auto p-5 sm:p-6 lg:px-8"
+                className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col justify-between overflow-y-auto bg-paper p-5 sm:p-6 lg:px-8"
               >
                 <div className="space-y-4">
                   <div>
@@ -862,16 +864,16 @@ function HaloExportShareDialogInner({
                     </p>
                   </div>
 
-                  <div className="rounded-xl bg-[#f1eee8] p-4 text-xs leading-6 text-stone-600 dark:bg-white/[0.04] dark:text-stone-300">
-                    <div>画布名称：{project?.title || '未命名画布'}</div>
-                    <div>
+                  <div className="ui-panel p-4 text-xs leading-6 text-muted-foreground">
+                    <div className="font-medium text-foreground">画布名称：{project?.title || '未命名画布'}</div>
+                    <div className="tabular-nums">
                       包含结构：{project?.nodes.length ?? 0} 个节点 ·{' '}
                       {project?.connections.length ?? 0} 条连线
                     </div>
                   </div>
                 </div>
 
-                <footer className="mt-6 flex items-center justify-end border-t border-stone-200/80 pt-4 dark:border-white/10">
+                <footer className="mt-6 flex items-center justify-end border-t border-site-line pt-4">
                   <Button
                     type="button"
                     size="sm"

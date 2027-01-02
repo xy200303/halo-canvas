@@ -105,41 +105,41 @@ export function HaloPaymentCheckoutModal() {
   return (
     <Dialog.Root open={Boolean(order)} onOpenChange={(next) => !next && closeCheckoutModal()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+        <Dialog.Overlay className="fixed inset-0 z-[1100] flex items-center justify-center bg-(--overlay) p-4 backdrop-blur-[4px]">
           <Dialog.Content
             aria-describedby={undefined}
-            className="workbench-dialog relative w-full max-w-[460px] overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) shadow-2xl outline-none"
+            className="workbench-dialog relative w-full max-w-[448px] overflow-hidden bg-popover text-popover-foreground outline-none"
           >
-            <header className="flex items-center justify-between border-b border-stone-200/80 px-6 py-4 dark:border-white/10">
+            <header className="flex items-center justify-between border-b border-site-line px-5 py-3.5">
               <div className="flex items-center gap-2">
-                <QrCode className="size-4 text-muted-foreground" />
+                <QrCode className="size-4 text-foreground" />
                 <Dialog.Title className="m-0 text-base font-semibold">
                   {isEn ? 'Scan QR to Pay' : '扫码收银台'}
                 </Dialog.Title>
               </div>
               <Dialog.Close
                 aria-label={isEn ? 'Close' : '关闭'}
-                className="grid size-8 cursor-pointer place-items-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                className="grid size-7 cursor-pointer place-items-center rounded-full bg-tile/80 text-muted-foreground transition-colors hover:bg-tile hover:text-foreground"
               >
                 <X className="size-4" />
               </Dialog.Close>
             </header>
 
-            <div className="space-y-4 p-6">
+            <div className="space-y-4 p-5">
               {/* Order Summary */}
-              <div className="rounded-xl border border-border/70 bg-foreground/[0.025] px-4 py-3.5">
+              <div className="rounded-[14px] bg-paper px-4 py-3.5">
                 <div className="flex items-baseline justify-between gap-3">
-                  <span className="truncate text-sm font-medium">
+                  <span className="truncate text-sm font-medium text-foreground">
                     {order.subject_label || order.target_id}
                   </span>
-                  <span className="text-2xl font-semibold tabular-nums">
+                  <span className="text-2xl font-semibold tabular-nums text-foreground">
                     {formatCashYuan(order.payable_yuan, { minDecimals: 2 })}
                   </span>
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span className="font-mono">{order.order_no}</span>
                   {discountDec.gt(0) ? (
-                    <span className="tabular-nums text-emerald-600 dark:text-emerald-400">
+                    <span className="tabular-nums text-success">
                       {isEn
                         ? `Prorated -${formatCashYuan(order.discount_yuan, { minDecimals: 2 })}`
                         : `已折抵 -${formatCashYuan(order.discount_yuan, { minDecimals: 2 })}`}
@@ -159,9 +159,9 @@ export function HaloPaymentCheckoutModal() {
                 </div>
               </div>
 
-              {/* Payment Channel Header / Switcher (renders only live configured channels) */}
+              {/* Payment Channel Header / Capsule Switcher */}
               {availableChannels.length > 1 ? (
-                <div className="grid grid-cols-2 gap-2 rounded-xl bg-foreground/[0.05] p-1">
+                <div className="grid grid-cols-2 gap-1 rounded-full bg-tile p-1">
                   {availableChannels.map((ch) => {
                     const active = activeChannel === ch;
                     return (
@@ -171,16 +171,17 @@ export function HaloPaymentCheckoutModal() {
                         disabled={switching || countdown.expired}
                         onClick={() => void handleSwitchChannel(ch)}
                         className={cn(
-                          'flex h-9 cursor-pointer items-center justify-center gap-2 rounded-lg text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45',
+                          'flex h-8 cursor-pointer items-center justify-center gap-2 rounded-full text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45',
                           active
-                            ? 'bg-background text-foreground shadow-xs'
+                            ? 'bg-card font-semibold text-foreground shadow-2xs'
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
                         <span
                           className={cn(
                             'size-2 rounded-full',
-                            ch === 'wechat_native' ? 'bg-emerald-500' : 'bg-sky-500',
+                            ch === 'wechat_native' ? 'bg-success' : 'bg-primary',
+                            active && !countdown.expired && 'animate-pulse',
                           )}
                         />
                         <span>
@@ -197,11 +198,12 @@ export function HaloPaymentCheckoutModal() {
                   })}
                 </div>
               ) : (
-                <div className="flex h-9 items-center justify-center gap-2 rounded-xl border border-border/70 bg-foreground/[0.03] text-xs font-medium text-foreground">
+                <div className="flex h-8.5 items-center justify-center gap-2 rounded-full bg-tile text-xs font-medium text-foreground">
                   <span
                     className={cn(
                       'size-2 rounded-full',
-                      activeChannel === 'wechat_native' ? 'bg-emerald-500' : 'bg-sky-500',
+                      activeChannel === 'wechat_native' ? 'bg-success' : 'bg-primary',
+                      !countdown.expired && 'animate-pulse',
                     )}
                   />
                   <span>
@@ -217,8 +219,8 @@ export function HaloPaymentCheckoutModal() {
               )}
 
               {/* QR Canvas */}
-              <div className="flex flex-col items-center justify-center rounded-xl border border-border/70 py-5">
-                <div className="relative grid size-48 place-items-center overflow-hidden rounded-xl border border-stone-200 bg-white p-2.5">
+              <div className="flex flex-col items-center justify-center rounded-[15px] bg-paper py-5">
+                <div className="relative grid size-48 place-items-center overflow-hidden rounded-[14px] bg-(--qr-surface) p-2.5 shadow-(--panel-shadow)">
                   {order.qr_svg_data_url ? (
                     <img
                       src={order.qr_svg_data_url}
@@ -226,17 +228,17 @@ export function HaloPaymentCheckoutModal() {
                       className={cn('size-full object-contain', countdown.expired && 'opacity-20 blur-[2px]')}
                     />
                   ) : (
-                    <QrCode className="size-16 text-stone-400" />
+                    <QrCode className="size-16 text-(--qr-muted)" />
                   )}
                   {countdown.expired ? (
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/55 px-3 text-center text-xs font-medium text-white">
+                    <div className="absolute inset-0 flex items-center justify-center bg-(--overlay) px-3 text-center text-xs font-medium text-(--window-close-fg)">
                       {isEn ? 'Order Expired — Please Recreate' : '二维码已过期，请关闭后重新下单'}
                     </div>
                   ) : null}
                 </div>
 
                 <div className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <ShieldCheck className="size-3.5 text-emerald-500" />
+                  <ShieldCheck className="size-3.5 text-success" />
                   <span>
                     {activeChannel === 'wechat_native'
                       ? isEn
@@ -254,9 +256,9 @@ export function HaloPaymentCheckoutModal() {
                   <button
                     type="button"
                     onClick={() => window.open(order.code_url, '_blank', 'noopener,noreferrer')}
-                    className="mt-2.5 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border/70 bg-foreground/[0.035] px-3 py-1.5 text-xs font-medium text-foreground/90 transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
+                    className="mt-2.5 inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-tile px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-tile-hover"
                   >
-                    <ExternalLink className="size-3.5 text-sky-500" />
+                    <ExternalLink className="size-3.5" />
                     <span>
                       {isEn ? 'Open Alipay Web Cashier in Browser' : '在浏览器打开支付宝网页收银台'}
                     </span>
@@ -270,6 +272,7 @@ export function HaloPaymentCheckoutModal() {
                   type="button"
                   variant="ghost"
                   size="sm"
+                  className="rounded-full"
                   disabled={checking}
                   onClick={async () => {
                     setChecking(true);

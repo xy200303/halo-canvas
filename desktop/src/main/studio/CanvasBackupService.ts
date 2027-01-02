@@ -10,7 +10,7 @@ export interface BackupSnapshotInfo {
   createdAt: string;
 }
 
-export class PoolAndBackupService {
+export class CanvasBackupService {
   private readonly store: SqliteCommercialStore;
   private readonly workspaceDir: string;
   private readonly backupRootDir: string;
@@ -51,7 +51,6 @@ export class PoolAndBackupService {
 
     this.store.set('last_auto_backup_date', today);
 
-    // Prune backups older than 14 days
     const folders = readdirSync(this.backupRootDir)
       .filter((f) => /^\d{4}-\d{2}-\d{2}$/.test(f))
       .sort()

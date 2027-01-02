@@ -3,6 +3,15 @@
     "name": "HaloCanvas",
     "subtitle": "AI Infinite Canvas"
   },
+  "palette": {
+    "title": "Accent Tone",
+    "ink": "Obsidian Ink",
+    "blue": "China Blue",
+    "pine": "Pine Green",
+    "amber": "Amber",
+    "rouge": "Rouge Plum",
+    "violet": "Snow Violet"
+  },
   "status": {
     "fullscreen": "Toggle Fullscreen (F11)",
     "switchLang": "中",

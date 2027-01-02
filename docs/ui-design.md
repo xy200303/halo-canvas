@@ -16,9 +16,10 @@
 2. **非画布页可折叠侧栏 + 画布内 100% 去边沉浸**：
    - 非画布路由（首页作品广场与最近画布、生图台、生视频台、提示词库、智能资产库、配置中心）左侧提供 `60px`（收纳态）/`200px`（展开态，`Ctrl+B` 切换）导航栏，左下角实时呈现用户头像、会员等级徽章与当前钱包可用额度（按后台 `billing_display_mode` 自动以「算力积分」或「人民币 `¥`」展示）；
    - 进入具体画布 `/canvas/:id` 时自动隐藏全局左侧栏，四周仅保留半透明磨砂悬浮岛、选中节点顶部胶囊条（`data-node-toolbar`）与底部居中创作坞（`data-canvas-bottom-toolbar`）。
-3. **创作者黑曜石暗色主视觉**：
-   - 画布底色 `--bg-canvas: #0B0D12`（叠加点阵网格）、浮层容器 `--bg-surface: #131620`、节点卡片 `--bg-node: #181C28`；
-   - 官方计费模型采用琥珀金积分/金额标识（`#F59E0B`），会员本地 BYOK 模型采用翡翠绿 `0 积分 / 0 扣费` 标识（`#10B981`），提示词/参考图/音频连线按语义色彩区分。
+3. **无边框纸墨工作站（Paper & Ink）与内外 100% 统一交互架构**：
+   - **纯净纸墨表面（Paper / Card / Tile / Ink）**：全客户端在亮色与暗色双模式下采用纯净无色偏纸墨层级——亮色 `--paper (#f9f9f9)`、`--card (#ffffff)`、`--tile (#eeeeee)`、`--ink (#1a1a1a)`；暗色 `--paper (#111111)`、`--card (#171717)`、`--tile (#222222)`、`--ink (#f4f4f4)`；通过 `15px` 柔影悬浮面板（`--panel-radius` / `--panel-shadow`，严禁 `1px border` 叠加大阴影的幽灵描边）、`7px` 侧栏无边框导航项与 `9999px` 胶囊按钮/分段胶囊建立克制清晰的空间层次，搭配本地打包 `Geist` 可变字体与 `tabular-nums` 等宽数字。
+   - **单一色板真源 + 官方 `contribute(themes)` 插件扩展**：配色种子唯一声明于 `desktop/src/shared/themePresets.ts`，默认首选 `曜石纯墨 (#1a1a1a)`，并内置 `中国蓝 (#2e59a7)`、`松花绿 (#057748)`、`琥珀 (#ca6924)`、`胭脂紫 (#b0436f)`、`雪青 (#6b5fc7)` 共六套色板；由 `shiseTheme.ts` 统一派生语义 CSS 变量并通过 `builtinPlugin.extensions.contribute(themes, ...)` 注册全部 12 款亮/暗外观至上游原版「设置 -> 界面外观」，配合顶栏 View Transitions 圆形波纹日夜切换。
+   - **内外画布共享同一套 Radix + Motion 组件与上游无损同步**：外层工作台与 `desktop/vendor/infinite-canvas` 统一复用 `@infinite-canvas/plugin-sdk/ui/*`（`radix-ui`）与 `@workbench/components/ui/react-bits`（`motion/react`），通过 `paper-ink.css` 外部 `[data-slot]` 样式规则实现内外按钮、输入框、分段 Tab、弹窗与画布工具栏 100% 一致，同时保持上游 UI 组件源码零侵入，支持通过 `pnpm run vendor:sync` 三路归并同步上游画布更新；渲染层业务组件严禁散落硬编码 Hex 色值或杂色类，由 `desktop/scripts/guard-and-golden.test.mjs` 自动化门禁守护。
 
 ### 1.2 核心创作与商业闭环交互
 

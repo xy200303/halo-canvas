@@ -12,7 +12,7 @@ export function buildWindowChromeOptions(preloadPath: string, defaultFullscreen 
     fullscreen: defaultFullscreen,
     autoHideMenuBar: true,
     show: false,
-    backgroundColor: '#0B0D12',
+    backgroundColor: '#111111',
     webPreferences: {
       preload: preloadPath,
       sandbox: true,

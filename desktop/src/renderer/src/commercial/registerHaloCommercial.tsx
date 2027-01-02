@@ -1,7 +1,8 @@
 import { Share2 } from 'lucide-react';
-import { applicationActions, menus } from '@infinite-canvas/plugin-sdk/builtin';
+import { applicationActions, menus, themes } from '@infinite-canvas/plugin-sdk/builtin';
 import { builtinPlugin } from '@workbench/lib/plugins/registry';
 import { registerHaloAgentTools } from '../studio/haloAgentTools';
+import { buildHaloPluginAppearances } from '../theme/shiseTheme';
 import { HaloCanvasExportAction, openHaloExportShareModal } from './HaloExportPublishModal';
 
 export interface HaloWindowBridgeState {
@@ -24,10 +25,6 @@ declare global {
 
 let contributed = false;
 
-/**
- * Keeps the top-right bar clean (only Window controls on non-canvas pages),
- * while theme switching lives in the minimal top-right utility strip & Settings -> Appearance.
- */
 const HIDDEN_UPSTREAM_ACTION_IDS = new Set([
   'builtin:docs',
   'builtin:version',
@@ -39,7 +36,15 @@ export function registerHaloCommercialExtension(): void {
   if (contributed) return;
   contributed = true;
 
-  // 1. Prune external doc/github links; inject unified Export & Share action into Canvas Topbar
+  // 1. Register LeiBox Paper & Ink + Oriental accent presets via official `themes` extension point
+  for (const entry of buildHaloPluginAppearances()) {
+    builtinPlugin.extensions.contribute(themes, {
+      id: entry.id,
+      value: entry.value,
+    });
+  }
+
+  // 2. Prune external doc/github links; inject unified Export & Share action into Canvas Topbar
   builtinPlugin.extensions.contribute(applicationActions, {
     id: 'builtin:halo-commercial-extension',
     value: {
@@ -66,7 +71,7 @@ export function registerHaloCommercialExtension(): void {
     },
   });
 
-  // 2. Inject "分享到社区…" into native top-left Canvas Project Menu (☰)
+  // 3. Inject "分享到社区…" into native top-left Canvas Project Menu (☰)
   builtinPlugin.extensions.contribute(menus, {
     id: 'builtin:halo-canvas-share-menu',
     value: {
@@ -95,6 +100,6 @@ export function registerHaloCommercialExtension(): void {
     },
   });
 
-  // 3. Full HaloCanvas workflow MCP & Canvas Agent tools (BYOK protocols directly reuse model-runtime builtinCallScripts)
+  // 4. Full HaloCanvas workflow MCP & Canvas Agent tools
   registerHaloAgentTools();
 }

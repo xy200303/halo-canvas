@@ -8,7 +8,7 @@ import {
   type MediaLocator,
 } from '../media/FfmpegStudioService';
 import { ReplicaService } from '../media/ReplicaService';
-import { PoolAndBackupService } from './PoolAndBackupService';
+import { CanvasBackupService } from './CanvasBackupService';
 import { PublisherService } from './PublisherService';
 import { VoiceCloneService } from './VoiceCloneService';
 
@@ -46,7 +46,7 @@ export function mountHaloStudioRoutes(
   );
   const replicaSvc = new ReplicaService(ffmpegSvc, getGatewayUrl, voiceSvc);
   const publisherSvc = new PublisherService(getGatewayUrl);
-  const localBackupSvc = new PoolAndBackupService(sqliteStore, workspaceDir);
+  const localBackupSvc = new CanvasBackupService(sqliteStore, workspaceDir);
 
   // Trigger daily automatic canvas backup on startup (non-blocking)
   try {
@@ -203,15 +203,11 @@ export function mountHaloStudioRoutes(
     }
   });
 
-  app.post(['/api/halo/replica/split-shots', '/api/halo/replica/split'], async (req, res) => {
+  app.post('/api/halo/replica/split-shots', async (req, res) => {
     try {
       const body = req.body ?? {};
       const videoArg =
-        body.video !== undefined
-          ? sanitizeHttpLocator(body.video, ffmpegSvc)
-          : body.storageKey || body.url || body.filePath
-            ? sanitizeHttpLocator(body, ffmpegSvc)
-            : undefined;
+        body.video !== undefined ? sanitizeHttpLocator(body.video, ffmpegSvc) : undefined;
       const data = await replicaSvc.splitReplicaStoryboard({
         ...body,
         video: videoArg,

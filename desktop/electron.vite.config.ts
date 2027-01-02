@@ -126,8 +126,7 @@ function createGatewayProxy(gatewayPort: string, ws = false) {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, import.meta.dirname, '');
-  const resolvedCloudApiBase =
-    env.HALO_CLOUD_API_BASE || env.CLOUD_API_BASE || 'https://halo.etvec.cn';
+  const resolvedCloudApiBase = env.HALO_CLOUD_API_BASE || 'https://halo.etvec.cn';
   const gatewayPort = String(Number(env.GATEWAY_PORT || process.env.GATEWAY_PORT || '19527') || 19527);
 
   return {

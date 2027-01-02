@@ -80,15 +80,16 @@ export function HaloQuickJumpModal({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[1100] bg-black/45 backdrop-blur-[1px]" />
+        <Dialog.Overlay className="fixed inset-0 z-[1100] bg-(--overlay) backdrop-blur-[4px] duration-180 motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=open]:animate-in motion-safe:data-[state=open]:fade-in-0" />
         <Dialog.Content
           aria-describedby={undefined}
           data-canvas-shortcuts-ignore
-          className="workbench-dialog fixed top-[14dvh] left-1/2 z-[1101] flex max-h-[72dvh] w-[min(540px,calc(100vw-24px))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl bg-(--workbench-elevated-panel) text-(--workbench-elevated-text) shadow-2xl outline-none"
+          className="workbench-dialog fixed top-[14dvh] left-1/2 z-[1101] flex max-h-[72dvh] w-[min(548px,calc(100vw-24px))] -translate-x-1/2 flex-col overflow-hidden rounded-[15px] bg-popover p-2.5 text-popover-foreground outline-none duration-200 motion-safe:data-[state=closed]:animate-out motion-safe:data-[state=closed]:fade-out-0 motion-safe:data-[state=closed]:zoom-out-95 motion-safe:data-[state=open]:animate-in motion-safe:data-[state=open]:fade-in-0 motion-safe:data-[state=open]:zoom-in-95"
         >
           <Dialog.Title className="sr-only">快速搜索画布或输入分享口令</Dialog.Title>
 
-          <div className="flex items-center gap-2.5 border-b border-stone-200/80 px-4 py-3 dark:border-white/10">
+          {/* LeiBox `.site-dialog` Borderless Search Capsule */}
+          <div className="flex items-center gap-2.5 rounded-full bg-tile px-4 py-2.5">
             <Search className="size-4 shrink-0 text-muted-foreground" />
             <input
               type="text"
@@ -108,30 +109,30 @@ export function HaloQuickJumpModal({
                 }
               }}
               placeholder="搜索本地画布，或直接粘贴 HC-xxxxxx 分享口令…"
-              className="h-7 min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none"
+              className="h-6 min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none"
             />
             {query ? (
               <button
                 type="button"
                 aria-label="清空输入"
                 onClick={() => setQuery('')}
-                className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="grid size-5.5 cursor-pointer place-items-center rounded-full bg-card text-muted-foreground transition-colors hover:text-foreground"
               >
-                <X className="size-3.5" />
+                <X className="size-3" />
               </button>
             ) : (
-              <kbd className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              <kbd className="rounded-full bg-card px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                 ESC
               </kbd>
             )}
           </div>
 
-          <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto p-2">
+          <div className="thin-scrollbar mt-1.5 min-h-0 flex-1 overflow-y-auto px-1 py-1">
             {detectedCode ? (
-              <div className="mb-2 flex items-center justify-between gap-3 rounded-xl bg-[#f1eee8] px-3.5 py-3 dark:bg-white/[0.06]">
+              <div className="mb-2 flex items-center justify-between gap-3 rounded-[12px] bg-tile px-3.5 py-3">
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-foreground">
-                    检测到画布分享口令 <code>{detectedCode}</code>
+                    检测到画布分享口令 <code className="font-semibold">{detectedCode}</code>
                   </div>
                   <div className="mt-0.5 text-[11px] text-muted-foreground">
                     按回车或点击右侧按钮即可导入到本地画布并立即打开
@@ -166,7 +167,7 @@ export function HaloQuickJumpModal({
                       onOpenChange(false);
                       navigate(`/canvas/${encodeURIComponent(project.id)}`);
                     }}
-                    className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left text-sm transition-colors hover:bg-foreground/[0.05]"
+                    className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-[9px] px-3 py-2 text-left text-[13px] transition-colors hover:bg-tile"
                   >
                     <span className="flex min-w-0 items-center gap-2.5">
                       <LayoutGrid className="size-4 shrink-0 text-muted-foreground" />
@@ -174,7 +175,7 @@ export function HaloQuickJumpModal({
                         {project.title || '未命名画布'}
                       </span>
                     </span>
-                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                    <span className="shrink-0 rounded-full bg-tile px-2 py-0.5 text-[11px] tabular-nums text-muted-foreground">
                       {`${project.nodes.length} 节点`}
                     </span>
                   </button>
@@ -186,16 +187,16 @@ export function HaloQuickJumpModal({
               </div>
             ) : null}
 
-            <div className="mt-2 border-t border-stone-200/70 pt-2 dark:border-white/10">
+            <div className="mt-2 border-t border-site-line pt-2">
               <div className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
                 快捷动作
               </div>
               <button
                 type="button"
                 onClick={handleCreateBlank}
-                className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-[9px] px-3 py-2 text-left text-[13px] text-muted-foreground transition-colors hover:bg-tile hover:text-foreground"
               >
-                <Plus className="size-4 shrink-0" />
+                <Plus className="size-4 shrink-0 text-foreground" />
                 <span>新建空白画布</span>
               </button>
               <button
@@ -204,7 +205,7 @@ export function HaloQuickJumpModal({
                   onOpenChange(false);
                   navigate('/');
                 }}
-                className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-[9px] px-3 py-2 text-left text-[13px] text-muted-foreground transition-colors hover:bg-tile hover:text-foreground"
               >
                 <Compass className="size-4 shrink-0" />
                 <span>浏览首页画布社区</span>
@@ -215,7 +216,7 @@ export function HaloQuickJumpModal({
                   onOpenChange(false);
                   navigate('/create');
                 }}
-                className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-[9px] px-3 py-2 text-left text-[13px] text-muted-foreground transition-colors hover:bg-tile hover:text-foreground"
               >
                 <Sparkles className="size-4 shrink-0" />
                 <span>打开单品创作台</span>

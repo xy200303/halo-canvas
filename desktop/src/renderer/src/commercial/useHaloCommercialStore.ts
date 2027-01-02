@@ -117,7 +117,7 @@ interface StatePayload {
     subscription_expires_at?: string | null;
     entitlements?: Partial<HaloEntitlementSnapshot>;
   };
-  wallet?: { available_yuan?: string; frozen_yuan?: string; debt_yuan?: string };
+  wallet?: { available_yuan?: string; frozen_yuan?: string };
   officialModels?: HaloOfficialModelSummary[];
   officialChannelActive?: boolean;
   mcpEndpoint?: string;
@@ -165,7 +165,6 @@ export interface HaloInvoiceItem {
   status: 'pending' | 'issued' | string;
   pdf_file_id: string;
   download_url?: string;
-  pdf_url?: string;
   pdf_download_url?: string;
   email_sent?: boolean;
   issued_at?: string;
@@ -193,7 +192,6 @@ interface HaloCommercialStore {
   officialChannelActive: boolean;
   availableYuan: string;
   frozenYuan: string;
-  debtYuan: string;
   mcpEndpoint: string;
   deviceFingerprint: string;
   spendConfirmThresholdYuan: string;
@@ -214,7 +212,6 @@ interface HaloCommercialStore {
   logout: () => Promise<void>;
   sendSmsCode: (phone: string) => Promise<number>;
   loginBySms: (phone: string, code: string) => Promise<void>;
-  fetchWeChatQrUrl: () => Promise<string>;
   fetchWeChatQrPayload: () => Promise<HaloWeChatQrPayload>;
   pollWeChatStatus: (state: string) => Promise<HaloWeChatPollPayload>;
   bindWeChatPhone: (input: {
@@ -225,7 +222,7 @@ interface HaloCommercialStore {
   }) => Promise<void>;
   fetchQuote: (targetPlanCode: string) => Promise<void>;
   purchase: (
-    orderType: 'subscription' | 'subscription_upgrade' | 'upgrade' | 'credit_pack',
+    orderType: 'subscription' | 'upgrade' | 'credit_pack',
     targetCode: string,
     subjectLabel?: string,
   ) => Promise<HaloCheckoutOrder>;
@@ -293,7 +290,6 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
   officialChannelActive: false,
   availableYuan: '0.00',
   frozenYuan: '0.00',
-  debtYuan: '0.00',
   mcpEndpoint: 'http://127.0.0.1:19527/mcp',
   deviceFingerprint: '',
   spendConfirmThresholdYuan: '1.00',
@@ -360,7 +356,6 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
         ),
         availableYuan: String(st.wallet?.available_yuan ?? '0.00'),
         frozenYuan: String(st.wallet?.frozen_yuan ?? '0.00'),
-        debtYuan: String(st.wallet?.debt_yuan ?? '0.00'),
         mcpEndpoint: st.mcpEndpoint || 'http://127.0.0.1:19527/mcp',
         deviceFingerprint: st.deviceFingerprint || '',
         spendConfirmThresholdYuan: String(st.spendConfirmThresholdYuan ?? '1.00'),
@@ -438,11 +433,6 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
     notifyAuthAndChannelsChanged();
   },
 
-  fetchWeChatQrUrl: async () => {
-    const res = await haloLocalApi<HaloWeChatQrPayload>('/api/cloud/v1/auth/wechat/qrcode');
-    return res.authorize_url;
-  },
-
   fetchWeChatQrPayload: async () => {
     return haloLocalApi<HaloWeChatQrPayload>('/api/cloud/v1/auth/wechat/qrcode');
   },
@@ -474,11 +464,10 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
 
   purchase: async (orderType, targetCode, subjectLabel) => {
     const preferredChannel = get().paymentChannels[0] || 'alipay_qr';
-    const normalizedOrderType = orderType === 'subscription_upgrade' ? 'upgrade' : orderType;
     const ord = await haloLocalApi<HaloCheckoutOrder>('/api/cloud/v1/billing/orders', {
       method: 'POST',
       body: {
-        order_type: normalizedOrderType,
+        order_type: orderType,
         target_code: targetCode,
         pay_channel: preferredChannel,
         tos_version: 'v1.0',
@@ -565,12 +554,7 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
       haloLocalApi<HaloInvoiceItem[]>('/api/cloud/v1/billing/invoices').catch(() => []),
     ]);
     const invoices = (Array.isArray(rawInvoices) ? rawInvoices : []).map((inv) => {
-      const rawUrl =
-        inv.download_url ||
-        inv.pdf_url ||
-        (typeof inv.pdf_file_id === 'string' && inv.pdf_file_id.startsWith('/api/')
-          ? inv.pdf_file_id
-          : '');
+      const rawUrl = inv.download_url ?? '';
       const pdfDownloadUrl = rawUrl.startsWith('/') ? `${cloudBase}${rawUrl}` : rawUrl;
       return {
         ...inv,

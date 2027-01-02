@@ -1,7 +1,8 @@
-export const APP_VERSION = __APP_VERSION__ || "v0.1.0";
+export const APP_VERSION =
+    (typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__) || "v0.1.0";
 export const PLUGIN_HOST_VERSION = "1.0.0";
 
-let runtimeDocsUrl = (import.meta.env.VITE_DOC_URL || "").trim();
+let runtimeDocsUrl = (import.meta.env?.VITE_DOC_URL || "").trim();
 
 export function getDocsUrl(): string {
     return runtimeDocsUrl;

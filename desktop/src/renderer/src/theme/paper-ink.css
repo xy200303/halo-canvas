@@ -1,0 +1,500 @@
+@import '@infinite-canvas/workbench/styles/app.css';
+@source '../';
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-tile: var(--tile);
+  --color-tile-hover: var(--tile-hover);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-site-line: var(--site-line);
+}
+
+@font-face {
+  font-family: Geist;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
+}
+
+:root {
+  --radius: 7px;
+  --item-radius: 7px;
+  --panel-radius: 15px;
+  --ui-font: Geist, 'PingFang SC', 'Source Han Sans SC', 'Noto Sans CJK SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+  --ui-mono: 'Geist Mono', 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  --font-sans: var(--ui-font);
+  --font-mono: var(--ui-mono);
+  --paper: #f9f9f9;
+  --tile: #eeeeee;
+  --tile-hover: #e5e5e5;
+  --ink: #1a1a1a;
+  --ink-muted: #666666;
+  --site-line: rgb(26 26 26 / 0.08);
+  --qr-surface: #ffffff;
+  --qr-foreground: #1a1a1a;
+  --qr-muted: #666666;
+  --window-close-hover: #e81123;
+  --window-close-fg: #ffffff;
+  --panel-shadow: 0 6px 24px -6px rgb(0 0 0 / 0.06), 0 2px 6px -2px rgb(0 0 0 / 0.03);
+  --menu-shadow: 0 12px 32px -8px rgb(0 0 0 / 0.11), 0 4px 10px -4px rgb(0 0 0 / 0.05);
+  --modal-shadow: 0 24px 64px -16px rgb(0 0 0 / 0.16), 0 6px 18px -6px rgb(0 0 0 / 0.07);
+}
+
+:root.dark,
+:root[data-theme='dark'] {
+  --paper: #111111;
+  --tile: #222222;
+  --tile-hover: #2b2b2b;
+  --ink: #f4f4f4;
+  --ink-muted: #a3a3a3;
+  --site-line: rgb(255 255 255 / 0.09);
+  --panel-shadow: 0 14px 36px -10px rgb(0 0 0 / 0.54), 0 2px 8px -2px rgb(0 0 0 / 0.36);
+  --menu-shadow: 0 18px 44px -10px rgb(0 0 0 / 0.68), 0 4px 12px -4px rgb(0 0 0 / 0.44);
+  --modal-shadow: 0 28px 72px -16px rgb(0 0 0 / 0.76), 0 8px 22px -6px rgb(0 0 0 / 0.52);
+}
+
+html,
+body,
+#root,
+.workbench-dialog,
+.workbench-list-empty,
+.prompt-card,
+.prompt-search,
+.list-pagination,
+.generation-workspace-controls :is([data-slot='textarea'], :where(button)[data-variant]),
+:is(.asset-toolbar, .asset-card, .asset-detail, .asset-dialog-body, .asset-folder-card, .asset-breadcrumb, .asset-batch-bar, .asset-folder-menu, .asset-context-menu) {
+  font-family: var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  background-color: var(--paper);
+  color: var(--foreground);
+}
+
+code,
+kbd,
+samp,
+pre {
+  font-family: var(--ui-mono);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  color: var(--foreground);
+}
+
+/* View Transitions API theme sweep (LeiBox paper-and-ink day/night reveal) */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+/* ==========================================================================
+ * External Non-Invasive `data-slot` LeiBox Paper & Ink Skin
+ * Applies identically to outer HaloCanvas views AND `vendor/infinite-canvas`
+ * (`@infinite-canvas/plugin-sdk/ui/*` + workbench modals/cards) with 0 edits
+ * to upstream UI component source files.
+ * ========================================================================== */
+
+[data-slot='button'] {
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease,
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms ease;
+}
+
+[data-slot='button']:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+[data-slot='button']:is(
+    [data-variant='default'],
+    [data-variant='secondary'],
+    [data-variant='outline'],
+    [data-variant='destructive']
+  ) {
+  border-radius: 9999px;
+}
+
+[data-slot='button'][data-variant='default'] {
+  border-color: transparent;
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: none;
+}
+
+[data-slot='button'][data-variant='default']:where(:hover:not(:disabled)) {
+  background-color: color-mix(in srgb, var(--primary) 88%, var(--card));
+}
+
+[data-slot='button']:is([data-variant='outline'], [data-variant='secondary']) {
+  border-color: transparent;
+  background-color: var(--tile);
+  color: var(--foreground);
+  box-shadow: none;
+}
+
+[data-slot='button']:is([data-variant='outline'], [data-variant='secondary']):where(
+    :hover:not(:disabled)
+  ) {
+  border-color: transparent;
+  background-color: var(--tile-hover);
+  color: var(--foreground);
+}
+
+[data-slot='button'][data-variant='ghost'] {
+  border-radius: var(--item-radius);
+}
+
+[data-slot='button'][data-variant='ghost']:where(:hover:not(:disabled)) {
+  background-color: var(--tile);
+  color: var(--foreground);
+}
+
+[data-slot='button'][data-size^='icon'] {
+  border-radius: 9999px;
+}
+
+/* Tactile borderless inputs & textareas across outer shell and workbench */
+:is([data-slot='input'], [data-slot='textarea']):not(.prompt-search input):not(
+    .asset-toolbar-search input
+  ) {
+  border-color: transparent;
+  border-radius: 10px;
+  background-color: var(--tile);
+  color: var(--foreground);
+  box-shadow: none;
+  transition:
+    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:is([data-slot='input'], [data-slot='textarea']):not(.prompt-search input):not(
+    .asset-toolbar-search input
+  ):where(:hover:not(:disabled):not(:focus-visible):not(:focus)) {
+  background-color: var(--tile-hover);
+}
+
+:is([data-slot='input'], [data-slot='textarea']):not(.prompt-search input):not(
+    .asset-toolbar-search input
+  ):is(:focus-visible, :focus) {
+  background-color: var(--card);
+  border-color: color-mix(in srgb, var(--field-focus) 24%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--field-focus) 10%, transparent);
+  outline: none;
+}
+
+/* Select triggers & menus */
+[data-slot='select-trigger'] {
+  border-color: transparent;
+  border-radius: 9999px;
+  background-color: var(--tile);
+  color: var(--foreground);
+  box-shadow: none;
+}
+
+[data-slot='select-trigger']:where(:hover:not(:disabled)) {
+  background-color: var(--tile-hover);
+}
+
+[data-slot='select-content'],
+[data-slot='popover-content'] {
+  border: 0;
+  border-radius: var(--panel-radius);
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--menu-shadow);
+  --tw-ring-shadow: 0 0 #0000;
+}
+
+[data-slot='select-item'] {
+  border-radius: 8px;
+}
+
+[data-slot='select-item']:is(:focus, [data-highlighted]) {
+  background-color: var(--tile);
+  color: var(--foreground);
+}
+
+/* Tabs & Segmented Controls */
+[data-slot='tabs-list'][data-variant='default'] {
+  border-radius: 9999px;
+  background-color: var(--tile);
+  padding: 4px;
+}
+
+[data-slot='tabs'][data-orientation='vertical'] [data-slot='tabs-list'][data-variant='default'] {
+  border-radius: 12px;
+}
+
+[data-slot='tabs-list'][data-variant='default'] [data-slot='tabs-trigger'] {
+  border: 0;
+  border-radius: 9999px;
+  transition:
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 150ms ease,
+    box-shadow 180ms ease;
+}
+
+[data-slot='tabs'][data-orientation='vertical']
+  [data-slot='tabs-list'][data-variant='default']
+  [data-slot='tabs-trigger'] {
+  border-radius: 8px;
+}
+
+[data-slot='tabs-list'][data-variant='default'] [data-slot='tabs-trigger'][data-state='active'] {
+  background-color: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+}
+
+/* Dialogs, AlertDialogs & Workbench Modals: 15px soft elevation, zero ghost border */
+[data-slot='dialog-overlay'],
+[data-slot='alert-dialog-overlay'] {
+  background-color: rgb(17 17 17 / 0.38);
+  backdrop-filter: blur(4px);
+}
+
+.dark :is([data-slot='dialog-overlay'], [data-slot='alert-dialog-overlay']) {
+  background-color: rgb(0 0 0 / 0.64);
+}
+
+[data-slot='dialog-content'],
+[data-slot='alert-dialog-content'],
+.workbench-dialog {
+  border: 0;
+  border-radius: var(--panel-radius);
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--modal-shadow);
+}
+
+.dark .workbench-dialog {
+  border: 0;
+  box-shadow: var(--modal-shadow);
+}
+
+[data-slot='dialog-content'] > [data-slot='dialog-close'],
+[data-slot='dialog-content'] > button[aria-label='关闭'],
+.workbench-dialog button[aria-label='关闭'],
+.workbench-dialog button[aria-label='Close'] {
+  border-radius: 9999px;
+  outline: none;
+}
+
+.workbench-dialog button[aria-label='关闭']:focus-visible,
+.workbench-dialog button[aria-label='Close']:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 35%, transparent);
+}
+
+[data-slot='dialog-content'] > button[aria-label='关闭']:hover {
+  background-color: var(--tile);
+  color: var(--foreground);
+}
+
+/* Badges, Switches & Tooltips */
+[data-slot='badge'] {
+  border: 0;
+  border-radius: 9999px;
+}
+
+[data-slot='switch'][data-state='unchecked'] {
+  background-color: var(--tile-hover);
+}
+
+[data-slot='tooltip-content'] {
+  border-radius: 9999px;
+  background-color: var(--ink);
+  color: var(--paper);
+  box-shadow: var(--menu-shadow);
+}
+
+/* Workbench internal pages (Prompts, Assets, Create Controls) harmonized to LeiBox Paper & Ink */
+.prompt-card,
+.asset-card,
+.asset-folder-card {
+  border: 0;
+  border-radius: var(--panel-radius);
+  background-color: var(--card);
+  box-shadow: var(--panel-shadow);
+}
+
+.prompt-search,
+.asset-toolbar-search {
+  border-color: transparent;
+  border-radius: 9999px;
+  background-color: var(--tile);
+  padding-inline: 14px;
+}
+
+.prompt-search:focus-within,
+.asset-toolbar-search:focus-within {
+  background-color: var(--card);
+  border-color: color-mix(in srgb, var(--field-focus) 24%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--field-focus) 10%, transparent);
+}
+
+.asset-toolbar {
+  border-bottom-color: var(--site-line);
+}
+
+.asset-toolbar-button,
+.asset-toolbar-select,
+.asset-toolbar-icon {
+  border-color: transparent;
+  border-radius: 9999px;
+  background-color: var(--tile);
+}
+
+.asset-toolbar-button:hover,
+.asset-toolbar-icon:hover {
+  border-color: transparent;
+  background-color: var(--tile-hover);
+}
+
+.asset-toolbar-primary {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+/* Outer Shell Semantic Utility Classes */
+.ui-panel {
+  border: 0;
+  border-radius: var(--panel-radius);
+  background: var(--card);
+  box-shadow: var(--panel-shadow);
+}
+
+.ui-tile {
+  border: 0;
+  border-radius: var(--panel-radius);
+  background: var(--tile);
+}
+
+.ui-field {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--tile);
+  color: var(--foreground);
+  outline: none;
+  transition:
+    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) {
+  .ui-field:where(:hover:not(:disabled):not(:focus-visible):not(:focus-within)) {
+    background-color: var(--tile-hover);
+  }
+}
+
+.ui-field:is(:focus-visible, :focus-within, [data-popup-open], [aria-expanded='true']) {
+  background-color: var(--card);
+  border-color: color-mix(in srgb, var(--field-focus) 22%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--field-focus) 10%, transparent);
+}
+
+.ui-field:disabled {
+  background-color: var(--tile);
+  pointer-events: none;
+  opacity: 0.55;
+}
+
+.ui-password::-ms-reveal {
+  display: none;
+}
+
+[data-sonner-toaster] {
+  font-family: var(--ui-font);
+  --border-radius: 9999px;
+}
+
+[data-sonner-toaster][data-x-position='center'] {
+  display: flex;
+  justify-content: center;
+  width: min(460px, calc(100vw - 32px)) !important;
+}
+
+[data-sonner-toaster][data-sonner-theme] {
+  --normal-bg: var(--popover);
+  --normal-text: var(--popover-foreground);
+  --normal-border: transparent;
+}
+
+[data-sonner-toast][data-styled='true'],
+[data-sonner-toaster] > .workbench-message[data-sonner-toast] {
+  width: max-content !important;
+  max-width: 100%;
+  padding: 9px 16px !important;
+  gap: 8px !important;
+  font-size: 0.84375rem !important;
+  border: 0 !important;
+  border-radius: 9999px !important;
+  background: var(--popover) !important;
+  color: var(--popover-foreground) !important;
+  box-shadow: var(--menu-shadow) !important;
+}
+
+[data-sonner-toast][data-type='success'] [data-icon] {
+  color: var(--success);
+}
+
+[data-sonner-toast][data-type='error'] [data-icon] {
+  color: var(--destructive);
+}
+
+[data-sonner-toast][data-type='warning'] [data-icon] {
+  color: var(--warning);
+}
+
+[data-sonner-toast][data-type='info'] [data-icon] {
+  color: var(--primary);
+}
+
+.thin-scrollbar {
+  scrollbar-color: color-mix(in srgb, var(--foreground) 14%, transparent) transparent;
+  scrollbar-width: thin;
+}
+
+.thin-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--foreground) 14%, transparent);
+  border-radius: 9999px;
+}
+
+.thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='button'],
+  .ui-field {
+    transition: none;
+  }
+  [data-slot='button']:not(:disabled):active {
+    transform: none;
+  }
+}
