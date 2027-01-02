@@ -40,7 +40,9 @@ export function AnnouncementsPage() {
   const annQuery = useQuery({
     queryKey: ['admin-content-announcements', sessionKey],
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/announcements');
+      const raw = await adminRequest<unknown>('/admin/api/v1/announcements', {
+        query: { page: 1, page_size: 200 },
+      });
       return normalizePage<AnnouncementDTO>(raw, 1, 200).items;
     },
   });

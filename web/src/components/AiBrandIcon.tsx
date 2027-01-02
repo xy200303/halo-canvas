@@ -147,8 +147,6 @@ export function AiBrandIcon({
       style={{
         width: size,
         height: size,
-        background: entry.mono ? 'white' : undefined,
-        borderRadius: entry.mono ? 4 : undefined,
       }}
     />
   );

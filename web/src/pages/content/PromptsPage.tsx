@@ -74,8 +74,10 @@ export function PromptsPage() {
     queryKey: ['admin-content-prompts', sessionKey],
     enabled: activeTab === 'templates',
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/prompts');
-      return normalizePage<PromptTemplateDTO>(raw, 1, 500).items.map((it) => ({
+      const raw = await adminRequest<unknown>('/admin/api/v1/prompts', {
+        query: { page: 1, page_size: 200 },
+      });
+      return normalizePage<PromptTemplateDTO>(raw, 1, 200).items.map((it) => ({
         ...it,
         prompt_text: it.prompt_text ?? it.prompt ?? '',
         is_active: it.is_active ?? it.is_published ?? true,
@@ -87,7 +89,9 @@ export function PromptsPage() {
     queryKey: ['admin-content-prompt-sources', sessionKey],
     enabled: activeTab === 'sources',
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/prompt-sources');
+      const raw = await adminRequest<unknown>('/admin/api/v1/prompt-sources', {
+        query: { page: 1, page_size: 200 },
+      });
       return normalizePage<PromptSourceDTO>(raw, 1, 200).items.map((it) => ({
         ...it,
         source_type: it.source_type || 'github_json',

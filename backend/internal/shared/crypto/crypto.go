@@ -109,11 +109,13 @@ func (s *EntitlementSigner) VerifyEntitlement(token, expectedDevice string, now 
 
 // SessionClaims represents user or admin authentication tokens.
 type SessionClaims struct {
-	UserID   string `json:"uid"`
-	Phone    string `json:"phone,omitempty"`
-	Role     string `json:"role,omitempty"`
-	IssuedAt int64  `json:"iat"`
-	Exp      int64  `json:"exp"`
+	UserID       string `json:"uid"`
+	Phone        string `json:"phone,omitempty"`
+	Role         string `json:"role,omitempty"`
+	TokenVersion int    `json:"ver,omitempty"`
+	Scope        string `json:"scp,omitempty"`
+	IssuedAt     int64  `json:"iat"`
+	Exp          int64  `json:"exp"`
 }
 
 func SignHS256(secret string, claims SessionClaims) (string, error) {

@@ -230,6 +230,19 @@ func (s *Service) ListAuditLogs(ctx context.Context, action, targetType, keyword
 	return s.store.ListAuditLogs(ctx, strings.TrimSpace(action), strings.TrimSpace(targetType), strings.TrimSpace(keyword), 1000)
 }
 
+func (s *Service) ListAuditLogsPage(ctx context.Context, action, targetType, keyword string, page, pageSize int) ([]AuditLog, int64, error) {
+	if s.store == nil {
+		return []AuditLog{}, 0, nil
+	}
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	return s.store.ListAuditLogsPage(ctx, strings.TrimSpace(action), strings.TrimSpace(targetType), strings.TrimSpace(keyword), page, pageSize)
+}
+
 func (s *Service) seedBaselineReleases(ctx context.Context) {
 	if s.store == nil {
 		return
@@ -244,11 +257,14 @@ func (s *Service) seedBaselineReleases(ctx context.Context) {
 	_ = s.store.SaveRelease(ctx, AppRelease{
 		ID:           uuidv7.New(),
 		Platform:     "win32",
+		Channel:      "stable",
 		Version:      "0.1.0",
 		MinVersion:   "0.1.0",
 		DownloadURL:  "https://github.com/xy200303/halo-canvas/releases/download/v0.1.0/HaloCanvas-Setup-0.1.0-win-x64.exe",
+		SHA256:       "",
 		ReleaseNotes: "Initial official release v0.1.0 with fullscreen infinite canvas & MCP gateway",
 		IsMandatory:  false,
+		IsActive:     true,
 		PublishedAt:  time.Now(),
 	})
 }
@@ -261,6 +277,11 @@ func (s *Service) ListReleases(ctx context.Context) ([]AppRelease, error) {
 	if err != nil {
 		return nil, err
 	}
+	for i := range list {
+		if strings.TrimSpace(list[i].Channel) == "" {
+			list[i].Channel = "stable"
+		}
+	}
 	slices.SortFunc(list, func(a, b AppRelease) int {
 		return b.PublishedAt.Compare(a.PublishedAt)
 	})
@@ -272,29 +293,41 @@ func (s *Service) ListReleasesForPlatform(ctx context.Context, platform string) 
 	if err != nil {
 		return nil, err
 	}
-	plat := strings.ToLower(strings.TrimSpace(platform))
-	if plat == "" || len(rels) == 0 {
-		return rels, nil
-	}
-	matched := make([]AppRelease, 0, len(rels))
+	active := make([]AppRelease, 0, len(rels))
 	for _, r := range rels {
+		if r.IsActive {
+			active = append(active, r)
+		}
+	}
+	plat := strings.ToLower(strings.TrimSpace(platform))
+	if plat == "" {
+		return active, nil
+	}
+	matched := make([]AppRelease, 0, len(active))
+	for _, r := range active {
 		rp := strings.ToLower(strings.TrimSpace(r.Platform))
 		if rp == plat || rp == "all" || rp == "" {
 			matched = append(matched, r)
 		}
 	}
-	if len(matched) > 0 {
-		return matched, nil
-	}
-	return rels, nil
+	return matched, nil
 }
 
 func (s *Service) UpsertRelease(ctx context.Context, rel AppRelease) (AppRelease, error) {
 	rel.Platform = strings.TrimSpace(rel.Platform)
+	rel.Channel = strings.ToLower(strings.TrimSpace(rel.Channel))
+	if rel.Channel == "" {
+		rel.Channel = "stable"
+	}
 	rel.Version = strings.TrimSpace(rel.Version)
 	rel.MinVersion = strings.TrimSpace(rel.MinVersion)
 	rel.DownloadURL = strings.TrimSpace(rel.DownloadURL)
+	rel.SHA256 = strings.TrimSpace(rel.SHA256)
 	if rel.Platform == "" || rel.Version == "" || rel.DownloadURL == "" {
+		return AppRelease{}, errs.BadRequest()
+	}
+	parsedURL, pErr := url.Parse(rel.DownloadURL)
+	if pErr != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || strings.TrimSpace(parsedURL.Host) == "" {
 		return AppRelease{}, errs.BadRequest()
 	}
 	if rel.MinVersion == "" {

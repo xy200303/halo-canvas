@@ -100,19 +100,27 @@ func (c *Client) Del(keys ...string) error {
 	return c.rdb.Del(ctx, keys...).Err()
 }
 
-// IncrWindow atomically increments a rate-limit counter key and sets its PX window on count==1.
+var incrWindowScript = redis.NewScript(`
+local current = redis.call("INCR", KEYS[1])
+local window_ms = tonumber(ARGV[1])
+if window_ms and window_ms > 0 then
+	if current == 1 or redis.call("PTTL", KEYS[1]) < 0 then
+		redis.call("PEXPIRE", KEYS[1], window_ms)
+	end
+end
+return current
+`)
+
+// IncrWindow atomically increments a rate-limit counter key and sets/repairs its PX window in a single Lua script.
 func (c *Client) IncrWindow(key string, window time.Duration) (int64, error) {
 	if !c.Enabled() {
 		return 0, errors.New("redis not configured")
 	}
 	ctx, cancel := c.ctx()
 	defer cancel()
-	cnt, err := c.rdb.Incr(ctx, key).Result()
-	if err != nil {
-		return 0, err
+	ms := window.Milliseconds()
+	if window > 0 && ms <= 0 {
+		ms = 1
 	}
-	if cnt == 1 && window > 0 {
-		_ = c.rdb.PExpire(ctx, key, window).Err()
-	}
-	return cnt, nil
+	return incrWindowScript.Run(ctx, c.rdb, []string{key}, ms).Int64()
 }

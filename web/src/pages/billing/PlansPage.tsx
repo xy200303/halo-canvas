@@ -33,7 +33,9 @@ export interface PlanEntitlementsDTO {
 export interface MembershipPlanDTO {
   code: string;
   name: string;
+  name_i18n?: Record<string, string>;
   description?: string;
+  description_i18n?: Record<string, string>;
   tier_level: number;
   duration_unit: 'hour' | 'day' | 'lifetime';
   duration_value: number;
@@ -80,12 +82,14 @@ interface PlanFormState {
   model_discount_rate: string;
 }
 
+const BUILTIN_PLAN_CODES = new Set(['free', 'trial_26h', 'monthly', 'quarterly', 'yearly', 'lifetime']);
+
 function emptyPlanForm(): PlanFormState {
   return {
     code: '',
     name: '',
     description: '',
-    tier_level: '2',
+    tier_level: '20',
     duration_unit: 'day',
     duration_value: '30',
     is_purchasable: true,
@@ -146,7 +150,11 @@ export function PlansPage() {
   const sessionKey = useAdminStore((s) => s.sessionKey);
   const canWrite = useAdminStore((s) => s.hasPerm('billing:write'));
 
-  const [editing, setEditing] = useState<{ isNew: boolean; form: PlanFormState } | null>(null);
+  const [editing, setEditing] = useState<{
+    isNew: boolean;
+    form: PlanFormState;
+    original?: MembershipPlanDTO;
+  } | null>(null);
 
   const settingsQuery = useQuery({
     queryKey: ['admin-settings-brief', sessionKey],
@@ -157,7 +165,9 @@ export function PlansPage() {
   const plansQuery = useQuery({
     queryKey: ['admin-billing-plans', sessionKey],
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/plans');
+      const raw = await adminRequest<unknown>('/admin/api/v1/plans', {
+        query: { page: 1, page_size: 200 },
+      });
       return normalizePage<MembershipPlanDTO>(raw, 1, 200).items;
     },
   });
@@ -196,7 +206,7 @@ export function PlansPage() {
         cell: ({ row }) => (
           <div className="space-y-0.5">
             <div className="font-semibold text-foreground">{row.original.name}</div>
-            <Badge tone={row.original.tier_level >= 4 ? 'gold' : row.original.tier_level >= 2 ? 'blue' : 'default'}>
+            <Badge tone={row.original.tier_level >= 40 ? 'gold' : row.original.tier_level >= 20 ? 'blue' : 'default'}>
               Lv.{row.original.tier_level}
             </Badge>
           </div>
@@ -229,7 +239,7 @@ export function PlansPage() {
             <div className="space-y-0.5">
               <div className="font-semibold text-foreground">{formatYuan(p.price_yuan)}</div>
               {hasPromo && (
-                <div className="text-xs text-amber-600 dark:text-amber-400">
+                <div className="text-xs text-warning">
                   早鸟 {formatYuan(p.promo_price_yuan)} ({p.promo_sold ?? 0}/{p.promo_limit ?? 0})
                 </div>
               )}
@@ -330,12 +340,16 @@ export function PlansPage() {
                     id={`edit-plan-${item.code}`}
                     variant="link"
                     size="link"
-                    onClick={() => setEditing({ isNew: false, form: planToForm(item) })}
+                    onClick={() => setEditing({ isNew: false, form: planToForm(item), original: item })}
                   >
                     <Pencil />
                     {t('common.edit')}
                   </Button>
-                  <DeleteButton onDelete={() => deletePlan(item.code)} />
+                  <DeleteButton
+                    disabled={BUILTIN_PLAN_CODES.has(item.code)}
+                    hint={BUILTIN_PLAN_CODES.has(item.code) ? '系统内置套餐不可删除' : undefined}
+                    onDelete={() => deletePlan(item.code)}
+                  />
                 </>
               )}
             </div>
@@ -364,6 +378,10 @@ export function PlansPage() {
       code: f.code.trim(),
       name: f.name.trim(),
       description: f.description.trim(),
+      ...(!editing.isNew && editing.original?.name_i18n ? { name_i18n: editing.original.name_i18n } : {}),
+      ...(!editing.isNew && editing.original?.description_i18n
+        ? { description_i18n: editing.original.description_i18n }
+        : {}),
       tier_level: Number(f.tier_level) || 0,
       duration_unit: f.duration_unit,
       duration_value: f.duration_unit === 'lifetime' ? 0 : Number(f.duration_value) || 30,
@@ -405,6 +423,7 @@ export function PlansPage() {
         error={plansQuery.error instanceof Error ? plansQuery.error.message : null}
         onRefresh={() => void plansQuery.refetch()}
         exportFileName="halo_membership_plans"
+        canSelect={(row) => !BUILTIN_PLAN_CODES.has(row.code)}
         filters={[
           { name: 'keyword', label: '编码或名称', placeholder: '搜索套餐编码/名称…' },
           {
@@ -481,12 +500,12 @@ export function PlansPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Field id="plan-tier" label="会员等级 (Tier 1-5)">
+            <Field id="plan-tier" label="会员等级 (Tier 0-100)">
               <Input
                 id="plan-tier"
                 type="number"
                 min={0}
-                max={10}
+                max={100}
                 value={editing.form.tier_level}
                 onChange={(e) => setEditing({ ...editing, form: { ...editing.form, tier_level: e.target.value } })}
               />

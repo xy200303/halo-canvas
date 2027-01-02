@@ -57,8 +57,13 @@ func RewriteLLMRequestBody(protocol string, rawBody []byte, bodyMap map[string]a
 			}
 		default:
 			if _, hasComp := cloned["max_completion_tokens"]; hasComp {
-				if cur := asInt(cloned["max_completion_tokens"]); cur > clampedMaxTokens {
+				if cur := asInt(cloned["max_completion_tokens"]); cur <= 0 || cur > clampedMaxTokens {
 					cloned["max_completion_tokens"] = clampedMaxTokens
+				}
+				if _, hasMax := cloned["max_tokens"]; hasMax {
+					if cur := asInt(cloned["max_tokens"]); cur <= 0 || cur > clampedMaxTokens {
+						cloned["max_tokens"] = clampedMaxTokens
+					}
 				}
 			} else if cur := asInt(cloned["max_tokens"]); cur <= 0 || cur > clampedMaxTokens {
 				cloned["max_tokens"] = clampedMaxTokens

@@ -26,6 +26,7 @@ func Run(cfg config.Config) error {
 			return err
 		}
 		if err := database.SeedBaseline(ctx, dbStore, cfg); err != nil {
+			_ = dbStore.Close()
 			return err
 		}
 		slog.Info("postgresql goose baseline migrations and UUIDv7 accounts seeded")
@@ -33,6 +34,7 @@ func Run(cfg config.Config) error {
 
 	app, err := Wire(ctx, cfg, dbStore)
 	if err != nil {
+		_ = dbStore.Close()
 		return err
 	}
 	defer app.Close()
@@ -41,6 +43,7 @@ func Run(cfg config.Config) error {
 		Addr:              cfg.HTTPAddr,
 		Handler:           app.Engine,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	quit := make(chan os.Signal, 1)

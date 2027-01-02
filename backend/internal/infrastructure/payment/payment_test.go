@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ func TestWeChatPayV3NativeSignQueryRefundAndAESGCMWebhook(t *testing.T) {
 			_, _ = w.Write([]byte(`{"code_url":"weixin://wxpay/bizpayurl?pr=HALO2026"}`))
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v3/pay/transactions/out-trade-no/"):
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"trade_state":"SUCCESS","transaction_id":"420000202612140001"}`))
+			_, _ = w.Write([]byte(`{"appid":"wx1234567890","mchid":"1900000109","trade_state":"SUCCESS","transaction_id":"420000202612140001","amount":{"total":12900,"currency":"CNY"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v3/refund/domestic/refunds":
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"refund_id":"503000202612140001","status":"SUCCESS"}`))
@@ -103,7 +104,7 @@ func TestWeChatPayV3NativeSignQueryRefundAndAESGCMWebhook(t *testing.T) {
 	}
 
 	// Build encrypted & platform-signed WeChat Pay V3 webhook payload
-	plainJSON := []byte(`{"out_trade_no":"HC20261214001","transaction_id":"420000202612140001","trade_state":"SUCCESS"}`)
+	plainJSON := []byte(`{"appid":"wx1234567890","mchid":"1900000109","out_trade_no":"HC20261214001","transaction_id":"420000202612140001","trade_state":"SUCCESS","amount":{"total":12900,"currency":"CNY"}}`)
 	block, _ := aes.NewCipher([]byte(apiV3Key))
 	gcm, _ := cipher.NewGCM(block)
 	nonce := "123456789012"
@@ -119,7 +120,7 @@ func TestWeChatPayV3NativeSignQueryRefundAndAESGCMWebhook(t *testing.T) {
 		},
 	}
 	rawWebhook, _ := json.Marshal(bodyMap)
-	ts := "1797219600"
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	hdrNonce := "wxnonce2026"
 	signMsg := fmt.Sprintf("%s\n%s\n%s\n", ts, hdrNonce, string(rawWebhook))
 	digest := sha256.Sum256([]byte(signMsg))
@@ -131,8 +132,37 @@ func TestWeChatPayV3NativeSignQueryRefundAndAESGCMWebhook(t *testing.T) {
 	hdr.Set("Wechatpay-Signature", base64.StdEncoding.EncodeToString(sig))
 
 	ev, err := reg.VerifyWeChatWebhook(hdr, rawWebhook)
-	if err != nil || !ev.Paid || ev.OrderNo != "HC20261214001" {
+	if err != nil || !ev.Paid || ev.OrderNo != "HC20261214001" || !ev.AmountYuan.Equal(decimal.RequireFromString("129.00")) {
 		t.Fatalf("expected verified wechat webhook event, got %+v err=%v", ev, err)
+	}
+
+	// Stale timestamp (> 5 minutes) must fail closed
+	staleTS := strconv.FormatInt(time.Now().Add(-10*time.Minute).Unix(), 10)
+	staleMsg := fmt.Sprintf("%s\n%s\n%s\n", staleTS, hdrNonce, string(rawWebhook))
+	staleDigest := sha256.Sum256([]byte(staleMsg))
+	staleSig, _ := rsa.SignPKCS1v15(rand.Reader, platPriv, crypto.SHA256, staleDigest[:])
+	staleHdr := http.Header{}
+	staleHdr.Set("Wechatpay-Timestamp", staleTS)
+	staleHdr.Set("Wechatpay-Nonce", hdrNonce)
+	staleHdr.Set("Wechatpay-Signature", base64.StdEncoding.EncodeToString(staleSig))
+	if _, err := reg.VerifyWeChatWebhook(staleHdr, rawWebhook); err == nil {
+		t.Fatalf("expected stale wechat webhook timestamp to be rejected")
+	}
+
+	// Missing PlatformPublicKeyPEM must fail closed on Configured() and VerifyWeChatWebhook()
+	regNoPub := NewRegistry(config.WeChatPayConfig{
+		AppID:         "wx1234567890",
+		MchID:         "1900000109",
+		SerialNo:      "SERIAL2026",
+		PrivateKeyPEM: mchPrivPEM,
+		APIv3Key:      apiV3Key,
+		NotifyURL:     "https://api.halocanvas.com/api/v1/webhooks/payment/wechat",
+	}, config.AlipayConfig{})
+	if regNoPub.WeChatDirectConfigured() {
+		t.Fatalf("expected WeChatDirectConfigured=false when PlatformPublicKeyPEM is missing")
+	}
+	if _, err := regNoPub.VerifyWeChatWebhook(hdr, rawWebhook); err == nil {
+		t.Fatalf("expected VerifyWeChatWebhook to fail closed when PlatformPublicKeyPEM is missing")
 	}
 }
 
@@ -146,7 +176,7 @@ func TestAlipayPrecreateQueryRefundAndRSA2Webhook(t *testing.T) {
 		case "alipay.trade.precreate":
 			_, _ = w.Write([]byte(`{"alipay_trade_precreate_response":{"code":"10000","msg":"Success","qr_code":"https://qr.alipay.com/bax09876"}}`))
 		case "alipay.trade.query":
-			_, _ = w.Write([]byte(`{"alipay_trade_query_response":{"code":"10000","trade_status":"TRADE_SUCCESS","trade_no":"202612142200140001"}}`))
+			_, _ = w.Write([]byte(`{"alipay_trade_query_response":{"code":"10000","trade_status":"TRADE_SUCCESS","trade_no":"202612142200140001","total_amount":"29.00"}}`))
 		case "alipay.trade.refund":
 			_, _ = w.Write([]byte(`{"alipay_trade_refund_response":{"code":"10000","trade_no":"202612142200140001","fund_change":"Y"}}`))
 		default:
@@ -177,13 +207,17 @@ func TestAlipayPrecreateQueryRefundAndRSA2Webhook(t *testing.T) {
 
 	// Sign Alipay webhook form with platform private key
 	vals := url.Values{}
+	vals.Set("app_id", "2021000123456789")
 	vals.Set("out_trade_no", "HC20261214002")
 	vals.Set("trade_no", "202612142200140001")
+	vals.Set("total_amount", "29.00")
 	vals.Set("trade_status", "TRADE_SUCCESS")
 	vals.Set("sign_type", "RSA2")
 	content := buildAlipaySignContent(map[string]string{
+		"app_id":       "2021000123456789",
 		"out_trade_no": "HC20261214002",
 		"trade_no":     "202612142200140001",
+		"total_amount": "29.00",
 		"trade_status": "TRADE_SUCCESS",
 	})
 	digest := sha256.Sum256([]byte(content))
@@ -191,8 +225,28 @@ func TestAlipayPrecreateQueryRefundAndRSA2Webhook(t *testing.T) {
 	vals.Set("sign", base64.StdEncoding.EncodeToString(sig))
 
 	ev, err := reg.VerifyAlipayWebhook(vals)
-	if err != nil || !ev.Paid || ev.OrderNo != "HC20261214002" {
+	if err != nil || !ev.Paid || ev.OrderNo != "HC20261214002" || !ev.AmountYuan.Equal(decimal.RequireFromString("29.00")) {
 		t.Fatalf("expected verified alipay webhook, got %+v err=%v", ev, err)
+	}
+
+	// Empty app_id must be rejected when AppID is configured
+	noAppVals := url.Values{}
+	noAppVals.Set("out_trade_no", "HC20261214002")
+	noAppVals.Set("trade_no", "202612142200140001")
+	noAppVals.Set("total_amount", "29.00")
+	noAppVals.Set("trade_status", "TRADE_SUCCESS")
+	noAppVals.Set("sign_type", "RSA2")
+	noAppContent := buildAlipaySignContent(map[string]string{
+		"out_trade_no": "HC20261214002",
+		"trade_no":     "202612142200140001",
+		"total_amount": "29.00",
+		"trade_status": "TRADE_SUCCESS",
+	})
+	noAppDigest := sha256.Sum256([]byte(noAppContent))
+	noAppSig, _ := rsa.SignPKCS1v15(rand.Reader, aliPlatPriv, crypto.SHA256, noAppDigest[:])
+	noAppVals.Set("sign", base64.StdEncoding.EncodeToString(noAppSig))
+	if _, err := reg.VerifyAlipayWebhook(noAppVals); err == nil {
+		t.Fatalf("expected empty app_id in Alipay webhook to be rejected")
 	}
 }
 
@@ -241,7 +295,7 @@ func TestZPayMapiOrderQueryRefundAndMD5Webhook(t *testing.T) {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
-			_, _ = w.Write([]byte(`{"code":1,"status":1,"trade_no":"ZP202612140099","out_trade_no":"HC20261214088"}`))
+			_, _ = w.Write([]byte(`{"code":1,"status":1,"money":"49.00","trade_no":"ZP202612140099","out_trade_no":"HC20261214088"}`))
 
 		case r.Method == http.MethodPost && r.URL.Path == "/api.php" && r.URL.Query().Get("act") == "refund":
 			_, _ = w.Write([]byte(`{"code":1,"msg":"退款成功","trade_no":"ZP202612140099"}`))

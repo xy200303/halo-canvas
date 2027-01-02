@@ -1,6 +1,9 @@
 package dto
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 type PromptFeedResponse struct {
 	Items      any      `json:"items"`
@@ -35,16 +38,22 @@ type UpsertPromptSourceRequest struct {
 }
 
 type ReviewModerationRequest struct {
-	Decision string `json:"decision"`
+	Decision   string `json:"decision"`
+	ReviewNote string `json:"review_note"`
+	Note       string `json:"note"`
 }
 
 type UpsertAnnouncementRequest struct {
-	ID          string            `json:"id"`
-	Title       string            `json:"title"`
-	TitleI18n   map[string]string `json:"title_i18n"`
-	Content     string            `json:"content"`
-	ContentI18n map[string]string `json:"content_i18n"`
-	IsActive    *bool             `json:"is_active"`
+	ID           string            `json:"id"`
+	Title        string            `json:"title"`
+	TitleI18n    map[string]string `json:"title_i18n"`
+	Content      string            `json:"content"`
+	ContentI18n  map[string]string `json:"content_i18n"`
+	Level        string            `json:"level"`
+	TargetClient string            `json:"target_client"`
+	IsActive     *bool             `json:"is_active"`
+	StartsAt     *time.Time        `json:"starts_at"`
+	EndsAt       *time.Time        `json:"ends_at"`
 }
 
 type PublishCommunityCanvasRequest struct {

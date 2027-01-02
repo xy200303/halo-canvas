@@ -30,7 +30,7 @@ func (h *Handler) SyncProject(c *gin.Context) {
 		return
 	}
 	var req dto.SyncProjectRequest
-	if err := bind.JSON(c, &req); err != nil {
+	if err := bind.JSONWithLimit(c, &req, 27<<20); err != nil {
 		response.Fail(c, err)
 		return
 	}

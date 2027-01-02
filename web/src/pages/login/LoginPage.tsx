@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Globe, LoaderCircle, Moon, QrCode, RefreshCw, Sun } from 'lucide-react';
 import { motion } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { AdminApiError, adminRequest } from '@/api/client';
 import { PaletteMenu } from '@/components/common/PaletteMenu';
 import { Button } from '@/components/ui/button';
-import { signedInTarget } from '@/router/search';
+import { signedInNavigateOptions } from '@/router/search';
 import {
   type AdminLoginResultDTO,
   type AdminProfileDTO,
@@ -21,7 +21,7 @@ interface PublicAuthConfigDTO {
   register_enabled: boolean;
   sms_login_enabled: boolean;
   wechat_login_enabled: boolean;
-  wechat_web_configured: boolean;
+  wechat_web_configured?: boolean;
 }
 
 interface WeChatQrDTO {
@@ -68,7 +68,10 @@ export function LoginPage() {
     wechat_web_configured: false,
   });
 
-  const redirectTarget = signedInTarget(search.redirect, '/dashboard');
+  const redirectNav = useMemo(
+    () => signedInNavigateOptions(search.redirect, '/dashboard'),
+    [search.redirect],
+  );
 
   useEffect(() => {
     void adminRequest<PublicAuthConfigDTO>('/api/v1/auth/public-config', {
@@ -84,7 +87,11 @@ export function LoginPage() {
     return () => window.clearTimeout(timer);
   }, [smsCooldown]);
 
-  const showWeChatView = authConfig.wechat_login_enabled && wechatScanMode;
+  const wechatAvailable =
+    authConfig.wechat_web_configured !== undefined
+      ? Boolean(authConfig.wechat_web_configured)
+      : Boolean(authConfig.wechat_login_enabled);
+  const showWeChatView = wechatAvailable && wechatScanMode;
 
   const loadWeChatQr = useCallback(async () => {
     setQrLoading(true);
@@ -124,7 +131,7 @@ export function LoginPage() {
               });
               setSession(st.result.login.access_token, profile);
               toast.success(t('auth.loginSuccess', { name: profile.name }));
-              void navigate({ to: redirectTarget, replace: true });
+              void navigate({ ...redirectNav, replace: true });
             } catch (err) {
               toast.error(err instanceof Error ? err.message : t('auth.roleBlocked'));
               setWechatScanMode(false);
@@ -139,13 +146,13 @@ export function LoginPage() {
         .catch(() => undefined);
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [navigate, qrData?.state, qrExpired, redirectTarget, setSession, showWeChatView, t]);
+  }, [navigate, qrData?.state, qrExpired, redirectNav, setSession, showWeChatView, t]);
 
   useEffect(() => {
     if (token) {
-      void navigate({ to: redirectTarget, replace: true });
+      void navigate({ ...redirectNav, replace: true });
     }
-  }, [navigate, redirectTarget, token]);
+  }, [navigate, redirectNav, token]);
 
   if (token) {
     return null;
@@ -218,7 +225,7 @@ export function LoginPage() {
         });
         setSession(res.access_token, profile);
         toast.success(t('auth.loginSuccess', { name: profile.name }));
-        void navigate({ to: redirectTarget, replace: true });
+        void navigate({ ...redirectNav, replace: true });
       } else {
         const password = String(data.get('password') ?? '');
         const res = await adminRequest<AdminLoginResultDTO>('/admin/api/v1/auth/login', {
@@ -228,7 +235,7 @@ export function LoginPage() {
         });
         setSession(res.access_token, res.admin);
         toast.success(t('auth.loginSuccess', { name: res.admin.name }));
-        void navigate({ to: redirectTarget, replace: true });
+        void navigate({ ...redirectNav, replace: true });
       }
     } catch (err) {
       if (
@@ -252,15 +259,20 @@ export function LoginPage() {
         <section className="grid justify-items-center gap-4 text-center">
           <h1 className="m-0 text-2xl font-semibold">{t('auth.wechatTitle')}</h1>
           <span className="text-sm text-muted-foreground">{t('auth.wechatSub')}</span>
-          <div className="grid size-56 place-items-center rounded-2xl border border-solid border-border bg-white p-3">
+          <div className="grid size-56 place-items-center rounded-2xl border border-solid border-border bg-muted p-3 text-muted-foreground">
             {qrLoading ? (
               <LoaderCircle className="size-6 text-primary motion-safe:animate-spin" />
             ) : qrData?.qr_text && !qrExpired ? (
-              <QRCodeSVG value={qrData.qr_text} size={196} marginSize={2} />
+              <QRCodeSVG value={qrData.qr_text} size={184} marginSize={2} className="rounded-lg bg-white p-1" />
             ) : qrData?.authorize_url && !qrExpired ? (
-              <QRCodeSVG value={qrData.authorize_url} size={196} marginSize={2} />
+              <iframe
+                title={t('auth.wechatTitle')}
+                src={qrData.authorize_url}
+                scrolling="no"
+                className="size-[184px] overflow-hidden rounded-lg border-0 bg-white"
+              />
             ) : (
-              <span className="px-3 text-xs text-slate-500">
+              <span className="px-3 text-xs text-muted-foreground">
                 {qrExpired ? t('auth.qrExpired') : t('auth.qrUnavailable')}
               </span>
             )}
@@ -349,7 +361,7 @@ export function LoginPage() {
         </Button>
       </form>
 
-      {authConfig.wechat_login_enabled && (
+      {wechatAvailable && (
         <Button
           variant="outline"
           className="mt-3 h-11 w-full rounded-xl text-sm pointer-fine:h-10.5 pointer-fine:min-h-10.5"

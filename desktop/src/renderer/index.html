@@ -3,17 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:* https:; worker-src 'self' blob:; frame-src 'self' blob: data: https:; object-src 'none'; base-uri 'self'"
+    />
     <meta name="description" content="哈喽画布 HaloCanvas · AI 多媒体无限画布商业工作站" />
     <link rel="icon" href="/logo.svg" />
     <title>哈喽画布 · HaloCanvas</title>
-    <script>
-      try {
-        var s = JSON.parse(localStorage.getItem('infinite-canvas:theme_store') || '{}');
-        var t = s.state && s.state.theme === 'light' ? 'light' : 'dark';
-        document.documentElement.classList.toggle('dark', t === 'dark');
-        document.documentElement.style.colorScheme = t;
-      } catch (e) {}
-    </script>
   </head>
   <body class="bg-background text-foreground antialiased">
     <div id="root"></div>

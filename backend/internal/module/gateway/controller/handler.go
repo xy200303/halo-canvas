@@ -56,7 +56,39 @@ func parseCallTimeParam(raw string) (*time.Time, bool) {
 	return nil, false
 }
 
-// ListMyUsageLogs 仅返回当前登录账号本人的模型调用记录（支持起止时间、模型名、调用状态与扣费状态筛选）。
+func toUserUsageLogView(it gatewayservice.ModelCallRecord) dto.UserUsageLogView {
+	return dto.UserUsageLogView{
+		ID:               it.ID,
+		UserID:           it.UserID,
+		HoldID:           it.HoldID,
+		IdempotencyKey:   it.IdempotencyKey,
+		MediaType:        it.MediaType,
+		ModelKey:         it.ModelKey,
+		CallMode:         it.CallMode,
+		Protocol:         it.Protocol,
+		UpstreamTaskID:   it.UpstreamTaskID,
+		PromptPreview:    it.PromptPreview,
+		MediaURL:         it.MediaURL,
+		PromptTokens:     it.PromptTokens,
+		CompletionTokens: it.CompletionTokens,
+		CachedTokens:     it.CachedTokens,
+		CharCount:        it.CharCount,
+		UsageUnits:       it.UsageUnits,
+		LatencyMs:        it.LatencyMs,
+		DiscountRate:     it.DiscountRate,
+		PricingMode:      it.PricingMode,
+		ReservedYuan:     it.ReservedYuan,
+		SettledYuan:      it.SettledYuan,
+		Status:           it.Status,
+		BillingState:     it.BillingState,
+		ErrorCode:        it.ErrorCode,
+		ErrorMessage:     gatewayservice.RedactUpstreamSecrets(it.ErrorMessage),
+		CreatedAt:        it.CreatedAt,
+		FinishedAt:       it.FinishedAt,
+	}
+}
+
+// ListMyUsageLogs 仅返回当前登录账号本人的脱敏模型调用记录（直接按 user_id 查询 model_calls，剥离采购成本、毛利与上游渠道信息）。
 func (h *Handler) ListMyUsageLogs(c *gin.Context) {
 	actor, ok := middleware.Actor(c)
 	if !ok || actor.UserID == "" {
@@ -69,7 +101,7 @@ func (h *Handler) ListMyUsageLogs(c *gin.Context) {
 		response.Fail(c, errs.BadRequest())
 		return
 	}
-	list, err := h.svc.ListCallsAdmin(c.Request.Context(), "", "")
+	list, err := h.svc.ListUserCalls(c.Request.Context(), actor.UserID, 2000)
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -78,7 +110,7 @@ func (h *Handler) ListMyUsageLogs(c *gin.Context) {
 	statusFilter := strings.ToLower(strings.TrimSpace(c.Query("status")))
 	chargeFilter := strings.ToLower(strings.TrimSpace(c.Query("charge")))
 
-	filtered := make([]gatewayservice.ModelCallRecord, 0)
+	filtered := make([]dto.UserUsageLogView, 0, len(list))
 	for _, it := range list {
 		if it.UserID != actor.UserID {
 			continue
@@ -112,7 +144,7 @@ func (h *Handler) ListMyUsageLogs(c *gin.Context) {
 		if chargeFilter == "free" && it.SettledYuan.IsPositive() {
 			continue
 		}
-		filtered = append(filtered, it)
+		filtered = append(filtered, toUserUsageLogView(it))
 	}
 	paginateSlice(c, filtered)
 }
@@ -256,7 +288,10 @@ func (h *Handler) AdminUpsertModel(c *gin.Context) {
 
 func (h *Handler) AdminDeleteModel(c *gin.Context) {
 	actor, _ := middleware.Actor(c)
-	mk := c.Param("modelKey")
+	mk := strings.TrimSpace(strings.TrimPrefix(c.Param("modelKey"), "/"))
+	if mk == "" {
+		mk = strings.TrimSpace(c.Query("model_key"))
+	}
 	if err := h.svc.DeleteModel(c.Request.Context(), actor.UserID, mk); err != nil {
 		response.Fail(c, err)
 		return

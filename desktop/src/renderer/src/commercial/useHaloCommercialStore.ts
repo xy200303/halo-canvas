@@ -164,6 +164,7 @@ export interface HaloInvoiceItem {
   email: string;
   status: 'pending' | 'issued' | string;
   pdf_file_id: string;
+  download_url?: string;
   pdf_url?: string;
   pdf_download_url?: string;
   email_sent?: boolean;
@@ -224,7 +225,7 @@ interface HaloCommercialStore {
   }) => Promise<void>;
   fetchQuote: (targetPlanCode: string) => Promise<void>;
   purchase: (
-    orderType: 'subscription' | 'subscription_upgrade' | 'credit_pack',
+    orderType: 'subscription' | 'subscription_upgrade' | 'upgrade' | 'credit_pack',
     targetCode: string,
     subjectLabel?: string,
   ) => Promise<HaloCheckoutOrder>;
@@ -473,10 +474,11 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
 
   purchase: async (orderType, targetCode, subjectLabel) => {
     const preferredChannel = get().paymentChannels[0] || 'alipay_qr';
+    const normalizedOrderType = orderType === 'subscription_upgrade' ? 'upgrade' : orderType;
     const ord = await haloLocalApi<HaloCheckoutOrder>('/api/cloud/v1/billing/orders', {
       method: 'POST',
       body: {
-        order_type: orderType,
+        order_type: normalizedOrderType,
         target_code: targetCode,
         pay_channel: preferredChannel,
         tos_version: 'v1.0',
@@ -562,13 +564,19 @@ export const useHaloCommercialStore = create<HaloCommercialStore>((set, get) => 
       haloLocalApi<HaloCheckoutOrder[]>('/api/cloud/v1/billing/orders').catch(() => []),
       haloLocalApi<HaloInvoiceItem[]>('/api/cloud/v1/billing/invoices').catch(() => []),
     ]);
-    const invoices = (Array.isArray(rawInvoices) ? rawInvoices : []).map((inv) => ({
-      ...inv,
-      pdf_download_url:
-        typeof inv.pdf_file_id === 'string' && inv.pdf_file_id.startsWith('/api/')
-          ? `${cloudBase}${inv.pdf_file_id}`
-          : inv.pdf_url || '',
-    }));
+    const invoices = (Array.isArray(rawInvoices) ? rawInvoices : []).map((inv) => {
+      const rawUrl =
+        inv.download_url ||
+        inv.pdf_url ||
+        (typeof inv.pdf_file_id === 'string' && inv.pdf_file_id.startsWith('/api/')
+          ? inv.pdf_file_id
+          : '');
+      const pdfDownloadUrl = rawUrl.startsWith('/') ? `${cloudBase}${rawUrl}` : rawUrl;
+      return {
+        ...inv,
+        pdf_download_url: pdfDownloadUrl,
+      };
+    });
     set({
       orders: Array.isArray(orders) ? orders : [],
       invoices,

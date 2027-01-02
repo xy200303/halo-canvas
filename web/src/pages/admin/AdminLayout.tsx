@@ -66,9 +66,10 @@ export default function AdminLayout() {
 
   useEffect(() => {
     if (!token) {
+      const target = pathname + (location.searchStr || '');
       void navigate({
         to: '/login',
-        search: pathname === '/' ? {} : { redirect: pathname },
+        search: pathname === '/' ? {} : { redirect: target },
         replace: true,
       });
       return;

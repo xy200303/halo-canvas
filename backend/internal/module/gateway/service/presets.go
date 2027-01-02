@@ -89,8 +89,10 @@ func NativeScriptID(protocol, mediaType string) string {
 		return "openai-image"
 	case "video":
 		return "openai-video"
-	case "tts", "music":
+	case "tts":
 		return "openai-audio"
+	case "music":
+		return "openai-chat-audio"
 	case "asr":
 		return ""
 	default:

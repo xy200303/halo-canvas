@@ -883,6 +883,43 @@ func (s *Store) ListCalls(ctx context.Context, status, modality string, limit in
 	return out, nil
 }
 
+func (s *Store) ListCallsByUser(ctx context.Context, userID string, limit int) ([]gatewayservice.ModelCallRecord, error) {
+	uid := strings.TrimSpace(userID)
+	if uid == "" {
+		return []gatewayservice.ModelCallRecord{}, nil
+	}
+	if limit <= 0 {
+		limit = 500
+	}
+	if s.pgEnabled() {
+		if !uuidv7.IsValid(uid) {
+			return []gatewayservice.ModelCallRecord{}, nil
+		}
+		var rows []callRow
+		if err := s.db.DB.WithContext(ctx).Where("user_id = ?", uid).Order("created_at DESC").Limit(limit).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		out := make([]gatewayservice.ModelCallRecord, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, r.toDomain())
+		}
+		return out, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]gatewayservice.ModelCallRecord, 0, 32)
+	for _, c := range s.calls {
+		if c.UserID == uid {
+			out = append(out, c)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (s *Store) DeleteCall(ctx context.Context, id string) error {
 	if s.pgEnabled() {
 		res := s.db.DB.WithContext(ctx).Where("id = ?", id).Delete(&callRow{})

@@ -19,6 +19,9 @@ import { useAdminStore } from '@/stores/useAdminStore';
 export interface CreditPackDTO {
   code: string;
   name: string;
+  name_i18n?: Record<string, string>;
+  description?: string;
+  description_i18n?: Record<string, string>;
   amount_yuan: string;
   bonus_yuan?: string;
   price_yuan: string;
@@ -42,7 +45,11 @@ export function PacksPage() {
   const { t } = useTranslation();
   const sessionKey = useAdminStore((s) => s.sessionKey);
   const canWrite = useAdminStore((s) => s.hasPerm('billing:write'));
-  const [editing, setEditing] = useState<{ isNew: boolean; form: PackFormState } | null>(null);
+  const [editing, setEditing] = useState<{
+    isNew: boolean;
+    form: PackFormState;
+    original?: CreditPackDTO;
+  } | null>(null);
 
   const settingsQuery = useQuery({
     queryKey: ['admin-settings-brief', sessionKey],
@@ -53,7 +60,9 @@ export function PacksPage() {
   const packsQuery = useQuery({
     queryKey: ['admin-billing-packs', sessionKey],
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/credit-packs');
+      const raw = await adminRequest<unknown>('/admin/api/v1/credit-packs', {
+        query: { page: 1, page_size: 200 },
+      });
       return normalizePage<CreditPackDTO>(raw, 1, 200).items;
     },
   });
@@ -98,7 +107,7 @@ export function PacksPage() {
           const totalIn = toDecimal(row.original.amount_yuan).add(toDecimal(row.original.bonus_yuan));
           return (
             <div className="space-y-0.5">
-              <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+              <div className="font-semibold text-success">
                 {formatYuan(totalIn)}
               </div>
               <div className="text-xs text-muted-foreground">
@@ -174,6 +183,7 @@ export function PacksPage() {
                     onClick={() =>
                       setEditing({
                         isNew: false,
+                        original: item,
                         form: {
                           code: item.code,
                           name: item.name,
@@ -279,6 +289,15 @@ export function PacksPage() {
               return;
             }
             saveMutation.mutate({
+              ...(!editing.isNew && editing.original?.description !== undefined
+                ? { description: editing.original.description }
+                : {}),
+              ...(!editing.isNew && editing.original?.name_i18n
+                ? { name_i18n: editing.original.name_i18n }
+                : {}),
+              ...(!editing.isNew && editing.original?.description_i18n
+                ? { description_i18n: editing.original.description_i18n }
+                : {}),
               code: f.code.trim(),
               name: f.name.trim(),
               amount_yuan: toDecimal(f.amount_yuan).toFixed(2),

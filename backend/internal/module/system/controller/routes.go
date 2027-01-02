@@ -19,7 +19,7 @@ func (h *Handler) RegisterAdmin(adm *gin.RouterGroup) {
 	adm.POST("/releases", h.access.Require("content:write"), h.UpsertRelease)
 	adm.DELETE("/releases/:id", h.access.Require("content:write"), h.DeleteRelease)
 
-	adm.GET("/dicts/options", h.access.AuthSession(), h.GetDictOptions)
+	adm.GET("/dicts/options", h.access.RequireAdminConsole(), h.GetDictOptions)
 	adm.GET("/dicts", h.access.Require("system:read"), h.ListDictTypes)
 	adm.POST("/dicts", h.access.Require("system:write"), h.UpsertDictType)
 	adm.DELETE("/dicts/:code", h.access.Require("system:write"), h.DeleteDictType)

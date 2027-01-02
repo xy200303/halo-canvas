@@ -45,6 +45,24 @@ interface Props {
 
 const CUSTOM_PRESET_ID = '__custom__';
 
+function extractUrlOrigin(raw?: string): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    return `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}`;
+  } catch {
+    return null;
+  }
+}
+
+function sameUrlOrigin(a?: string, b?: string): boolean {
+  const oa = extractUrlOrigin(a);
+  const ob = extractUrlOrigin(b);
+  if (oa && ob) return oa === ob;
+  return (a || '').trim().replace(/\/+$/, '').toLowerCase() === (b || '').trim().replace(/\/+$/, '').toLowerCase();
+}
+
 function parseMappingText(raw: string): Record<string, string> {
   const trimmed = raw.trim();
   if (!trimmed) return {};
@@ -172,10 +190,7 @@ export function ModelIntegrationModal({
   const [pickedIds, setPickedIds] = useState<string[]>([]);
 
   const codesSet = useMemo(() => new Set(codes), [codes]);
-  const changedHost =
-    Boolean(current) &&
-    (baseUrl || '').trim().replace(/\/+$/, '').toLowerCase() !==
-      (current?.base_url || '').trim().replace(/\/+$/, '').toLowerCase();
+  const changedHost = Boolean(current) && !sameUrlOrigin(baseUrl, current?.base_url);
   const canConnect = Boolean((baseUrl || '').trim()) && (Boolean((apiKey || '').trim()) || (Boolean(current) && !changedHost));
   const discoverSupported = canDiscoverProtocol(protocol);
 

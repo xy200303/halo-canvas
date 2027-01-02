@@ -81,15 +81,25 @@ func parseMultipartParts(contentType string, rawBody []byte) ([]multipartPartCop
 	return parts, fields, nil
 }
 
-func rebuildMultipartWithUpstreamModel(parts []multipartPartCopy, upstreamModelID string) ([]byte, string, error) {
+func rebuildMultipartWithUpstreamModel(parts []multipartPartCopy, upstreamModelID string, overrides ...map[string]string) ([]byte, string, error) {
+	var extra map[string]string
+	if len(overrides) > 0 {
+		extra = overrides[0]
+	}
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	replacedModel := false
+	replacedExtra := make(map[string]bool, len(extra))
 	for _, pt := range parts {
 		val := pt.data
-		if pt.fileName == "" && (pt.fieldName == "model" || pt.fieldName == "model_name") {
-			val = []byte(upstreamModelID)
-			replacedModel = true
+		if pt.fileName == "" {
+			if pt.fieldName == "model" || pt.fieldName == "model_name" {
+				val = []byte(upstreamModelID)
+				replacedModel = true
+			} else if ov, ok := extra[pt.fieldName]; ok {
+				val = []byte(ov)
+				replacedExtra[pt.fieldName] = true
+			}
 		}
 		pw, err := mw.CreatePart(pt.header)
 		if err != nil {
@@ -102,8 +112,35 @@ func rebuildMultipartWithUpstreamModel(parts []multipartPartCopy, upstreamModelI
 	if !replacedModel {
 		_ = mw.WriteField("model", upstreamModelID)
 	}
+	for k, v := range extra {
+		if !replacedExtra[k] {
+			_ = mw.WriteField(k, v)
+		}
+	}
 	_ = mw.Close()
 	return buf.Bytes(), mw.FormDataContentType(), nil
+}
+
+func (h *Handler) guardPreparedHold(c *gin.Context, prep *gatewayservice.PreparedCall, finalized *bool) {
+	if r := recover(); r != nil {
+		if !*finalized {
+			_ = h.svc.FinishSyncCall(c.Request.Context(), gatewayservice.SyncCallCompletion{
+				Prepared:     prep,
+				Failed:       true,
+				ErrorCode:    "INTERNAL_PANIC",
+				ErrorMessage: "gateway handler recovered from panic",
+			})
+		}
+		panic(r)
+	}
+	if !*finalized {
+		_ = h.svc.FinishSyncCall(c.Request.Context(), gatewayservice.SyncCallCompletion{
+			Prepared:     prep,
+			Failed:       true,
+			ErrorCode:    "HANDLER_ABORTED",
+			ErrorMessage: "gateway handler exited before finalizing hold",
+		})
+	}
 }
 
 func (h *Handler) HandleGeminiPost(c *gin.Context) {
@@ -166,7 +203,10 @@ func (h *Handler) handleJSONSync(c *gin.Context, wireProtocol, pathSuffix string
 		response.Fail(c, err)
 		return
 	}
+	callFinalized := false
+	defer h.guardPreparedHold(c, prep, &callFinalized)
 	if len(prep.Routes) == 0 {
+		callFinalized = true
 		h.writeUnconfiguredChannel(c, wireProtocol, prep, meta.lastUserPrompt)
 		return
 	}
@@ -233,6 +273,7 @@ func (h *Handler) handleJSONSync(c *gin.Context, wireProtocol, pathSuffix string
 				errCode = "UPSTREAM_PAYLOAD_BLOCKED"
 			}
 		}
+		callFinalized = true
 		_ = h.svc.FinishSyncCall(c.Request.Context(), gatewayservice.SyncCallCompletion{
 			Prepared:         prep,
 			UsedRoute:        &rtCopy,
@@ -252,6 +293,7 @@ func (h *Handler) handleJSONSync(c *gin.Context, wireProtocol, pathSuffix string
 		return
 	}
 
+	callFinalized = true
 	h.writeUpstreamFailureAndRelease(c, wireProtocol, prep, meta.lastUserPrompt, attempts, lastStatus, lastCT, lastBody)
 }
 
@@ -316,7 +358,10 @@ func (h *Handler) handleImages(c *gin.Context, upstreamSuffix string) {
 		response.Fail(c, err)
 		return
 	}
+	callFinalized := false
+	defer h.guardPreparedHold(c, prep, &callFinalized)
 	if len(prep.Routes) == 0 {
+		callFinalized = true
 		h.writeUnconfiguredChannel(c, "openai_images", prep, prompt)
 		return
 	}
@@ -333,16 +378,19 @@ func (h *Handler) handleImages(c *gin.Context, upstreamSuffix string) {
 		fwdCT := "application/json"
 		if isMultipart {
 			var mErr error
-			fwdBody, fwdCT, mErr = rebuildMultipartWithUpstreamModel(parts, rt.UpstreamModelID)
+			fwdBody, fwdCT, mErr = rebuildMultipartWithUpstreamModel(parts, rt.UpstreamModelID, map[string]string{
+				"n": strconv.Itoa(imageCount),
+			})
 			if mErr != nil {
 				continue
 			}
 		} else {
-			cloned := make(map[string]any, len(bodyMap)+1)
+			cloned := make(map[string]any, len(bodyMap)+2)
 			for k, v := range bodyMap {
 				cloned[k] = v
 			}
 			cloned["model"] = rt.UpstreamModelID
+			cloned["n"] = imageCount
 			fwdBody, _ = json.Marshal(cloned)
 		}
 
@@ -384,6 +432,7 @@ func (h *Handler) handleImages(c *gin.Context, upstreamSuffix string) {
 		attempts = append(attempts, succeededAttempt(rt, lat))
 
 		rtCopy := rt
+		callFinalized = true
 		_ = h.svc.FinishSyncCall(c.Request.Context(), gatewayservice.SyncCallCompletion{
 			Prepared:      prep,
 			UsedRoute:     &rtCopy,
@@ -402,6 +451,7 @@ func (h *Handler) handleImages(c *gin.Context, upstreamSuffix string) {
 		return
 	}
 
+	callFinalized = true
 	h.writeUpstreamFailureAndRelease(c, "openai_images", prep, prompt, attempts, lastStatus, lastCT, lastBody)
 }
 
@@ -436,7 +486,10 @@ func (h *Handler) handleAudioSpeech(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
+	callFinalized := false
+	defer h.guardPreparedHold(c, prep, &callFinalized)
 	if len(prep.Routes) == 0 {
+		callFinalized = true
 		h.writeUnconfiguredChannel(c, "openai_speech", prep, inputText)
 		return
 	}
@@ -481,6 +534,7 @@ func (h *Handler) handleAudioSpeech(c *gin.Context) {
 		h.svc.RecordRouteOutcome(rt.ChannelID, true, lat)
 		attempts = append(attempts, succeededAttempt(rt, lat))
 		rtCopy := rt
+		callFinalized = true
 		_ = h.svc.FinishSyncCall(c.Request.Context(), gatewayservice.SyncCallCompletion{
 			Prepared:      prep,
 			UsedRoute:     &rtCopy,
@@ -499,6 +553,7 @@ func (h *Handler) handleAudioSpeech(c *gin.Context) {
 		return
 	}
 
+	callFinalized = true
 	h.writeUpstreamFailureAndRelease(c, "openai_speech", prep, inputText, attempts, lastStatus, lastCT, lastBody)
 }
 
@@ -529,7 +584,10 @@ func (h *Handler) handleAudioTranscriptions(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
+	callFinalized := false
+	defer h.guardPreparedHold(c, prep, &callFinalized)
 	if len(prep.Routes) == 0 {
+		callFinalized = true
 		h.writeUnconfiguredChannel(c, "openai_transcriptions", prep, "audio_transcription")
 		return
 	}
@@ -571,6 +629,7 @@ func (h *Handler) handleAudioTranscriptions(c *gin.Context) {
 		h.svc.RecordRouteOutcome(rt.ChannelID, true, lat)
 		attempts = append(attempts, succeededAttempt(rt, lat))
 		rtCopy := rt
+		callFinalized = true
 		_ = h.svc.FinishSyncCall(c.Request.Context(), gatewayservice.SyncCallCompletion{
 			Prepared:      prep,
 			UsedRoute:     &rtCopy,
@@ -588,6 +647,7 @@ func (h *Handler) handleAudioTranscriptions(c *gin.Context) {
 		return
 	}
 
+	callFinalized = true
 	h.writeUpstreamFailureAndRelease(c, "openai_transcriptions", prep, "audio_transcription", attempts, lastStatus, lastCT, lastBody)
 }
 
@@ -662,19 +722,20 @@ func (h *Handler) writeUpstreamFailureAndRelease(
 	lastCT string,
 	lastBody []byte,
 ) {
+	redactedBody := gatewayservice.RedactUpstreamSecrets(string(lastBody))
 	_ = h.svc.FinishSyncCall(c.Request.Context(), gatewayservice.SyncCallCompletion{
 		Prepared:      prep,
 		Attempts:      attempts,
 		PromptPreview: prompt,
 		Failed:        true,
 		ErrorCode:     "UPSTREAM_ERROR",
-		ErrorMessage:  string(lastBody),
+		ErrorMessage:  redactedBody,
 	})
 	if lastStatus >= 400 && len(lastBody) > 0 {
 		if strings.TrimSpace(lastCT) == "" {
 			lastCT = "application/json; charset=utf-8"
 		}
-		c.Data(lastStatus, lastCT, lastBody)
+		c.Data(lastStatus, lastCT, []byte(redactedBody))
 		return
 	}
 	writeNativeProtocolError(c, protocol, http.StatusBadGateway, "upstream_failed", "上游模型服务请求失败，已自动释放预冻结算力")
@@ -689,7 +750,7 @@ func failedAttempt(rt gatewayservice.RouteCandidate, lat int, errMsg string) gat
 		Weight:      rt.Weight,
 		Status:      "failed",
 		LatencyMs:   lat,
-		Error:       errMsg,
+		Error:       gatewayservice.RedactUpstreamSecrets(errMsg),
 	}
 }
 
@@ -764,6 +825,15 @@ func countMultimodalImages(v any) int {
 			return 1
 		}
 		if _, ok := val["inlineData"]; ok {
+			return 1
+		}
+		if _, ok := val["inline_data"]; ok {
+			return 1
+		}
+		if _, ok := val["file_data"]; ok {
+			return 1
+		}
+		if _, ok := val["fileData"]; ok {
 			return 1
 		}
 		if t, _ := val["type"].(string); t == "image" || t == "input_image" {

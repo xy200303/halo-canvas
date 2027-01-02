@@ -36,11 +36,14 @@ type DictItem struct {
 type AppRelease struct {
 	ID           string    `json:"id"`
 	Platform     string    `json:"platform"`
+	Channel      string    `json:"channel"`
 	Version      string    `json:"version"`
 	MinVersion   string    `json:"min_version"`
 	DownloadURL  string    `json:"download_url"`
+	SHA256       string    `json:"sha256"`
 	ReleaseNotes string    `json:"release_notes"`
 	IsMandatory  bool      `json:"is_mandatory"`
+	IsActive     bool      `json:"is_active"`
 	PublishedAt  time.Time `json:"published_at"`
 }
 
@@ -105,6 +108,7 @@ type Store interface {
 
 	InsertAuditLog(ctx context.Context, entry AuditLog) error
 	ListAuditLogs(ctx context.Context, action, targetType, keyword string, limit int) ([]AuditLog, error)
+	ListAuditLogsPage(ctx context.Context, action, targetType, keyword string, page, pageSize int) ([]AuditLog, int64, error)
 }
 
 // PluginFetcher 抽象远程插件市场索引拉取与规范化，由 system/client 实现注入。

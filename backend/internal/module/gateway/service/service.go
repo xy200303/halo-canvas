@@ -337,7 +337,9 @@ func (s *Service) decorateModel(item ModelCatalogItem, providers []ProviderAccou
 	} else {
 		cp.Protocol = cp.ProviderCode
 	}
-	cp.ScriptID = NativeScriptID(cp.Protocol, cp.MediaType)
+	if strings.TrimSpace(cp.ScriptID) == "" {
+		cp.ScriptID = NativeScriptID(cp.Protocol, cp.MediaType)
+	}
 	return cp
 }
 
@@ -434,11 +436,111 @@ func (s *Service) GetModel(ctx context.Context, modelKey string) (*ModelCatalogI
 	return s.store.GetModel(ctx, strings.TrimSpace(modelKey))
 }
 
+func isZeroCapabilities(c ModelCapabilities) bool {
+	return len(c.Resolutions) == 0 &&
+		len(c.DurationsSec) == 0 &&
+		!c.FirstLastFrame &&
+		c.MaxRefImages == 0 &&
+		len(c.TextCapabilities) == 0
+}
+
 func (s *Service) UpsertModel(ctx context.Context, operatorID string, item ModelCatalogItem) (*ModelCatalogItem, error) {
 	item.ModelKey = strings.TrimSpace(item.ModelKey)
 	if item.ModelKey == "" {
 		return nil, errs.BadRequest()
 	}
+	item.DisplayName = strings.TrimSpace(item.DisplayName)
+	item.ScriptID = strings.TrimSpace(item.ScriptID)
+
+	existing, hasExisting := s.store.GetModel(ctx, item.ModelKey)
+	if hasExisting && existing != nil {
+		item.ID = existing.ID
+		if item.MediaType == "" {
+			item.MediaType = existing.MediaType
+		}
+		if item.DisplayName == "" {
+			item.DisplayName = existing.DisplayName
+		}
+		if len(item.DisplayNameI18n) == 0 && len(existing.DisplayNameI18n) > 0 {
+			clonedI18n := make(map[string]string, len(existing.DisplayNameI18n))
+			for k, v := range existing.DisplayNameI18n {
+				clonedI18n[k] = v
+			}
+			item.DisplayNameI18n = clonedI18n
+		}
+		if item.DisplayName != "" {
+			if item.DisplayNameI18n == nil {
+				item.DisplayNameI18n = map[string]string{"zh-CN": item.DisplayName}
+			} else if item.DisplayName != existing.DisplayName || strings.TrimSpace(item.DisplayNameI18n["zh-CN"]) == "" {
+				item.DisplayNameI18n["zh-CN"] = item.DisplayName
+			}
+		}
+		if item.AllowedPlanCodes == nil && len(existing.AllowedPlanCodes) > 0 {
+			item.AllowedPlanCodes = slices.Clone(existing.AllowedPlanCodes)
+		}
+		if item.CustomMultiplier == nil && existing.CustomMultiplier != nil {
+			v := *existing.CustomMultiplier
+			item.CustomMultiplier = &v
+		}
+		if item.ScriptID == "" && strings.TrimSpace(existing.ScriptID) != "" {
+			item.ScriptID = strings.TrimSpace(existing.ScriptID)
+		}
+		if isZeroCapabilities(item.Capabilities) && !isZeroCapabilities(existing.Capabilities) {
+			item.Capabilities = existing.Capabilities
+		} else {
+			if item.Capabilities.Resolutions == nil && len(existing.Capabilities.Resolutions) > 0 {
+				item.Capabilities.Resolutions = slices.Clone(existing.Capabilities.Resolutions)
+			}
+			if item.Capabilities.DurationsSec == nil && len(existing.Capabilities.DurationsSec) > 0 {
+				item.Capabilities.DurationsSec = slices.Clone(existing.Capabilities.DurationsSec)
+			}
+			if item.Capabilities.TextCapabilities == nil && len(existing.Capabilities.TextCapabilities) > 0 {
+				item.Capabilities.TextCapabilities = slices.Clone(existing.Capabilities.TextCapabilities)
+			}
+		}
+		if item.SortOrder == 0 {
+			item.SortOrder = existing.SortOrder
+		}
+		if item.ProviderCode == "" {
+			item.ProviderCode = existing.ProviderCode
+		}
+		if item.ContextWindowTokens <= 0 && item.PricingRule.ContextWindowTokens <= 0 && existing.ContextWindowTokens > 0 {
+			item.ContextWindowTokens = existing.ContextWindowTokens
+		}
+		if item.MaxOutputTokensCap <= 0 && item.PricingRule.MaxOutputCap <= 0 && existing.MaxOutputTokensCap > 0 {
+			item.MaxOutputTokensCap = existing.MaxOutputTokensCap
+		}
+		if item.ReasoningEffort == "" && existing.ReasoningEffort != "" {
+			item.ReasoningEffort = existing.ReasoningEffort
+		}
+		if item.RPMLimit <= 0 && existing.RPMLimit > 0 {
+			item.RPMLimit = existing.RPMLimit
+		}
+		if item.IndependentPricing {
+			item.PriceSyncSource = "manual_locked"
+		} else if item.PriceSyncSource == "" {
+			item.PriceSyncSource = existing.PriceSyncSource
+		}
+	} else {
+		if item.ID == "" {
+			item.ID = uuidv7.New()
+		}
+		if item.PriceSyncSource == "" {
+			if item.IndependentPricing {
+				item.PriceSyncSource = "manual_locked"
+			} else {
+				item.PriceSyncSource = "manual"
+			}
+		}
+		if item.DisplayName != "" {
+			if item.DisplayNameI18n == nil {
+				item.DisplayNameI18n = map[string]string{"zh-CN": item.DisplayName}
+			} else if strings.TrimSpace(item.DisplayNameI18n["zh-CN"]) == "" {
+				item.DisplayNameI18n["zh-CN"] = item.DisplayName
+			}
+		}
+	}
+
 	item.MediaType = NormalizeModality(item.MediaType)
 	if item.MediaType == "text" || item.PricingRule.Mode == "token" {
 		if item.ContextWindowTokens > 0 {
@@ -479,38 +581,6 @@ func (s *Service) UpsertModel(ctx context.Context, operatorID string, item Model
 	item.PricingRule = normRule
 	now := s.now()
 	item.PriceUpdatedAt = &now
-
-	if existing, ok := s.store.GetModel(ctx, item.ModelKey); ok {
-		item.ID = existing.ID
-		if item.IndependentPricing {
-			item.PriceSyncSource = "manual_locked"
-		} else if item.PriceSyncSource == "" {
-			item.PriceSyncSource = existing.PriceSyncSource
-		}
-		if item.SortOrder == 0 {
-			item.SortOrder = existing.SortOrder
-		}
-		if item.ProviderCode == "" {
-			item.ProviderCode = existing.ProviderCode
-		}
-		if len(item.DisplayNameI18n) == 0 {
-			item.DisplayNameI18n = existing.DisplayNameI18n
-		}
-	} else {
-		if item.ID == "" {
-			item.ID = uuidv7.New()
-		}
-		if item.PriceSyncSource == "" {
-			if item.IndependentPricing {
-				item.PriceSyncSource = "manual_locked"
-			} else {
-				item.PriceSyncSource = "manual"
-			}
-		}
-		if len(item.DisplayNameI18n) == 0 && item.DisplayName != "" {
-			item.DisplayNameI18n = map[string]string{"zh-CN": item.DisplayName}
-		}
-	}
 
 	if err := s.store.SaveModel(ctx, item); err != nil {
 		return nil, err
@@ -783,7 +853,7 @@ func (s *Service) ProbeProvider(ctx context.Context, id string) (*ProviderProbeR
 		Reachable:   out.Reachable,
 		StatusCode:  out.StatusCode,
 		LatencyMs:   out.LatencyMs,
-		StatusText:  out.StatusText,
+		StatusText:  RedactUpstreamSecrets(out.StatusText),
 	}, nil
 }
 
@@ -847,7 +917,7 @@ func (s *Service) DiscoverProviderModels(ctx context.Context, in ProviderDiscove
 	}
 	models, status, latency, dErr := provider.DiscoverUpstreamModels(ctx, baseURL, apiKey, proto)
 	if dErr != nil {
-		return nil, errs.New(errs.CodeUpstreamDiscoveryFailed, 502, map[string]string{"reason": dErr.Error()})
+		return nil, errs.New(errs.CodeUpstreamDiscoveryFailed, 502, map[string]string{"reason": RedactUpstreamSecrets(dErr.Error())})
 	}
 	items := make([]DiscoveredModelItem, 0, len(models))
 	for _, m := range models {
@@ -910,7 +980,7 @@ func (s *Service) ProbeProviderConnection(ctx context.Context, in ProviderDiscov
 		Reachable:   out.Reachable,
 		StatusCode:  out.StatusCode,
 		LatencyMs:   out.LatencyMs,
-		StatusText:  out.StatusText,
+		StatusText:  RedactUpstreamSecrets(out.StatusText),
 	}, nil
 }
 
@@ -1095,24 +1165,41 @@ func (s *Service) ListPublicBenchmarks(modality string) []PublicModelBenchmark {
 	return out
 }
 
-func (s *Service) findBenchmark(modelKey string) (PublicModelBenchmark, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+func benchmarkMatchesSource(bmSource, requestedSource string) bool {
+	req := strings.ToLower(strings.TrimSpace(requestedSource))
+	src := strings.ToLower(strings.TrimSpace(bmSource))
+	switch req {
+	case "", "hybrid", "all":
+		return true
+	case "models_dev", "models.dev":
+		return src == "models.dev" || src == "models_dev"
+	case "litellm":
+		return src == "litellm"
+	case "custom_newapi", "newapi":
+		return src == "custom_newapi" || src == "newapi"
+	case "builtin_cn_catalog", "builtin":
+		return src == "builtin_cn_catalog"
+	default:
+		return src == req
+	}
+}
+
+func findBenchmarkInMap(bmMap map[string]PublicModelBenchmark, modelKey string) (PublicModelBenchmark, bool) {
 	norm := strings.ToLower(strings.TrimSpace(modelKey))
-	if norm == "" {
+	if norm == "" || len(bmMap) == 0 {
 		return PublicModelBenchmark{}, false
 	}
-	if b, ok := s.benchmarks[norm]; ok {
+	if b, ok := bmMap[norm]; ok {
 		return b, true
 	}
 	short := norm
 	if idx := strings.LastIndex(norm, "/"); idx >= 0 && idx+1 < len(norm) {
 		short = norm[idx+1:]
-		if b, ok := s.benchmarks[short]; ok {
+		if b, ok := bmMap[short]; ok {
 			return b, true
 		}
 	}
-	for _, b := range s.benchmarks {
+	for _, b := range bmMap {
 		for _, al := range b.Aliases {
 			alLow := strings.ToLower(strings.TrimSpace(al))
 			if alLow == norm || alLow == short {
@@ -1121,6 +1208,29 @@ func (s *Service) findBenchmark(modelKey string) (PublicModelBenchmark, bool) {
 		}
 	}
 	return PublicModelBenchmark{}, false
+}
+
+func (s *Service) snapshotScopedBenchmarks(remote []PublicModelBenchmark, requestedSource string) map[string]PublicModelBenchmark {
+	s.mu.RLock()
+	scoped := make(map[string]PublicModelBenchmark, len(s.benchmarks)+len(remote))
+	for k, b := range s.benchmarks {
+		if benchmarkMatchesSource(b.Source, requestedSource) {
+			scoped[k] = b
+		}
+	}
+	s.mu.RUnlock()
+	for _, b := range remote {
+		if b.ModelKey != "" && benchmarkMatchesSource(b.Source, requestedSource) {
+			scoped[strings.ToLower(b.ModelKey)] = b
+		}
+	}
+	return scoped
+}
+
+func (s *Service) findBenchmark(modelKey string) (PublicModelBenchmark, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return findBenchmarkInMap(s.benchmarks, modelKey)
 }
 
 func (s *Service) UpdatePricingSyncConfig(ctx context.Context, operatorID string, in PricingSyncConfig, recalculateFollowing bool) (PricingSyncConfig, int, error) {
@@ -1177,13 +1287,21 @@ func (s *Service) UpdatePricingSyncConfig(ctx context.Context, operatorID string
 	return in, updated, nil
 }
 
-func (s *Service) refreshRemoteBenchmarks(ctx context.Context, pCfg PricingSyncConfig) int {
+func (s *Service) fetchRemoteBenchmarks(ctx context.Context, pCfg PricingSyncConfig) []PublicModelBenchmark {
 	if s.quotes == nil {
-		return 0
+		return nil
 	}
 	remote, err := s.quotes.FetchBenchmarks(ctx, pCfg.PriceSource, pCfg.CustomPricingURL, pCfg.UsdToCnyRate)
 	if err != nil || len(remote) == 0 {
-		return 0
+		return nil
+	}
+	return remote
+}
+
+func (s *Service) refreshRemoteBenchmarks(ctx context.Context, pCfg PricingSyncConfig) ([]PublicModelBenchmark, int) {
+	remote := s.fetchRemoteBenchmarks(ctx, pCfg)
+	if len(remote) == 0 {
+		return nil, 0
 	}
 	s.mu.Lock()
 	for _, b := range remote {
@@ -1192,7 +1310,7 @@ func (s *Service) refreshRemoteBenchmarks(ctx context.Context, pCfg PricingSyncC
 		}
 	}
 	s.mu.Unlock()
-	return len(remote)
+	return remote, len(remote)
 }
 
 func (s *Service) PreviewPublicPriceSync(ctx context.Context, refreshRemote bool) (*PricingSyncPreview, error) {
@@ -1210,18 +1328,19 @@ func (s *Service) PreviewPublicPriceSyncWithOverride(ctx context.Context, overri
 	if override.UsdToCnyRate.IsPositive() {
 		pCfg.UsdToCnyRate = override.UsdToCnyRate
 	}
-	remoteCount := 0
-	if override.RefreshRemote || strings.TrimSpace(override.PriceSource) != "" || override.UsdToCnyRate.IsPositive() {
-		remoteCount = s.refreshRemoteBenchmarks(ctx, pCfg)
+	var remote []PublicModelBenchmark
+	if override.RefreshRemote || strings.TrimSpace(override.PriceSource) != "" || strings.TrimSpace(override.CustomPricingURL) != "" || override.UsdToCnyRate.IsPositive() {
+		// 预览操作严禁原地覆写 s.benchmarks 全局缓存，仅在本次预览局部快照中合并计算！
+		remote = s.fetchRemoteBenchmarks(ctx, pCfg)
 	}
+	remoteCount := len(remote)
+	scopedBM := s.snapshotScopedBenchmarks(remote, pCfg.PriceSource)
+	totalBM := len(scopedBM)
+
 	models, err := s.store.ListModels(ctx)
 	if err != nil {
 		return nil, err
 	}
-
-	s.mu.RLock()
-	totalBM := len(s.benchmarks)
-	s.mu.RUnlock()
 
 	filterMod := strings.TrimSpace(override.Modality)
 	if filterMod != "" && filterMod != "all" {
@@ -1240,7 +1359,7 @@ func (s *Service) PreviewPublicPriceSyncWithOverride(ctx context.Context, overri
 		if filterMod != "" && NormalizeModality(m.MediaType) != filterMod {
 			continue
 		}
-		b, found := s.findBenchmark(m.ModelKey)
+		b, found := findBenchmarkInMap(scopedBM, m.ModelKey)
 		if !found {
 			unmatched++
 			skippedKeys = append(skippedKeys, m.ModelKey)
@@ -1320,9 +1439,15 @@ func (s *Service) ApplyPublicPriceSyncWithOverride(ctx context.Context, operator
 		pCfg.UsdToCnyRate = override.UsdToCnyRate
 		cfgChanged = true
 	}
-	if cfgChanged || override.RefreshRemote {
-		_ = s.refreshRemoteBenchmarks(ctx, pCfg)
+	var remote []PublicModelBenchmark
+	remoteCount := 0
+	srcLow := strings.ToLower(strings.TrimSpace(pCfg.PriceSource))
+	if cfgChanged || override.RefreshRemote || srcLow == "custom_newapi" || srcLow == "newapi" {
+		remote, remoteCount = s.refreshRemoteBenchmarks(ctx, pCfg)
 	}
+	scopedBM := s.snapshotScopedBenchmarks(remote, pCfg.PriceSource)
+	totalBM := len(scopedBM)
+
 	models, err := s.store.ListModels(ctx)
 	if err != nil {
 		return nil, err
@@ -1333,13 +1458,23 @@ func (s *Service) ApplyPublicPriceSyncWithOverride(ctx context.Context, operator
 		selected[strings.TrimSpace(k)] = true
 	}
 
+	filterMod := strings.TrimSpace(override.Modality)
+	if filterMod != "" && filterMod != "all" {
+		filterMod = NormalizeModality(filterMod)
+	} else {
+		filterMod = ""
+	}
+
 	now := s.now()
 	updated := 0
 	for _, m := range models {
 		if !allowAll && !selected[m.ModelKey] {
 			continue
 		}
-		b, found := s.findBenchmark(m.ModelKey)
+		if filterMod != "" && NormalizeModality(m.MediaType) != filterMod {
+			continue
+		}
+		b, found := findBenchmarkInMap(scopedBM, m.ModelKey)
 		if !found {
 			continue
 		}
@@ -1355,10 +1490,6 @@ func (s *Service) ApplyPublicPriceSyncWithOverride(ctx context.Context, operator
 		}
 	}
 
-	s.mu.RLock()
-	totalBM := len(s.benchmarks)
-	s.mu.RUnlock()
-
 	pCfg.LastSyncedAt = &now
 	pCfg.LastSyncedCount = updated
 	pCfg.LastSyncMessage = fmt.Sprintf("已同步 %d 个模型报价（锁价模型仅更新成本）", updated)
@@ -1368,11 +1499,12 @@ func (s *Service) ApplyPublicPriceSyncWithOverride(ctx context.Context, operator
 		"updated_models": updated,
 	})
 	return &PricingSyncResult{
-		UpdatedModels:   updated,
-		TotalBenchmarks: totalBM,
-		SourceUsed:      pCfg.PriceSource,
-		SyncedAt:        now,
-		Message:         pCfg.LastSyncMessage,
+		UpdatedModels:    updated,
+		RemoteBenchmarks: remoteCount,
+		TotalBenchmarks:  totalBM,
+		SourceUsed:       pCfg.PriceSource,
+		SyncedAt:         now,
+		Message:          pCfg.LastSyncMessage,
 	}, nil
 }
 

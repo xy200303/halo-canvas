@@ -456,7 +456,8 @@ function PhoneForm({
   const [code, setCode] = useState('');
   const [cooldown, setCooldown] = useState(0);
   const [busy, setBusy] = useState(false);
-  const valid = /^1[3-9]\d{9}$/.test(phone);
+  const cleanPhone = phone.trim();
+  const valid = /^(1\d{10}|\+[1-9]\d{6,14})$/.test(cleanPhone);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -472,7 +473,7 @@ function PhoneForm({
         const sent = await adminRequest<{ cooldown_seconds: number }>('/api/v1/me/phone/code', {
           method: 'POST',
           token,
-          body: { phone, password },
+          body: { phone: cleanPhone, password },
         });
         setCooldown(sent.cooldown_seconds || 60);
         setPassword('');
@@ -481,7 +482,7 @@ function PhoneForm({
         await adminRequest('/api/v1/me/phone', {
           method: 'PUT',
           token,
-          body: { phone, code },
+          body: { phone: cleanPhone, code },
         });
         if (useAdminStore.getState().token !== token) return;
         void toast.success(t('personalCenter.changed'));
@@ -525,8 +526,9 @@ function PhoneForm({
         <Input
           id="personal-new-phone"
           type="tel"
+          inputMode="tel"
           autoComplete="tel"
-          maxLength={11}
+          maxLength={16}
           disabled={busy}
           value={phone}
           onChange={(event) => {

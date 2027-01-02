@@ -273,11 +273,13 @@ type InvoiceRequest struct {
 	UserID      string          `json:"user_id"`
 	UserPhone   string          `json:"user_phone,omitempty"`
 	OrderNo     string          `json:"order_no"`
+	InvoiceNo   string          `json:"invoice_no"`
 	TitleType   string          `json:"title_type"`
 	TitleName   string          `json:"title_name"`
 	TaxNo       string          `json:"tax_no"`
 	AmountYuan  decimal.Decimal `json:"amount_yuan"`
 	Email       string          `json:"email"`
+	Remark      string          `json:"remark"`
 	Status      string          `json:"status"`
 	PDFFileID   string          `json:"pdf_file_id"`
 	DownloadURL string          `json:"download_url,omitempty"`
@@ -297,6 +299,7 @@ type RedeemCode struct {
 	MaxUses    int             `json:"max_uses"`
 	UsedCount  int             `json:"used_count"`
 	IsActive   bool            `json:"is_active"`
+	ExpiresAt  *time.Time      `json:"expires_at,omitempty"`
 	CreatedAt  time.Time       `json:"created_at"`
 }
 
@@ -332,6 +335,7 @@ type Store interface {
 
 	ListDevices(ctx context.Context, userID string) ([]DeviceRecord, error)
 	SaveDevice(ctx context.Context, dev DeviceRecord) error
+	BindDeviceWithLimit(ctx context.Context, dev DeviceRecord, maxDevices int, now time.Time) ([]DeviceRecord, error)
 	RebindDevice(ctx context.Context, userID, oldFP string, newDev DeviceRecord, maxRebinds int, now time.Time) error
 
 	CreateOrder(ctx context.Context, ord Order, reservePromoPlanCode string) error

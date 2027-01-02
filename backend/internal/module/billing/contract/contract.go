@@ -39,11 +39,13 @@ type PreChargeInput struct {
 }
 
 type HoldReceipt struct {
-	HoldID           string          `json:"hold_id"`
-	UserID           string          `json:"user_id"`
-	ReservedYuan     decimal.Decimal `json:"reserved_yuan"`
-	ClampedMaxTokens int             `json:"clamped_max_tokens"`
-	IsFree           bool            `json:"is_free"`
+	HoldID            string          `json:"hold_id"`
+	UserID            string          `json:"user_id"`
+	ReservedYuan      decimal.Decimal `json:"reserved_yuan"`
+	ClampedMaxTokens  int             `json:"clamped_max_tokens"`
+	IsFree            bool            `json:"is_free"`
+	State             string          `json:"state,omitempty"`
+	AlreadyDispatched bool            `json:"already_dispatched,omitempty"`
 }
 
 // Dispatch 标识一次实际模型上游请求，同一预冻结单仅允许原用户与模型领取一次发送权。

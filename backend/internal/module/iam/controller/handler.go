@@ -20,13 +20,14 @@ import (
 )
 
 type Handler struct {
-	svc        *service.Service
-	access     *middleware.Access
-	settings   systemcontract.SettingsReader
-	audit      systemcontract.AuditRecorder
-	smsLimiter *ratelimit.Limiter
-	storageReg *storage.Registry
-	paymentReg *payment.Registry
+	svc         *service.Service
+	access      *middleware.Access
+	settings    systemcontract.SettingsReader
+	audit       systemcontract.AuditRecorder
+	smsLimiter  *ratelimit.Limiter
+	authLimiter *ratelimit.Limiter
+	storageReg  *storage.Registry
+	paymentReg  *payment.Registry
 }
 
 func NewHandler(
@@ -39,14 +40,36 @@ func NewHandler(
 	paymentReg *payment.Registry,
 ) *Handler {
 	return &Handler{
-		svc:        svc,
-		access:     access,
-		settings:   settings,
-		audit:      audit,
-		smsLimiter: smsLimiter,
-		storageReg: storageReg,
-		paymentReg: paymentReg,
+		svc:         svc,
+		access:      access,
+		settings:    settings,
+		audit:       audit,
+		smsLimiter:  smsLimiter,
+		authLimiter: ratelimit.New(20, time.Minute),
+		storageReg:  storageReg,
+		paymentReg:  paymentReg,
 	}
+}
+
+func (h *Handler) AttachAuthLimiter(lim *ratelimit.Limiter) {
+	if h != nil && lim != nil {
+		h.authLimiter = lim
+	}
+}
+
+func (h *Handler) allowAuthAttempt(c *gin.Context, scope, account string) bool {
+	if h == nil || h.authLimiter == nil {
+		return true
+	}
+	now := time.Now()
+	if !h.authLimiter.Allow("auth_ip:"+scope+":"+c.ClientIP(), now) {
+		return false
+	}
+	cleanAcct := strings.ToLower(strings.TrimSpace(account))
+	if cleanAcct != "" && !h.authLimiter.Allow("auth_acct:"+scope+":"+cleanAcct, now) {
+		return false
+	}
+	return true
 }
 
 func paginateSlice[T any](c *gin.Context, all []T) {
@@ -143,6 +166,10 @@ func (h *Handler) LoginByPassword(c *gin.Context) {
 	if phone == "" {
 		phone = strings.TrimSpace(req.Username)
 	}
+	if !h.allowAuthAttempt(c, "login", phone) {
+		response.Fail(c, errs.New(errs.CodeRateLimited, http.StatusTooManyRequests, nil))
+		return
+	}
 	res, err := h.svc.LoginByPassword(c.Request.Context(), phone, req.Password, response.Locale(c))
 	if err != nil {
 		response.Fail(c, err)
@@ -155,6 +182,10 @@ func (h *Handler) Register(c *gin.Context) {
 	var req dto.RegisterRequest
 	if err := bind.JSON(c, &req); err != nil {
 		response.Fail(c, err)
+		return
+	}
+	if !h.allowAuthAttempt(c, "register", req.Phone) {
+		response.Fail(c, errs.New(errs.CodeRateLimited, http.StatusTooManyRequests, nil))
 		return
 	}
 	loc := req.Locale
@@ -198,6 +229,10 @@ func (h *Handler) LoginBySMS(c *gin.Context) {
 	var req dto.SMSLoginRequest
 	if err := bind.JSON(c, &req); err != nil {
 		response.Fail(c, err)
+		return
+	}
+	if !h.allowAuthAttempt(c, "login_sms", req.Phone) {
+		response.Fail(c, errs.New(errs.CodeRateLimited, http.StatusTooManyRequests, nil))
 		return
 	}
 	res, err := h.svc.LoginBySMS(c.Request.Context(), req.Phone, req.Code, response.Locale(c))
@@ -262,6 +297,10 @@ func (h *Handler) WeChatBind(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
+	if !h.allowAuthAttempt(c, "wechat_bind", req.Phone) {
+		response.Fail(c, errs.New(errs.CodeRateLimited, http.StatusTooManyRequests, nil))
+		return
+	}
 	loc := req.Locale
 	if loc == "" {
 		loc = response.Locale(c)
@@ -282,6 +321,19 @@ func (h *Handler) WeChatBind(c *gin.Context) {
 }
 
 // ---------------- Authenticated Client Self Profile ----------------
+
+func (h *Handler) Logout(c *gin.Context) {
+	actor, ok := middleware.Actor(c)
+	if !ok || actor.UserID == "" {
+		response.Fail(c, errs.Unauthorized())
+		return
+	}
+	if err := h.svc.LogoutSession(c.Request.Context(), actor.UserID); err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, gin.H{"logged_out": true})
+}
 
 func (h *Handler) GetMyProfile(c *gin.Context) {
 	actor, ok := middleware.Actor(c)
@@ -423,6 +475,10 @@ func (h *Handler) AdminLogin(c *gin.Context) {
 	if phone == "" {
 		phone = strings.TrimSpace(req.Account)
 	}
+	if !h.allowAuthAttempt(c, "admin_login", phone) {
+		response.Fail(c, errs.New(errs.CodeRateLimited, http.StatusTooManyRequests, nil))
+		return
+	}
 	res, err := h.svc.AdminLogin(c.Request.Context(), phone, req.Password)
 	if err != nil {
 		response.Fail(c, err)
@@ -432,6 +488,15 @@ func (h *Handler) AdminLogin(c *gin.Context) {
 }
 
 func (h *Handler) AdminLogout(c *gin.Context) {
+	actor, ok := middleware.Actor(c)
+	if !ok || actor.UserID == "" {
+		response.Fail(c, errs.Unauthorized())
+		return
+	}
+	if err := h.svc.LogoutSession(c.Request.Context(), actor.UserID); err != nil {
+		response.Fail(c, err)
+		return
+	}
 	response.OK(c, gin.H{"logged_out": true})
 }
 
@@ -549,12 +614,15 @@ func (h *Handler) AdminDeleteUser(c *gin.Context) {
 func (h *Handler) AdminResetUserPassword(c *gin.Context) {
 	actor, _ := middleware.Actor(c)
 	var req dto.ResetPasswordRequest
-	_ = bind.JSON(c, &req)
-	newPwd := strings.TrimSpace(req.NewPassword)
-	if newPwd == "" {
-		newPwd = strings.TrimSpace(req.Password)
+	if err := bind.JSON(c, &req); err != nil {
+		response.Fail(c, err)
+		return
 	}
-	updated, err := h.svc.ResetUserPasswordAdmin(c.Request.Context(), c.Param("id"), newPwd)
+	newPwd := req.NewPassword
+	if strings.TrimSpace(newPwd) == "" {
+		newPwd = req.Password
+	}
+	updated, err := h.svc.ResetUserPasswordAdmin(c.Request.Context(), actor.UserID, c.Param("id"), newPwd)
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -607,6 +675,27 @@ func (h *Handler) AdminSetUserRole(c *gin.Context) {
 		h.audit.RecordAudit(c.Request.Context(), actor.UserID, actor.Phone, "set_user_role", "user", updated.ID, c.ClientIP(), map[string]any{
 			"phone": updated.Phone,
 			"role":  updated.Role,
+		})
+	}
+	response.OK(c, updated)
+}
+
+func (h *Handler) AdminUpdateUserStatus(c *gin.Context) {
+	actor, _ := middleware.Actor(c)
+	var req dto.UpdateUserStatusRequest
+	if err := bind.JSON(c, &req); err != nil {
+		response.Fail(c, err)
+		return
+	}
+	updated, err := h.svc.SetUserStatusAdmin(c.Request.Context(), actor.UserID, c.Param("id"), req.Status)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	if h.audit != nil {
+		h.audit.RecordAudit(c.Request.Context(), actor.UserID, actor.Phone, "update_user_status", "user", updated.ID, c.ClientIP(), map[string]any{
+			"phone":  updated.Phone,
+			"status": updated.Status,
 		})
 	}
 	response.OK(c, updated)

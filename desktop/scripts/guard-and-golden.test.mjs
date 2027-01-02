@@ -77,3 +77,39 @@ test('Built-in node:sqlite WAL persistence and Ed25519 golden entitlement verifi
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Security hardening: Renderer CSP, Local Gateway CSRF/PNA/Token/SSRF/Probe guards, and Workspace confinement', () => {
+  const indexHtml = readFileSync(join(desktopRoot, 'src/renderer/index.html'), 'utf8');
+  assert.match(indexHtml, /http-equiv="Content-Security-Policy"/);
+  assert.doesNotMatch(indexHtml, /script-src[^;]*'unsafe-inline'/);
+
+  const httpSource = readFileSync(
+    join(desktopRoot, 'vendor/infinite-canvas/packages/server/src/server/http.ts'),
+    'utf8',
+  );
+  assert.doesNotMatch(httpSource, /Access-Control-Allow-Private-Network/);
+  assert.match(httpSource, /secFetchSite\s*===\s*"cross-site"/);
+  assert.match(httpSource, /x-halo-local-token/);
+
+  const modelsSource = readFileSync(
+    join(desktopRoot, 'vendor/infinite-canvas/packages/server/src/server/models.ts'),
+    'utf8',
+  );
+  assert.match(modelsSource, /halo-official-group/);
+  assert.match(modelsSource, /allowStoredKeyFallback/);
+
+  const networkSource = readFileSync(
+    join(desktopRoot, 'vendor/infinite-canvas/packages/server/src/server/network.ts'),
+    'utf8',
+  );
+  assert.match(networkSource, /isBlockedNetworkIp/);
+  assert.match(networkSource, /dnsLookup/);
+
+  const ffmpegSource = readFileSync(join(desktopRoot, 'src/main/media/FfmpegStudioService.ts'), 'utf8');
+  assert.match(ffmpegSource, /isPathConfinedToWorkspace/);
+
+  const updaterSource = readFileSync(join(desktopRoot, 'src/main/updater/HaloUpdateService.ts'), 'utf8');
+  assert.match(updaterSource, /filterCompatibleReleases/);
+  assert.match(updaterSource, /computeFileSha256/);
+  assert.match(updaterSource, /assertSafeHttpUrl/);
+});

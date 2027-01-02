@@ -81,6 +81,9 @@ func permsSubset(have, want []string) error {
 }
 
 func sanitizePerms(code string, raw []string) []string {
+	if code == "user" {
+		return []string{"client:workspace"}
+	}
 	uniq := make(map[string]struct{}, len(raw))
 	for _, p := range raw {
 		trimmed := strings.TrimSpace(p)
@@ -89,14 +92,7 @@ func sanitizePerms(code string, raw []string) []string {
 		}
 	}
 	if code == "admin" {
-		for _, required := range []string{
-			"menu.dashboard",
-			"dashboard:read",
-			"menu.system.roles",
-			"menu.system.users",
-			"system:read",
-			"system:write",
-		} {
+		for _, required := range opregistry.Default.AllCodes() {
 			uniq[required] = struct{}{}
 		}
 	}
@@ -370,7 +366,7 @@ func (s *Service) CurrentActor(ctx context.Context, subject string) (iamcontract
 	roles := s.userRolesByIDLocked(u.ID, u.Phone)
 	perms := s.userEffectivePermissionsByIDLocked(u.ID, u.Phone)
 	s.mu.RUnlock()
-	return iamcontract.NewActor(u.ID, u.Phone, u.Nickname, roles, perms), nil
+	return iamcontract.NewActorWithTokenVersion(u.ID, u.Phone, u.Nickname, max(1, u.TokenVersion), roles, perms), nil
 }
 
 // CheckPermission 实现 iamcontract.SessionResolver，同时兼容 user.ID、手机号与 role:<code>。
@@ -518,11 +514,27 @@ func (s *Service) validateRoleGrantLocked(op *User, rawOperatorKey, targetRoleCo
 	if tgtRole == "admin" {
 		return errs.Forbidden(errs.CodeForbidden)
 	}
+	if tgtRole != "" && slices.Contains(opRoles, tgtRole) {
+		return errs.Forbidden(errs.CodeSelfRoleChangeForbidden)
+	}
 	if tgt != nil && slices.Contains(s.userRolesByIDLocked(tgt.ID, tgt.Phone), "admin") {
 		return errs.Forbidden(errs.CodeForbidden)
 	}
 
 	opPerms := s.userEffectivePermissionsByIDLocked(opID, opPhone)
+	if tgtRole != "" {
+		if _, exists := s.roles[tgtRole]; exists {
+			if err := permsSubset(opPerms, s.rolePermissionsLocked(tgtRole)); err != nil {
+				return err
+			}
+		}
+	}
+	if tgt != nil {
+		if err := permsSubset(opPerms, s.userEffectivePermissionsByIDLocked(tgt.ID, tgt.Phone)); err != nil {
+			return err
+		}
+	}
+
 	checkPerms := grantedPerms
 	if len(checkPerms) == 0 && tgtRole != "" {
 		checkPerms = s.rolePermissionsLocked(tgtRole)
@@ -534,6 +546,14 @@ func (s *Service) UpsertRole(ctx context.Context, operatorIDOrPhone string, in U
 	code := normalizeRole(in.Code)
 	if !validRoleCodeRegexp.MatchString(code) {
 		return nil, errs.BadRequest()
+	}
+	if code == "user" {
+		return nil, errs.Forbidden(errs.CodeBuiltinRoleProtected)
+	}
+	if code == "admin" && len(in.Permissions) > 0 {
+		if err := permsSubset(in.Permissions, opregistry.Default.AdminCodes()); err != nil {
+			return nil, errs.Forbidden(errs.CodeBuiltinRoleProtected)
+		}
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
@@ -588,6 +608,14 @@ func (s *Service) UpsertRole(ctx context.Context, operatorIDOrPhone string, in U
 
 func (s *Service) UpdateRolePermissions(ctx context.Context, operatorIDOrPhone, roleCode string, perms []string) (*RoleRecord, error) {
 	code := normalizeRole(roleCode)
+	if code == "user" {
+		return nil, errs.Forbidden(errs.CodeBuiltinRoleProtected)
+	}
+	if code == "admin" {
+		if err := permsSubset(perms, opregistry.Default.AdminCodes()); err != nil {
+			return nil, errs.Forbidden(errs.CodeBuiltinRoleProtected)
+		}
+	}
 	op, _ := s.resolveOperatorAndTarget(ctx, operatorIDOrPhone, "")
 
 	s.mu.Lock()

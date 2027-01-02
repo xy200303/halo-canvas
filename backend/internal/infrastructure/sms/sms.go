@@ -172,6 +172,7 @@ type OTPStore struct {
 	mu      sync.Mutex
 	redis   *redisstore.Client
 	records map[string]*otpEntry
+	ops     uint64
 }
 
 type otpEntry struct {
@@ -191,22 +192,37 @@ func (st *OTPStore) AttachRedis(cli *redisstore.Client) {
 	st.redis = cli
 }
 
-func (st *OTPStore) loadEntryLocked(phone string) (*otpEntry, bool) {
-	if st.redis != nil && st.redis.Enabled() {
-		if raw, ok, err := st.redis.Get("halocanvas:otp:" + phone); err == nil && ok && raw != "" {
-			var parsed otpEntry
-			if json.Unmarshal([]byte(raw), &parsed) == nil {
-				return &parsed, true
-			}
+func (st *OTPStore) sweepExpiredLocked(now time.Time) {
+	for ph, rec := range st.records {
+		if rec == nil || (!now.Before(rec.ExpiresAt) && !now.Before(rec.SentAt.Add(SendCooldown))) {
+			delete(st.records, ph)
 		}
+	}
+}
+
+func (st *OTPStore) loadEntryLocked(phone string, now time.Time) (*otpEntry, bool) {
+	if st.redis != nil && st.redis.Enabled() {
+		raw, ok, err := st.redis.Get("halocanvas:otp:" + phone)
+		if err != nil || !ok || raw == "" {
+			return nil, false
+		}
+		var parsed otpEntry
+		if json.Unmarshal([]byte(raw), &parsed) != nil {
+			return nil, false
+		}
+		return &parsed, true
+	}
+	st.ops++
+	if st.ops%64 == 0 || len(st.records) > 4096 {
+		st.sweepExpiredLocked(now)
 	}
 	rec, ok := st.records[phone]
 	return rec, ok
 }
 
 func (st *OTPStore) saveEntryLocked(phone string, rec *otpEntry, now time.Time) {
-	st.records[phone] = rec
 	if st.redis != nil && st.redis.Enabled() {
+		delete(st.records, phone)
 		if b, err := json.Marshal(rec); err == nil {
 			ttl := rec.ExpiresAt.Sub(now)
 			if ttl < SendCooldown {
@@ -214,7 +230,13 @@ func (st *OTPStore) saveEntryLocked(phone string, rec *otpEntry, now time.Time) 
 			}
 			_ = st.redis.Set("halocanvas:otp:"+phone, string(b), ttl)
 		}
+		return
 	}
+	st.ops++
+	if st.ops%64 == 0 || len(st.records) > 4096 {
+		st.sweepExpiredLocked(now)
+	}
+	st.records[phone] = rec
 }
 
 func (st *OTPStore) deleteEntryLocked(phone string) {
@@ -228,7 +250,7 @@ func (st *OTPStore) deleteEntryLocked(phone string) {
 func (st *OTPStore) CheckCooldown(phone string, now time.Time) int {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	rec, ok := st.loadEntryLocked(phone)
+	rec, ok := st.loadEntryLocked(phone, now)
 	if !ok {
 		return 0
 	}
@@ -258,7 +280,7 @@ func (st *OTPStore) Save(phone, code string, now time.Time) {
 func (st *OTPStore) Verify(phone, candidate string, now time.Time) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	rec, ok := st.loadEntryLocked(phone)
+	rec, ok := st.loadEntryLocked(phone, now)
 	if !ok {
 		return false
 	}

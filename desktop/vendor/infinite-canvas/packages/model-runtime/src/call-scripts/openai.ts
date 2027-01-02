@@ -317,14 +317,19 @@ return { id: created.id };`),
         logo: "/icons/openai.svg",
         invertInDark: true,
         capability: "audio",
-        source: createCallScriptSource("audio", String.raw`const { model, prompt, options, utils } = params;
+        source: createCallScriptSource("audio", String.raw`const { model, prompt, audios, options, utils } = params;
 const { instructions } = options;
-const voices = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"];
 const formats = ["mp3", "wav", "opus", "aac", "flac", "pcm"];
-const voice = voices.includes(options.voice) ? options.voice : "alloy";
+const voice = typeof options.voice === "string" && options.voice.trim() ? options.voice.trim() : "alloy";
 const format = formats.includes(options.format) ? options.format : "mp3";
 const value = Number(options.speed);
 const speed = Number.isFinite(value) ? Math.max(0.25, Math.min(4, Number(value.toFixed(2)))) : 1;
+const referenceAudio =
+    Array.isArray(audios) && audios.length > 0
+        ? /^https?:\/\//i.test(audios[0])
+            ? audios[0]
+            : await utils.toDataUrl(audios[0])
+        : undefined;
 return await utils.http.post(
     "/audio/speech",
     {
@@ -334,6 +339,7 @@ return await utils.http.post(
         response_format: format,
         speed: Number(speed),
         ...(instructions ? { instructions } : {}),
+        ...(referenceAudio ? { reference_audio: referenceAudio } : {}),
     },
     { responseType: "blob" },
 );`),
@@ -586,9 +592,8 @@ return text;`),
         capability: "audio",
         source: createCallScriptSource("audio", String.raw`const { model, prompt, options, utils } = params;
 const { instructions } = options;
-const voices = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"];
 const formats = ["mp3", "wav", "opus", "aac", "flac", "pcm"];
-const voice = voices.includes(options.voice) ? options.voice : "alloy";
+const voice = typeof options.voice === "string" && options.voice.trim() ? options.voice.trim() : "alloy";
 const format = formats.includes(options.format) ? options.format : "mp3";
 const value = Number(options.speed);
 const speed = Number.isFinite(value) ? Math.max(0.25, Math.min(4, Number(value.toFixed(2)))) : 1;

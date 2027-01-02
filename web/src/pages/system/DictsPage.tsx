@@ -51,7 +51,9 @@ export function DictsPage() {
   const typesQuery = useQuery({
     queryKey: ['admin-system-dict-types', sessionKey],
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/dicts');
+      const raw = await adminRequest<unknown>('/admin/api/v1/dicts', {
+        query: { page: 1, page_size: 200 },
+      });
       return normalizePage<DictTypeDTO>(raw, 1, 200).items;
     },
   });
@@ -71,8 +73,10 @@ export function DictsPage() {
     queryKey: ['admin-system-dict-items', sessionKey, activeCode],
     enabled: Boolean(activeCode),
     queryFn: async () => {
-      const raw = await adminRequest<unknown>(`/admin/api/v1/dicts/${encodeURIComponent(activeCode)}/items`);
-      return normalizePage<DictItemDTO>(raw, 1, 300).items;
+      const raw = await adminRequest<unknown>(`/admin/api/v1/dicts/${encodeURIComponent(activeCode)}/items`, {
+        query: { page: 1, page_size: 200 },
+      });
+      return normalizePage<DictItemDTO>(raw, 1, 200).items;
     },
   });
 

@@ -140,7 +140,7 @@ func NewRegistry(wx config.WeChatPayConfig, ali config.AlipayConfig, zpay ...con
 }
 
 func (r *Registry) WeChatDirectConfigured() bool {
-	return r != nil && r.wechatCfg.Configured() && r.wxPrivKey != nil
+	return r != nil && r.wechatCfg.Configured() && r.wxPrivKey != nil && r.wxPlatPub != nil
 }
 
 func (r *Registry) AlipayDirectConfigured() bool {
@@ -491,16 +491,34 @@ func (r *Registry) wechatQueryOrder(ctx context.Context, orderNo string) (*Query
 		return nil, fmt.Errorf("wechat query HTTP %d: %s", status, string(raw))
 	}
 	var parsed struct {
+		AppID         string `json:"appid"`
+		MchID         string `json:"mchid"`
 		TradeState    string `json:"trade_state"`
 		TransactionID string `json:"transaction_id"`
+		Amount        struct {
+			Total    int64  `json:"total"`
+			Currency string `json:"currency"`
+		} `json:"amount"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, err
 	}
+	if expectedAppID := strings.TrimSpace(r.wechatCfg.AppID); expectedAppID != "" && strings.TrimSpace(parsed.AppID) != expectedAppID {
+		return nil, fmt.Errorf("wechat query appid mismatch: %s", strings.TrimSpace(parsed.AppID))
+	}
+	if expectedMchID := strings.TrimSpace(r.wechatCfg.MchID); expectedMchID != "" && strings.TrimSpace(parsed.MchID) != expectedMchID {
+		return nil, fmt.Errorf("wechat query mchid mismatch: %s", strings.TrimSpace(parsed.MchID))
+	}
+	paid := parsed.TradeState == "SUCCESS"
+	amtYuan := decimal.NewFromInt(parsed.Amount.Total).Div(decimal.NewFromInt(100))
+	if paid && !amtYuan.IsPositive() {
+		return nil, errors.New("wechat query paid order missing positive amount.total")
+	}
 	return &QueryResult{
-		Paid:        parsed.TradeState == "SUCCESS",
+		Paid:        paid,
 		ChannelTxID: parsed.TransactionID,
 		RawState:    parsed.TradeState,
+		AmountYuan:  amtYuan,
 	}, nil
 }
 
@@ -547,29 +565,37 @@ func (r *Registry) wechatRefundOrder(ctx context.Context, in RefundInput) (*Refu
 	}, nil
 }
 
-// VerifyWeChatWebhook verifies the WeChat Pay V3 RSA-SHA256 header signature (when PlatformPublicKeyPEM is configured)
-// and decrypts the AES-256-GCM resource ciphertext using APIv3Key.
+// VerifyWeChatWebhook verifies the WeChat Pay V3 RSA-SHA256 header signature (failing closed if PlatformPublicKeyPEM is absent),
+// checks timestamp freshness within ±5 minutes, decrypts the AES-256-GCM ciphertext, and validates appid, mchid, and amount.total.
 func (r *Registry) VerifyWeChatWebhook(headers http.Header, rawBody []byte) (*WebhookEvent, error) {
 	if r == nil || len(strings.TrimSpace(r.wechatCfg.APIv3Key)) != 32 {
 		return nil, errors.New("wechat pay APIv3Key not configured")
 	}
+	if r.wxPlatPub == nil {
+		return nil, errors.New("wechat pay platform public key not configured")
+	}
 	ts := strings.TrimSpace(headers.Get("Wechatpay-Timestamp"))
 	nonce := strings.TrimSpace(headers.Get("Wechatpay-Nonce"))
 	sigB64 := strings.TrimSpace(headers.Get("Wechatpay-Signature"))
-
-	if r.wxPlatPub != nil {
-		if ts == "" || nonce == "" || sigB64 == "" {
-			return nil, errors.New("missing wechatpay signature headers")
-		}
-		sigBytes, err := base64.StdEncoding.DecodeString(sigB64)
-		if err != nil {
-			return nil, fmt.Errorf("decode wechatpay signature: %w", err)
-		}
-		signMsg := fmt.Sprintf("%s\n%s\n%s\n", ts, nonce, string(rawBody))
-		digest := sha256.Sum256([]byte(signMsg))
-		if err := rsa.VerifyPKCS1v15(r.wxPlatPub, crypto.SHA256, digest[:], sigBytes); err != nil {
-			return nil, fmt.Errorf("wechatpay signature verification failed: %w", err)
-		}
+	if ts == "" || nonce == "" || sigB64 == "" {
+		return nil, errors.New("missing wechatpay signature headers")
+	}
+	tsUnix, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid wechatpay timestamp: %w", err)
+	}
+	skewSec := time.Now().Unix() - tsUnix
+	if skewSec < -300 || skewSec > 300 {
+		return nil, errors.New("wechatpay timestamp outside 5-minute window")
+	}
+	sigBytes, err := base64.StdEncoding.DecodeString(sigB64)
+	if err != nil {
+		return nil, fmt.Errorf("decode wechatpay signature: %w", err)
+	}
+	signMsg := fmt.Sprintf("%s\n%s\n%s\n", ts, nonce, string(rawBody))
+	digest := sha256.Sum256([]byte(signMsg))
+	if err := rsa.VerifyPKCS1v15(r.wxPlatPub, crypto.SHA256, digest[:], sigBytes); err != nil {
+		return nil, fmt.Errorf("wechatpay signature verification failed: %w", err)
 	}
 
 	var env struct {
@@ -605,9 +631,15 @@ func (r *Registry) VerifyWeChatWebhook(headers http.Header, rawBody []byte) (*We
 	}
 
 	var tx struct {
+		AppID         string `json:"appid"`
+		MchID         string `json:"mchid"`
 		OutTradeNo    string `json:"out_trade_no"`
 		TransactionID string `json:"transaction_id"`
 		TradeState    string `json:"trade_state"`
+		Amount        struct {
+			Total    int64  `json:"total"`
+			Currency string `json:"currency"`
+		} `json:"amount"`
 	}
 	if err := json.Unmarshal(plain, &tx); err != nil {
 		return nil, err
@@ -615,11 +647,23 @@ func (r *Registry) VerifyWeChatWebhook(headers http.Header, rawBody []byte) (*We
 	if strings.TrimSpace(tx.OutTradeNo) == "" {
 		return nil, errors.New("wechatpay payload missing out_trade_no")
 	}
+	if expectedAppID := strings.TrimSpace(r.wechatCfg.AppID); expectedAppID != "" && strings.TrimSpace(tx.AppID) != expectedAppID {
+		return nil, fmt.Errorf("wechatpay webhook appid mismatch: %s", strings.TrimSpace(tx.AppID))
+	}
+	if expectedMchID := strings.TrimSpace(r.wechatCfg.MchID); expectedMchID != "" && strings.TrimSpace(tx.MchID) != expectedMchID {
+		return nil, fmt.Errorf("wechatpay webhook mchid mismatch: %s", strings.TrimSpace(tx.MchID))
+	}
+	paid := tx.TradeState == "SUCCESS"
+	amtYuan := decimal.NewFromInt(tx.Amount.Total).Div(decimal.NewFromInt(100))
+	if paid && !amtYuan.IsPositive() {
+		return nil, errors.New("wechatpay paid webhook missing positive amount.total")
+	}
 	return &WebhookEvent{
 		OrderNo:     strings.TrimSpace(tx.OutTradeNo),
 		PayChannel:  ChannelWeChatNative,
 		ChannelTxID: strings.TrimSpace(tx.TransactionID),
-		Paid:        tx.TradeState == "SUCCESS",
+		Paid:        paid,
+		AmountYuan:  amtYuan,
 	}, nil
 }
 
@@ -869,7 +913,10 @@ func (r *Registry) alipayQueryOrder(ctx context.Context, orderNo string) (*Query
 		return nil, err
 	}
 	paid := parsed.Resp.Code == "10000" && (parsed.Resp.TradeStatus == "TRADE_SUCCESS" || parsed.Resp.TradeStatus == "TRADE_FINISHED")
-	amt, _ := decimal.NewFromString(strings.TrimSpace(parsed.Resp.TotalAmount))
+	amt, amtErr := decimal.NewFromString(strings.TrimSpace(parsed.Resp.TotalAmount))
+	if paid && (amtErr != nil || !amt.IsPositive()) {
+		return nil, errors.New("alipay query paid order missing positive total_amount")
+	}
 	return &QueryResult{
 		Paid:        paid,
 		ChannelTxID: parsed.Resp.TradeNo,
@@ -944,14 +991,18 @@ func (r *Registry) VerifyAlipayWebhook(values url.Values) (*WebhookEvent, error)
 	if orderNo == "" {
 		return nil, errors.New("alipay webhook missing out_trade_no")
 	}
-	if notifyAppID := strings.TrimSpace(values.Get("app_id")); notifyAppID != "" && strings.TrimSpace(r.alipayCfg.AppID) != "" {
-		if notifyAppID != strings.TrimSpace(r.alipayCfg.AppID) {
+	if expectedAppID := strings.TrimSpace(r.alipayCfg.AppID); expectedAppID != "" {
+		notifyAppID := strings.TrimSpace(values.Get("app_id"))
+		if notifyAppID == "" || notifyAppID != expectedAppID {
 			return nil, fmt.Errorf("alipay webhook app_id mismatch: %s", notifyAppID)
 		}
 	}
-	amt, _ := decimal.NewFromString(strings.TrimSpace(values.Get("total_amount")))
+	amt, amtErr := decimal.NewFromString(strings.TrimSpace(values.Get("total_amount")))
 	tradeStatus := strings.TrimSpace(values.Get("trade_status"))
 	paid := tradeStatus == "TRADE_SUCCESS" || tradeStatus == "TRADE_FINISHED"
+	if paid && (amtErr != nil || !amt.IsPositive()) {
+		return nil, errors.New("alipay webhook invalid or non-positive total_amount")
+	}
 	return &WebhookEvent{
 		OrderNo:     orderNo,
 		PayChannel:  ChannelAlipayQR,

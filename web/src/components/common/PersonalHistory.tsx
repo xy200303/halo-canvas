@@ -27,14 +27,17 @@ export type PersonalHistoryKind = 'ledger' | 'usage-logs';
 
 export interface PersonalWalletPayload {
   wallet: {
-    wallet_id: string;
+    wallet_id?: string;
     user_id: string;
-    currency: string;
-    balance: string;
-    frozen: string;
-    available: string;
-    ledger_seq: number;
-    status: string;
+    currency?: string;
+    balance?: string;
+    balance_yuan?: string;
+    frozen?: string;
+    frozen_yuan?: string;
+    available?: string;
+    available_yuan?: string;
+    ledger_seq?: number;
+    status?: string;
   };
   entitlement?: {
     plan_code?: string;
@@ -46,14 +49,19 @@ export interface PersonalWalletPayload {
 
 interface PersonalLedgerEntryDTO {
   id: string;
-  wallet_id: string;
+  wallet_id?: string;
   seq: number;
-  kind: string;
-  balance_before: string;
-  amount: string;
-  balance_after: string;
+  kind?: string;
+  tx_type?: string;
+  balance_before?: string;
+  balance_before_yuan?: string;
+  amount?: string;
+  delta_yuan?: string;
+  balance_after?: string;
+  balance_after_yuan?: string;
   hold_id?: string;
   order_no?: string;
+  ref_id?: string;
   remark?: string;
   created_at: string;
 }
@@ -90,10 +98,16 @@ interface PersonalCallRecordDTO {
 const pageSize = 8;
 const blank = { start: '', end: '', model: '', status: '', charge: '', kind: '' };
 
-function dateBoundary(day: string, next = false) {
-  const date = new Date(day + 'T00:00:00');
-  if (next) date.setDate(date.getDate() + 1);
-  return date.toISOString();
+function dateBoundary(day: string, next = false): string {
+  if (!next) {
+    return `${day}T00:00:00+08:00`;
+  }
+  const [y, m, d] = day.split('-').map(Number);
+  const utcNext = new Date(Date.UTC(y, m - 1, d + 1));
+  const ny = String(utcNext.getUTCFullYear()).padStart(4, '0');
+  const nm = String(utcNext.getUTCMonth() + 1).padStart(2, '0');
+  const nd = String(utcNext.getUTCDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}T00:00:00+08:00`;
 }
 
 function buildQueryParams(fields: typeof blank, isLedger: boolean): Record<string, string> {
@@ -167,7 +181,10 @@ export function PersonalHistory({ token, kind }: { token: string; kind: Personal
   const totalCount = isLedger ? (ledgerQuery.data?.total ?? 0) : (callsQuery.data?.total ?? 0);
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const wallet = walletQuery.data?.wallet;
-  const hasFrozen = Boolean(wallet && toDecimal(wallet.frozen).gt(0));
+  const walletAvailable = wallet?.available_yuan ?? wallet?.available;
+  const walletFrozen = wallet?.frozen_yuan ?? wallet?.frozen;
+  const walletBalance = wallet?.balance_yuan ?? wallet?.balance;
+  const hasFrozen = Boolean(wallet && toDecimal(walletFrozen).gt(0));
 
   async function refreshBalance() {
     setRefreshing(true);
@@ -242,7 +259,7 @@ export function PersonalHistory({ token, kind }: { token: string; kind: Personal
     ? ['time', 'bill', 'amount', 'balanceAfter', 'more']
     : ['time', 'model', 'usageColumn', 'statusColumn', 'more'];
 
-  const ledgerRows = ledgerQuery.data?.items ?? [];
+  const ledgerRows = ledgerQuery.data?.items ?? ledgerQuery.data?.list ?? [];
   const callRows = callsQuery.data?.items ?? [];
 
   return (
@@ -272,13 +289,13 @@ export function PersonalHistory({ token, kind }: { token: string; kind: Personal
                 {t('personalBilling.available')}
               </span>
               <strong className="mt-1 block text-2xl font-semibold text-foreground">
-                {wallet ? formatYuan(wallet.available, { minDecimals: 2, maxDecimals: 4 }) : '—'}
+                {wallet ? formatYuan(walletAvailable, { minDecimals: 2, maxDecimals: 4 }) : '—'}
               </strong>
               {hasFrozen && wallet && (
                 <span className="mt-1 block text-xs text-muted-foreground">
                   {t('personalBilling.frozenSummary', {
-                    frozen: formatYuan(wallet.frozen, { minDecimals: 2, maxDecimals: 4 }),
-                    balance: formatYuan(wallet.balance, { minDecimals: 2, maxDecimals: 4 }),
+                    frozen: formatYuan(walletFrozen, { minDecimals: 2, maxDecimals: 4 }),
+                    balance: formatYuan(walletBalance, { minDecimals: 2, maxDecimals: 4 }),
                   })}
                 </span>
               )}
@@ -435,7 +452,10 @@ export function PersonalHistory({ token, kind }: { token: string; kind: Personal
 
             {isLedger
               ? ledgerRows.map((entry) => {
-                  const positive = !toDecimal(entry.amount).isNeg();
+                  const entryAmount = entry.delta_yuan ?? entry.amount ?? '0';
+                  const entryBalanceAfter = entry.balance_after_yuan ?? entry.balance_after ?? '0';
+                  const entryKind = entry.kind || entry.tx_type || '';
+                  const positive = !toDecimal(entryAmount).isNeg();
                   return (
                     <TableRow key={entry.id}>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
@@ -443,19 +463,19 @@ export function PersonalHistory({ token, kind }: { token: string; kind: Personal
                       </TableCell>
                       <TableCell>
                         <div>
-                          <div className="font-medium text-foreground">{ledgerKindLabels[entry.kind] ?? entry.kind}</div>
+                          <div className="font-medium text-foreground">{ledgerKindLabels[entryKind] ?? entryKind}</div>
                           <span className="block text-xs text-muted-foreground">
-                            {entry.remark || entry.order_no || entry.hold_id || `#${entry.seq}`}
+                            {entry.remark || entry.order_no || entry.ref_id || entry.hold_id || `#${entry.seq}`}
                           </span>
                         </div>
                       </TableCell>
                       <TableCell className="text-end">
                         <strong className={cn('font-semibold', positive ? 'text-success' : 'text-foreground')}>
-                          {formatSignedAmount(entry.amount)}
+                          {formatSignedAmount(entryAmount)}
                         </strong>
                       </TableCell>
                       <TableCell className="text-end text-muted-foreground">
-                        {formatYuan(entry.balance_after, { minDecimals: 2, maxDecimals: 4 })}
+                        {formatYuan(entryBalanceAfter, { minDecimals: 2, maxDecimals: 4 })}
                       </TableCell>
                       <TableCell className="text-end">
                         <Button
@@ -587,39 +607,45 @@ export function PersonalHistory({ token, kind }: { token: string; kind: Personal
               <XIcon />
             </Button>
           </div>
-          {ledgerDetail && (
-            <div className="grid gap-4 tabular-nums">
-              <header className="flex flex-wrap items-center justify-between gap-2 border-0 border-b border-solid border-border pb-4">
-                <strong
-                  className={cn(
-                    'text-2xl font-semibold',
-                    !toDecimal(ledgerDetail.amount).isNeg() ? 'text-success' : 'text-foreground',
+          {ledgerDetail && (() => {
+            const detailAmount = ledgerDetail.delta_yuan ?? ledgerDetail.amount ?? '0';
+            const detailBefore = ledgerDetail.balance_before_yuan ?? ledgerDetail.balance_before ?? '0';
+            const detailAfter = ledgerDetail.balance_after_yuan ?? ledgerDetail.balance_after ?? '0';
+            const detailKind = ledgerDetail.kind || ledgerDetail.tx_type || '';
+            const detailOrderNo = ledgerDetail.order_no || ledgerDetail.ref_id;
+            return (
+              <div className="grid gap-4 tabular-nums">
+                <header className="flex flex-wrap items-center justify-between gap-2 border-0 border-b border-solid border-border pb-4">
+                  <strong
+                    className={cn(
+                      'text-2xl font-semibold',
+                      !toDecimal(detailAmount).isNeg() ? 'text-success' : 'text-foreground',
+                    )}
+                  >
+                    {formatSignedAmount(detailAmount)}
+                  </strong>
+                  <span className="text-sm font-medium text-muted-foreground">
+                    {ledgerKindLabels[detailKind] ?? detailKind} · #{ledgerDetail.seq}
+                  </span>
+                </header>
+                <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
+                  <dt className="text-muted-foreground">{label('time')}</dt>
+                  <dd className="m-0 text-end">{formatBeijingDateTime(ledgerDetail.created_at)}</dd>
+
+                  <dt className="text-muted-foreground">{label('balanceBefore')}</dt>
+                  <dd className="m-0 text-end">{formatYuan(detailBefore, { minDecimals: 2, maxDecimals: 6 })}</dd>
+
+                  <dt className="text-muted-foreground">{label('balanceAfter')}</dt>
+                  <dd className="m-0 text-end font-medium">
+                    {formatYuan(detailAfter, { minDecimals: 2, maxDecimals: 6 })}
+                  </dd>
+
+                  {detailOrderNo && (
+                    <>
+                      <dt className="text-muted-foreground">{label('orderNo')}</dt>
+                      <dd className="m-0 text-end font-mono text-xs">{detailOrderNo}</dd>
+                    </>
                   )}
-                >
-                  {formatSignedAmount(ledgerDetail.amount)}
-                </strong>
-                <span className="text-sm font-medium text-muted-foreground">
-                  {ledgerKindLabels[ledgerDetail.kind] ?? ledgerDetail.kind} · #{ledgerDetail.seq}
-                </span>
-              </header>
-              <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
-                <dt className="text-muted-foreground">{label('time')}</dt>
-                <dd className="m-0 text-end">{formatBeijingDateTime(ledgerDetail.created_at)}</dd>
-
-                <dt className="text-muted-foreground">{label('balanceBefore')}</dt>
-                <dd className="m-0 text-end">{formatYuan(ledgerDetail.balance_before, { minDecimals: 2, maxDecimals: 6 })}</dd>
-
-                <dt className="text-muted-foreground">{label('balanceAfter')}</dt>
-                <dd className="m-0 text-end font-medium">
-                  {formatYuan(ledgerDetail.balance_after, { minDecimals: 2, maxDecimals: 6 })}
-                </dd>
-
-                {ledgerDetail.order_no && (
-                  <>
-                    <dt className="text-muted-foreground">{label('orderNo')}</dt>
-                    <dd className="m-0 text-end font-mono text-xs">{ledgerDetail.order_no}</dd>
-                  </>
-                )}
 
                 {ledgerDetail.remark && (
                   <>
@@ -641,9 +667,10 @@ export function PersonalHistory({ token, kind }: { token: string; kind: Personal
                     <CopyIcon className="size-3.5" />
                   </Button>
                 </dd>
-              </dl>
-            </div>
-          )}
+                </dl>
+              </div>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 

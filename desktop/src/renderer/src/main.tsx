@@ -1,5 +1,17 @@
 import { startLocal } from '@infinite-canvas/workbench/startup/local';
 
+try {
+  const stored = JSON.parse(localStorage.getItem('infinite-canvas:theme_store') || '{}') as {
+    state?: { theme?: string };
+  };
+  const theme = stored.state?.theme === 'light' ? 'light' : 'dark';
+  document.documentElement.classList.toggle('dark', theme === 'dark');
+  document.documentElement.style.colorScheme = theme;
+} catch {
+  document.documentElement.classList.add('dark');
+  document.documentElement.style.colorScheme = 'dark';
+}
+
 void startLocal()
   .then(() => import('./bootstrap'))
   .catch((error) => {

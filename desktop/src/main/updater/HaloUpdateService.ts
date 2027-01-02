@@ -1,4 +1,5 @@
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { app, shell } from 'electron';
@@ -10,9 +11,45 @@ export interface HaloAppRelease {
   version: string;
   min_version: string;
   download_url: string;
+  sha256?: string;
+  is_active?: boolean;
   release_notes: string;
   is_mandatory: boolean;
   published_at: string;
+}
+
+export function assertSafeHttpUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!URL.canParse(trimmed)) {
+    throw new Error('更新下载地址格式无效');
+  }
+  const parsed = new URL(trimmed);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('仅支持通过 http/https 协议下载或打开更新地址');
+  }
+  return parsed.toString();
+}
+
+export function filterCompatibleReleases(
+  rawReleases: HaloAppRelease[],
+  currentPlatform: string,
+): HaloAppRelease[] {
+  const normalizedCurrent = currentPlatform.trim().toLowerCase();
+  return rawReleases.filter((r) => {
+    if (!r || !r.version || r.is_active === false) return false;
+    const relPlatform = typeof r.platform === 'string' ? r.platform.trim().toLowerCase() : '';
+    return !relPlatform || relPlatform === normalizedCurrent || relPlatform === 'all';
+  });
+}
+
+export function computeFileSha256(filePath: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(filePath);
+    stream.on('error', reject);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex').toLowerCase()));
+  });
 }
 
 export interface HaloAnnouncementItem {
@@ -178,9 +215,9 @@ export class HaloUpdateService {
 
       const announcements = Array.isArray(payload?.announcements) ? payload.announcements : [];
       const rawReleases = Array.isArray(payload?.releases) ? payload.releases : [];
-      const sorted = [...rawReleases]
-        .filter((r) => Boolean(r?.version))
-        .sort((a, b) => compareSemver(b.version, a.version));
+      const sorted = filterCompatibleReleases(rawReleases, platform).sort((a, b) =>
+        compareSemver(b.version, a.version),
+      );
       const latest = sorted[0] ?? null;
 
       const hasUpdate = latest !== null && compareSemver(latest.version, currentVersion) > 0;
@@ -244,7 +281,11 @@ export class HaloUpdateService {
       return this.getStatus();
     }
 
-    const downloadUrl = target.download_url.trim();
+    const downloadUrl = assertSafeHttpUrl(target.download_url);
+    const expectedSha256 =
+      typeof target.sha256 === 'string' && /^[a-fA-F0-9]{64}$/.test(target.sha256.trim())
+        ? target.sha256.trim().toLowerCase()
+        : '';
     const updateDir = join(os.tmpdir(), 'halocanvas-updates');
     mkdirSync(updateDir, { recursive: true });
     const fileName = sanitizeInstallerFileName(downloadUrl, target.version, this.status.platform);
@@ -321,6 +362,14 @@ export class HaloUpdateService {
           pump();
         });
 
+        if (expectedSha256) {
+          const actualSha256 = await computeFileSha256(partPath);
+          if (actualSha256 !== expectedSha256) {
+            rmSync(partPath, { force: true });
+            throw new Error('安装包 SHA-256 完整性校验未通过，文件可能已损坏或与签名摘要不符');
+          }
+        }
+
         rmSync(finalPath, { force: true });
         renameSync(partPath, finalPath);
         this.downloadedVersion = target.version;
@@ -375,11 +424,12 @@ export class HaloUpdateService {
       return { action: 'installer_launched', target: this.status.downloadedPath };
     }
 
-    const url = this.status.latestRelease?.download_url?.trim();
-    if (!url) {
+    const rawUrl = this.status.latestRelease?.download_url?.trim();
+    if (!rawUrl) {
       throw new Error('未找到可用的安装包或下载页面地址');
     }
-    await shell.openExternal(url);
-    return { action: 'opened_external', target: url };
+    const safeUrl = assertSafeHttpUrl(rawUrl);
+    await shell.openExternal(safeUrl);
+    return { action: 'opened_external', target: safeUrl };
   }
 }

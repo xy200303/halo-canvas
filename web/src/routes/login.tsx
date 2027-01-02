@@ -1,6 +1,6 @@
 import { createFileRoute, redirect } from '@tanstack/react-router';
 import { LoginPage } from '@/pages/login/LoginPage';
-import { authSearch, signedInTarget } from '@/router/search';
+import { authSearch, signedInNavigateOptions } from '@/router/search';
 import { useAdminStore } from '@/stores/useAdminStore';
 
 export const Route = createFileRoute('/login')({
@@ -8,7 +8,7 @@ export const Route = createFileRoute('/login')({
   beforeLoad: ({ search }) => {
     if (useAdminStore.getState().token) {
       throw redirect({
-        to: signedInTarget(search.redirect, '/dashboard'),
+        ...signedInNavigateOptions(search.redirect, '/dashboard'),
         replace: true,
       });
     }

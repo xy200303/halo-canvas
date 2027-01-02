@@ -27,6 +27,10 @@ interface Props<T> {
   onExport?: () => Promise<void>;
 }
 
+function resolveColumnHeaderLabel(header: unknown, fallbackId: string): string {
+  return typeof header === 'string' && header.trim() ? header : fallbackId;
+}
+
 export function TableToolbar<T>({
   table,
   density,
@@ -109,14 +113,17 @@ export function TableToolbar<T>({
               onValueChange={(value) => table.setSorting(tableSorting(value, table.options.columns))}
             >
               <DropdownMenuRadioItem value="">{t('common.defaultOrder')}</DropdownMenuRadioItem>
-              {sortable.flatMap((column) => [
-                <DropdownMenuRadioItem key={column.id} value={column.id}>
-                  {t('common.sortAscending', { column: String(column.columnDef.header) })}
-                </DropdownMenuRadioItem>,
-                <DropdownMenuRadioItem key={'-' + column.id} value={'-' + column.id}>
-                  {t('common.sortDescending', { column: String(column.columnDef.header) })}
-                </DropdownMenuRadioItem>,
-              ])}
+              {sortable.flatMap((column) => {
+                const colLabel = resolveColumnHeaderLabel(column.columnDef.header, column.id);
+                return [
+                  <DropdownMenuRadioItem key={column.id} value={column.id}>
+                    {t('common.sortAscending', { column: colLabel })}
+                  </DropdownMenuRadioItem>,
+                  <DropdownMenuRadioItem key={'-' + column.id} value={'-' + column.id}>
+                    {t('common.sortDescending', { column: colLabel })}
+                  </DropdownMenuRadioItem>,
+                ];
+              })}
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -165,7 +172,7 @@ export function TableToolbar<T>({
               disabled={onlyOne && column.getIsVisible()}
               onCheckedChange={(show) => column.toggleVisibility(show)}
             >
-              {String(column.columnDef.header)}
+              {resolveColumnHeaderLabel(column.columnDef.header, column.id)}
             </DropdownMenuCheckboxItem>
           ))}
           <DropdownMenuItem className="justify-center text-primary" onClick={() => table.resetColumnVisibility()}>

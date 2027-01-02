@@ -75,13 +75,16 @@ func (s *Service) seedBaselineContent(ctx context.Context) {
 	if existingAnns, err := s.store.ListAnnouncements(ctx, false); err == nil && len(existingAnns) == 0 {
 		if s.store.ClaimSeedOnce(ctx, "announcements") {
 			_ = s.store.SaveAnnouncement(ctx, Announcement{
-				ID:          uuidv7.New(),
-				Title:       "哈喽画布 V1.0 正式上线：永久权益早鸟限量开启",
-				TitleI18n:   map[string]string{"zh-CN": "哈喽画布 V1.0 正式上线：永久权益早鸟限量开启", "en-US": "HaloCanvas V1.0 Launch: Early-Bird Lifetime License Available"},
-				Content:     "支持官方云端免配置直出与会员本地 0 积分 BYOK 脚本插件双轨创作，内置单端口 /mcp 服务。",
-				ContentI18n: map[string]string{"zh-CN": "支持官方云端免配置直出与会员本地 0 积分 BYOK 脚本插件双轨创作。", "en-US": "Dual-track zero-config official cloud + zero-credit local BYOK plugins & /mcp gateway."},
-				IsActive:    true,
-				CreatedAt:   now,
+				ID:           uuidv7.New(),
+				Title:        "哈喽画布 V1.0 正式上线：永久权益早鸟限量开启",
+				TitleI18n:    map[string]string{"zh-CN": "哈喽画布 V1.0 正式上线：永久权益早鸟限量开启", "en-US": "HaloCanvas V1.0 Launch: Early-Bird Lifetime License Available"},
+				Content:      "支持官方云端免配置直出与会员本地 0 积分 BYOK 脚本插件双轨创作，内置单端口 /mcp 服务。",
+				ContentI18n:  map[string]string{"zh-CN": "支持官方云端免配置直出与会员本地 0 积分 BYOK 脚本插件双轨创作。", "en-US": "Dual-track zero-config official cloud + zero-credit local BYOK plugins & /mcp gateway."},
+				Level:        "info",
+				TargetClient: "all",
+				IsActive:     true,
+				StartsAt:     now,
+				CreatedAt:    now,
 			})
 		}
 	}
@@ -624,7 +627,7 @@ func (s *Service) ListModerationRecords(ctx context.Context) ([]ModerationRecord
 	return s.store.ListModerationRecords(ctx, 500)
 }
 
-func (s *Service) ReviewModerationRecord(ctx context.Context, id, decision string) (*ModerationRecord, error) {
+func (s *Service) ReviewModerationRecord(ctx context.Context, id, decision, reviewerID, reviewNote string) (*ModerationRecord, error) {
 	if s.store == nil {
 		return nil, errs.NotFound()
 	}
@@ -636,7 +639,11 @@ func (s *Service) ReviewModerationRecord(ctx context.Context, id, decision strin
 	if dec == "" {
 		return nil, errs.BadRequest()
 	}
+	now := time.Now()
 	rec.Decision = dec
+	rec.ReviewerID = strings.TrimSpace(reviewerID)
+	rec.ReviewNote = strings.TrimSpace(reviewNote)
+	rec.ReviewedAt = &now
 	if err := s.store.SaveModerationRecord(ctx, *rec); err != nil {
 		return nil, err
 	}
@@ -650,6 +657,19 @@ func (s *Service) DeleteModerationRecord(ctx context.Context, id string) error {
 	return s.store.DeleteModerationRecord(ctx, strings.TrimSpace(id))
 }
 
+func isAnnouncementWithinWindow(a Announcement, now time.Time) bool {
+	if !a.IsActive {
+		return false
+	}
+	if !a.StartsAt.IsZero() && a.StartsAt.After(now) {
+		return false
+	}
+	if a.EndsAt != nil && !a.EndsAt.After(now) {
+		return false
+	}
+	return true
+}
+
 func (s *Service) ListAnnouncements(ctx context.Context, locale string, activeOnly bool) ([]Announcement, error) {
 	if s.store == nil {
 		return []Announcement{}, nil
@@ -658,8 +678,18 @@ func (s *Service) ListAnnouncements(ctx context.Context, locale string, activeOn
 	if err != nil {
 		return nil, err
 	}
+	now := time.Now()
 	out := make([]Announcement, 0, len(list))
 	for _, a := range list {
+		if strings.TrimSpace(a.Level) == "" {
+			a.Level = "info"
+		}
+		if strings.TrimSpace(a.TargetClient) == "" {
+			a.TargetClient = "all"
+		}
+		if activeOnly && !isAnnouncementWithinWindow(a, now) {
+			continue
+		}
 		a.Title = i18n.ResolveLocalizedField(a.TitleI18n, locale, a.Title)
 		a.Content = i18n.ResolveLocalizedField(a.ContentI18n, locale, a.Content)
 		out = append(out, a)
@@ -673,11 +703,25 @@ func (s *Service) UpsertAnnouncement(ctx context.Context, ann Announcement) (Ann
 	if ann.Title == "" || ann.Content == "" || s.store == nil {
 		return Announcement{}, errs.BadRequest()
 	}
+	ann.Level = strings.ToLower(strings.TrimSpace(ann.Level))
+	if ann.Level == "" {
+		ann.Level = "info"
+	}
+	ann.TargetClient = strings.ToLower(strings.TrimSpace(ann.TargetClient))
+	if ann.TargetClient == "" {
+		ann.TargetClient = "all"
+	}
+	if len(ann.Level) > 24 || len(ann.TargetClient) > 24 {
+		return Announcement{}, errs.BadRequest()
+	}
 	ann.ID = strings.TrimSpace(ann.ID)
 	if ann.ID != "" {
 		if existing, err := s.store.GetAnnouncement(ctx, ann.ID); err == nil && existing != nil {
 			if ann.CreatedAt.IsZero() {
 				ann.CreatedAt = existing.CreatedAt
+			}
+			if ann.StartsAt.IsZero() && !existing.StartsAt.IsZero() {
+				ann.StartsAt = existing.StartsAt
 			}
 		}
 	}
@@ -686,6 +730,12 @@ func (s *Service) UpsertAnnouncement(ctx context.Context, ann Announcement) (Ann
 	}
 	if ann.CreatedAt.IsZero() {
 		ann.CreatedAt = time.Now()
+	}
+	if ann.StartsAt.IsZero() {
+		ann.StartsAt = ann.CreatedAt
+	}
+	if ann.EndsAt != nil && ann.EndsAt.Before(ann.StartsAt) {
+		return Announcement{}, errs.BadRequest()
 	}
 	if len(ann.TitleI18n) == 0 {
 		ann.TitleI18n = map[string]string{"zh-CN": ann.Title}

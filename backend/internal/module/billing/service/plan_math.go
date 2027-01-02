@@ -97,9 +97,27 @@ func CalculateUpgradeQuote(
 	cycleRatioStr := "0.0000"
 
 	if sub.PaidAmountYuan.GreaterThan(decimal.Zero) && sub.MaxGrantCycles > 0 {
-		totalCyclesDec := decimal.NewFromInt(int64(sub.MaxGrantCycles))
-		singleCyclePrice := sub.PaidAmountYuan.Div(totalCyclesDec)
+		cycleGrantBase := sub.CurrentCycleGrantYuan
+		if cycleGrantBase.LessThanOrEqual(decimal.Zero) {
+			cycleGrantBase = sub.TotalGrantedYuan
+		}
 
+		upfrontInitial := decimal.Zero
+		if sub.GrantedCycles > 0 && cycleGrantBase.GreaterThan(decimal.Zero) {
+			issuedCycleGrants := decimal.NewFromInt(int64(sub.GrantedCycles)).Mul(cycleGrantBase)
+			if sub.TotalGrantedYuan.GreaterThan(issuedCycleGrants) {
+				upfrontInitial = sub.TotalGrantedYuan.Sub(issuedCycleGrants)
+			}
+		} else if sub.GrantedCycles == 0 && sub.TotalGrantedYuan.GreaterThan(decimal.Zero) {
+			upfrontInitial = sub.TotalGrantedYuan
+		}
+
+		refundablePaidPool := sub.PaidAmountYuan.Sub(upfrontInitial)
+		if refundablePaidPool.IsNegative() {
+			refundablePaidPool = decimal.Zero
+		}
+
+		totalCyclesDec := decimal.NewFromInt(int64(sub.MaxGrantCycles))
 		if sub.MaxGrantCycles > sub.GrantedCycles {
 			unissuedCycles = sub.MaxGrantCycles - sub.GrantedCycles
 		}
@@ -115,10 +133,6 @@ func CalculateUpgradeQuote(
 		}
 
 		grantRatio := decimal.Zero
-		cycleGrantBase := sub.CurrentCycleGrantYuan
-		if cycleGrantBase.LessThanOrEqual(decimal.Zero) {
-			cycleGrantBase = sub.TotalGrantedYuan
-		}
 		if cycleGrantBase.GreaterThan(decimal.Zero) && currentCycleUnfrozenGrantYuan.GreaterThan(decimal.Zero) {
 			clamped := currentCycleUnfrozenGrantYuan
 			if clamped.GreaterThan(cycleGrantBase) {
@@ -130,13 +144,36 @@ func CalculateUpgradeQuote(
 		currentRatio := decimal.Min(timeRatio, grantRatio)
 		cycleRatioStr = currentRatio.StringFixed(4)
 
-		totalCreditDec := singleCyclePrice.Mul(decimal.NewFromInt(int64(unissuedCycles)).Add(currentRatio))
+		unissuedDec := decimal.NewFromInt(int64(unissuedCycles))
+		var totalCreditDec decimal.Decimal
+		if refundablePaidPool.GreaterThan(cycleGrantBase.Mul(totalCyclesDec)) {
+			totalCreditDec = refundablePaidPool.Mul(unissuedDec.Add(currentRatio)).Div(totalCyclesDec).Sub(cycleGrantBase.Mul(currentRatio))
+		} else {
+			totalCreditDec = refundablePaidPool.Mul(unissuedDec).Div(totalCyclesDec)
+		}
 		proratedYuan = totalCreditDec.RoundDown(2)
 		if proratedYuan.GreaterThan(targetPriceYuan) {
 			proratedYuan = targetPriceYuan
 		}
 		if proratedYuan.IsNegative() {
 			proratedYuan = decimal.Zero
+		}
+	} else if sub.PaidAmountYuan.GreaterThan(decimal.Zero) {
+		netMembership := sub.PaidAmountYuan.Sub(sub.TotalGrantedYuan)
+		if netMembership.GreaterThan(decimal.Zero) {
+			totalSec := int64(cycleEnd.Sub(cycleStart) / time.Second)
+			remSec := int64(cycleEnd.Sub(now) / time.Second)
+			if totalSec > 0 && remSec > 0 {
+				if remSec > totalSec {
+					remSec = totalSec
+				}
+				timeRatio := decimal.NewFromInt(remSec).Div(decimal.NewFromInt(totalSec))
+				cycleRatioStr = timeRatio.StringFixed(4)
+				proratedYuan = netMembership.Mul(timeRatio).RoundDown(2)
+				if proratedYuan.GreaterThan(targetPriceYuan) {
+					proratedYuan = targetPriceYuan
+				}
+			}
 		}
 	}
 

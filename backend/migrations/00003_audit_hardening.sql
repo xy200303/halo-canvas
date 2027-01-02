@@ -1,0 +1,33 @@
+-- +goose Up
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1;
+
+ALTER TABLE app_releases ADD COLUMN IF NOT EXISTS channel VARCHAR(32) NOT NULL DEFAULT 'stable';
+ALTER TABLE app_releases ADD COLUMN IF NOT EXISTS sha256 VARCHAR(128) NOT NULL DEFAULT '';
+ALTER TABLE app_releases ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+
+ALTER TABLE invoice_requests ADD COLUMN IF NOT EXISTS invoice_no VARCHAR(128) NOT NULL DEFAULT '';
+ALTER TABLE invoice_requests ADD COLUMN IF NOT EXISTS remark TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS level VARCHAR(24) NOT NULL DEFAULT 'info';
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS target_client VARCHAR(24) NOT NULL DEFAULT 'all';
+
+ALTER TABLE moderation_records ADD COLUMN IF NOT EXISTS reviewer_id VARCHAR(64) NOT NULL DEFAULT '';
+ALTER TABLE moderation_records ADD COLUMN IF NOT EXISTS review_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE moderation_records ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
+
+-- +goose Down
+ALTER TABLE moderation_records DROP COLUMN IF EXISTS reviewed_at;
+ALTER TABLE moderation_records DROP COLUMN IF EXISTS review_note;
+ALTER TABLE moderation_records DROP COLUMN IF EXISTS reviewer_id;
+
+ALTER TABLE announcements DROP COLUMN IF EXISTS target_client;
+ALTER TABLE announcements DROP COLUMN IF EXISTS level;
+
+ALTER TABLE invoice_requests DROP COLUMN IF EXISTS remark;
+ALTER TABLE invoice_requests DROP COLUMN IF EXISTS invoice_no;
+
+ALTER TABLE app_releases DROP COLUMN IF EXISTS is_active;
+ALTER TABLE app_releases DROP COLUMN IF EXISTS sha256;
+ALTER TABLE app_releases DROP COLUMN IF EXISTS channel;
+
+ALTER TABLE users DROP COLUMN IF EXISTS token_version;

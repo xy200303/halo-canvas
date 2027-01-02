@@ -469,7 +469,7 @@ func (h *Handler) CancelOrder(c *gin.Context) {
 
 func (h *Handler) RedeemCode(c *gin.Context) {
 	actor, _ := middleware.Actor(c)
-	if !h.redeemLimiter.Allow("redeem:"+actor.UserID+":"+c.ClientIP(), time.Now()) {
+	if !h.redeemLimiter.Allow("redeem:uid:"+actor.UserID, time.Now()) {
 		response.Fail(c, errs.New(errs.CodeRateLimited, http.StatusTooManyRequests, nil))
 		return
 	}
@@ -854,6 +854,7 @@ func (h *Handler) AdminListRedeemCodes(c *gin.Context) {
 	}
 	statusFilter := strings.ToLower(strings.TrimSpace(c.Query("status")))
 	if batchFilter != "" || typeFilter != "" || statusFilter != "" {
+		now := time.Now()
 		filtered := make([]billingservice.RedeemCode, 0, len(list))
 		for _, rc := range list {
 			if batchFilter != "" && !strings.Contains(strings.ToLower(rc.BatchNo), batchFilter) {
@@ -864,11 +865,20 @@ func (h *Handler) AdminListRedeemCodes(c *gin.Context) {
 			}
 			if statusFilter != "" {
 				isRedeemed := rc.MaxUses > 0 && rc.UsedCount >= rc.MaxUses
-				if statusFilter == "redeemed" && !isRedeemed {
-					continue
-				}
-				if statusFilter == "unused" && (isRedeemed || !rc.IsActive) {
-					continue
+				isExpired := rc.ExpiresAt != nil && !rc.ExpiresAt.After(now)
+				switch statusFilter {
+				case "redeemed":
+					if !isRedeemed {
+						continue
+					}
+				case "expired":
+					if !isExpired || isRedeemed {
+						continue
+					}
+				case "unused":
+					if isRedeemed || isExpired || !rc.IsActive {
+						continue
+					}
 				}
 			}
 			filtered = append(filtered, rc)
@@ -886,15 +896,17 @@ func (h *Handler) AdminCreateRedeemBatch(c *gin.Context) {
 		return
 	}
 	res, err := h.svc.GenerateRedeemBatch(c.Request.Context(), actor.UserID, billingservice.CreateRedeemBatchInput{
-		BatchNo:    req.BatchNo,
-		Prefix:     req.Prefix,
-		Count:      req.Count,
-		RewardType: req.RewardType,
-		TargetType: req.TargetType,
-		PlanCode:   req.PlanCode,
-		TargetCode: req.TargetCode,
-		GrantYuan:  req.GrantYuan,
-		MaxUses:    req.MaxUses,
+		BatchNo:     req.BatchNo,
+		Prefix:      req.Prefix,
+		Count:       req.Count,
+		RewardType:  req.RewardType,
+		TargetType:  req.TargetType,
+		PlanCode:    req.PlanCode,
+		TargetCode:  req.TargetCode,
+		GrantYuan:   req.GrantYuan,
+		MaxUses:     req.MaxUses,
+		ExpiresDays: req.ExpiresDays,
+		ExpiresAt:   req.ExpiresAt,
 	})
 	if err != nil {
 		response.Fail(c, err)
@@ -1033,8 +1045,13 @@ func (h *Handler) AdminListInvoices(c *gin.Context) {
 func (h *Handler) AdminIssueInvoice(c *gin.Context) {
 	actor, _ := middleware.Actor(c)
 	var req dto.IssueInvoiceRequest
-	_ = bind.JSON(c, &req)
-	inv, err := h.svc.IssueInvoiceAdminWithPDF(c.Request.Context(), actor.UserID, c.Param("id"), req.PDFBase64)
+	if c.Request != nil && c.Request.Body != nil && c.Request.Body != http.NoBody && c.Request.ContentLength != 0 {
+		if err := bind.JSONWithLimit(c, &req, 12<<20); err != nil {
+			response.Fail(c, err)
+			return
+		}
+	}
+	inv, err := h.svc.IssueInvoiceAdminWithDetails(c.Request.Context(), actor.UserID, c.Param("id"), req.InvoiceNo, req.Remark, req.PDFBase64)
 	if err != nil {
 		response.Fail(c, err)
 		return

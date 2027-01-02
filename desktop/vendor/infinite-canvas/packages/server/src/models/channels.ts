@@ -60,6 +60,21 @@ function filterUserChannelsByCapabilities(
     }));
 }
 
+export async function readChannels(storage: FsStorage): Promise<ModelChannel[]> {
+    if (providerHooks.isAuthenticated && !providerHooks.isAuthenticated()) {
+        return [];
+    }
+    const virtual = (await providerHooks.resolveVirtualChannels?.()) ?? [];
+    const virtualIds = new Set(virtual.map((ch) => ch.id));
+    const allowedCaps = await resolveEffectiveAllowedCaps(virtual);
+    const saved = await storage.read<ModelChannel[]>("privateChannels", "channels");
+    let userChannels = (saved?.value ?? []).filter((ch) => !virtualIds.has(ch.id));
+    if (virtual.length > 0) {
+        userChannels = userChannels.filter((ch) => !isEmptyPlaceholderChannel(ch));
+    }
+    return filterUserChannelsByCapabilities(userChannels, allowedCaps);
+}
+
 export async function listMergedPublicChannels(
     storage: FsStorage,
 ): Promise<{ channels: ModelChannel[] } | null> {

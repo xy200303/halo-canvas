@@ -15,23 +15,29 @@ import (
 )
 
 type Handlers struct {
-	Access       *middleware.Access
-	IAM          *iamcontroller.Handler
-	Billing      *billingcontroller.Handler
-	Gateway      *gatewaycontroller.Handler
-	Content      *contentcontroller.Handler
-	File         *filecontroller.Handler
-	Sync         *synccontroller.Handler
-	System       *systemcontroller.Handler
-	ReadyStatus  func() gin.H
-	SiteDistPath string
-	SPADistPath  string
+	Access         *middleware.Access
+	IAM            *iamcontroller.Handler
+	Billing        *billingcontroller.Handler
+	Gateway        *gatewaycontroller.Handler
+	Content        *contentcontroller.Handler
+	File           *filecontroller.Handler
+	Sync           *synccontroller.Handler
+	System         *systemcontroller.Handler
+	ReadyStatus    func() gin.H
+	TrustedProxies []string
+	SiteDistPath   string
+	SPADistPath    string
 }
 
 // NewEngine 统一挂载健康探针、七大业务域 HTTP 控制器与双站点静态产物（官网 / + 运营后台 /console/）。
 func NewEngine(h Handlers) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	trusted := h.TrustedProxies
+	if len(trusted) == 0 {
+		trusted = []string{"127.0.0.1", "::1"}
+	}
+	_ = r.SetTrustedProxies(trusted)
 	r.Use(gin.Recovery(), middleware.TraceAndLocale())
 
 	r.GET("/healthz", func(c *gin.Context) {

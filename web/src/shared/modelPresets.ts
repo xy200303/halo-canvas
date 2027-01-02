@@ -291,6 +291,7 @@ export interface ModelCatalogDTO {
   reasoning_effort?: ReasoningEffort;
   rpm_limit?: number;
   min_tier_level: number;
+  allowed_plan_codes?: string[];
   capabilities?: ModelCapabilitiesDTO;
   pricing_rule: PricingRuleDTO;
   independent_pricing?: boolean;
@@ -445,6 +446,7 @@ export function isModelIndependentPricing(model?: Pick<ModelCatalogDTO, 'indepen
 export function formatPriceSourceLabel(src?: string): { text: string; color: string } {
   switch (src) {
     case 'models.dev':
+    case 'models_dev':
       return { text: 'models.dev 公开库', color: 'geekblue' };
     case 'litellm':
       return { text: 'LiteLLM 公开库', color: 'cyan' };
@@ -452,10 +454,14 @@ export function formatPriceSourceLabel(src?: string): { text: string; color: str
       return { text: 'NewAPI 上游同步', color: 'purple' };
     case 'builtin_cn_catalog':
       return { text: '官方刊例基准库', color: 'blue' };
+    case 'auto':
     case 'auto_estimated':
       return { text: '模态默认估价', color: 'default' };
     case 'manual':
+    case 'manual_locked':
       return { text: '手动独立锁价', color: 'gold' };
+    case 'hybrid':
+      return { text: '混合公开基准库', color: 'geekblue' };
     default:
       return { text: src || '基准成本库', color: 'default' };
   }

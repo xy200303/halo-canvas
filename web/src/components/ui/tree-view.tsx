@@ -122,9 +122,18 @@ export function TreeView<T = unknown>({
   const baseId = useId();
   const treeRef = useRef<HTMLUListElement | null>(null);
   const [search, setSearch] = useState('');
+  const [hasInitNodes, setHasInitNodes] = useState(() => nodes.length > 0);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => collectInitialCollapsed(nodes, defaultExpandDepth));
   const [userCollapsed, setUserCollapsed] = useState<Set<string>>(() => new Set());
   const [focusedId, setFocusedId] = useState<string>(value || (allOption ? '__all__' : nodes[0]?.id ?? ''));
+
+  if (!hasInitNodes && nodes.length > 0) {
+    setHasInitNodes(true);
+    setCollapsed(collectInitialCollapsed(nodes, defaultExpandDepth));
+    if (!focusedId) {
+      setFocusedId(value || (allOption ? '__all__' : nodes[0]?.id ?? ''));
+    }
+  }
 
   const keyword = search.trim();
   const allBranchIds = useMemo(() => collectBranchIds(nodes), [nodes]);

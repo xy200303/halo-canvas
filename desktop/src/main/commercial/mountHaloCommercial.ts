@@ -167,6 +167,17 @@ function sendCommercialError(
   res.status(400).json({ ok: false, message: error instanceof Error ? error.message : String(error) });
 }
 
+function readCachedOfficialModels(sqliteStore: SqliteCommercialStore): CloudOfficialModelItem[] {
+  const raw = sqliteStore.get('official_models_cache_json', '');
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as CloudOfficialModelItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchActiveOfficialModels(
   sqliteStore: SqliteCommercialStore,
 ): Promise<CloudOfficialModelItem[]> {
@@ -178,9 +189,15 @@ export async function fetchActiveOfficialModels(
       locale: st.locale,
       timeoutMs: 6000,
     })) as CloudOfficialModelItem[];
-    return Array.isArray(list) ? list : [];
-  } catch {
-    return [];
+    const normalized = Array.isArray(list) ? list : [];
+    sqliteStore.set('official_models_cache_json', JSON.stringify(normalized));
+    return normalized;
+  } catch (err) {
+    if (err instanceof CloudHttpError && (err.status === 401 || err.status === 403)) {
+      sqliteStore.clearAuthSession();
+      return [];
+    }
+    return readCachedOfficialModels(sqliteStore);
   }
 }
 
@@ -395,21 +412,37 @@ export function mountHaloCommercial(
     let user = st.userJson ? JSON.parse(st.userJson) : null;
     let claims = resolveVerifiedClaims(sqliteStore);
     let wallet = { available_yuan: '0.00', frozen_yuan: '0.00', debt_yuan: '0.00' };
+    if (st.walletJson) {
+      try {
+        wallet = { ...wallet, ...(JSON.parse(st.walletJson) as Partial<typeof wallet>) };
+      } catch {
+        // Ignore malformed cached wallet JSON
+      }
+    }
     let officialModels: CloudOfficialModelItem[] = [];
 
-    if (cloudReachable && st.accessToken && user) {
-      try {
-        const refreshed = await issueAndPersistEntitlement(st.accessToken);
-        claims = refreshed.claims;
-        wallet = refreshed.wallet as typeof wallet;
-        signedIn = true;
-        officialModels = await fetchActiveOfficialModels(sqliteStore);
-      } catch (err) {
-        if (err instanceof CloudHttpError && (err.status === 401 || err.status === 403)) {
-          sqliteStore.clearAuthSession();
-          user = null;
+    if (st.accessToken && user) {
+      if (cloudReachable) {
+        try {
+          const refreshed = await issueAndPersistEntitlement(st.accessToken);
+          claims = refreshed.claims;
+          wallet = refreshed.wallet as typeof wallet;
+          signedIn = true;
+          officialModels = await fetchActiveOfficialModels(sqliteStore);
+        } catch (err) {
+          if (err instanceof CloudHttpError && (err.status === 401 || err.status === 403)) {
+            sqliteStore.clearAuthSession();
+            user = null;
+            signedIn = false;
+          } else {
+            // Transient cloud timeout: preserve local Ed25519 verified session and last valid officialModels cache
+            signedIn = true;
+            officialModels = readCachedOfficialModels(sqliteStore);
+          }
         }
-        signedIn = false;
+      } else {
+        signedIn = true;
+        officialModels = readCachedOfficialModels(sqliteStore);
       }
     }
 
@@ -627,10 +660,14 @@ export function mountHaloCommercial(
         return;
       }
       const base = localServerUrl().replace(/\/+$/, '');
+      const localToken = process.env.HALO_LOCAL_TOKEN?.trim();
       for (const collection of ['previews', 'images'] as const) {
         const assetResp = await fetch(
           `${base}/api/assets/${collection}/${encodeURIComponent(key)}`,
-          { signal: AbortSignal.timeout(5000) },
+          {
+            headers: localToken ? { 'x-halo-local-token': localToken } : undefined,
+            signal: AbortSignal.timeout(5000),
+          },
         ).catch(() => null);
         if (!assetResp || !assetResp.ok) continue;
         const buf = new Uint8Array(await assetResp.arrayBuffer());

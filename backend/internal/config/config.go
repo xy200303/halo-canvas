@@ -97,6 +97,7 @@ func (w WeChatPayConfig) Configured() bool {
 		strings.TrimSpace(w.MchID) != "" &&
 		strings.TrimSpace(w.SerialNo) != "" &&
 		strings.TrimSpace(w.PrivateKeyPEM) != "" &&
+		strings.TrimSpace(w.PlatformPublicKeyPEM) != "" &&
 		len(strings.TrimSpace(w.APIv3Key)) == 32
 }
 
@@ -178,6 +179,7 @@ type Config struct {
 	AppEnv                string
 	HTTPAddr              string
 	AppBaseURL            string
+	TrustedProxies        []string
 	SiteDistPath          string
 	SPADistPath           string
 	DatabaseDSN           string
@@ -321,10 +323,22 @@ func LoadFromEnv() (*Config, error) {
 	smsRawFlag := strings.TrimSpace(os.Getenv("TENCENT_SMS_ENABLED"))
 	smsEnabled := smsHasCreds && !strings.EqualFold(smsRawFlag, "false")
 
+	trustedProxies := parseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
+
+	adminPassDefault := "Admin@2026"
+	initUserPassDefault := "User@2026"
+	if isProd {
+		adminPassDefault = ""
+		initUserPassDefault = ""
+	}
+	adminPass := getEnv("ADMIN_PASSWORD", adminPassDefault)
+	initUserPass := getEnv("INIT_USER_PASSWORD", initUserPassDefault)
+
 	return &Config{
 		AppEnv:                appEnv,
 		HTTPAddr:              getEnv("HTTP_ADDR", ":8080"),
 		AppBaseURL:            appBaseURL,
+		TrustedProxies:        trustedProxies,
 		SiteDistPath:          strings.TrimSpace(os.Getenv("SITE_DIST_PATH")),
 		SPADistPath:           strings.TrimSpace(os.Getenv("SPA_DIST_PATH")),
 		DatabaseDSN:           getEnv("DATABASE_DSN", os.Getenv("POSTGRES_DSN")),
@@ -335,10 +349,10 @@ func LoadFromEnv() (*Config, error) {
 		MasterAESKeyHex:       masterHex,
 		EntitlementEd25519Hex: ed25519Hex,
 		AdminPhone:            getEnv("ADMIN_PHONE", "13800000000"),
-		AdminPassword:         getEnv("ADMIN_PASSWORD", "Admin@2026"),
+		AdminPassword:         adminPass,
 		AdminName:             getEnv("ADMIN_NAME", "系统管理员"),
 		InitUserPhone:         getEnv("INIT_USER_PHONE", "13800138000"),
-		InitUserPassword:      getEnv("INIT_USER_PASSWORD", "User@2026"),
+		InitUserPassword:      initUserPass,
 		InitUserName:          getEnv("INIT_USER_NAME", "默认创作者"),
 		Upload: UploadConfig{
 			Mode:         uploadMode,
@@ -463,6 +477,24 @@ func resolveEd25519Hex(rawHex string, isProd bool) (string, error) {
 		return "", fmt.Errorf("ENTITLEMENT_ED25519_SEED is required in production")
 	}
 	return "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210", nil
+}
+
+func parseTrustedProxies(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return []string{"127.0.0.1", "::1"}
+	}
+	parts := strings.Split(trimmed, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if clean := strings.TrimSpace(p); clean != "" {
+			out = append(out, clean)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"127.0.0.1", "::1"}
+	}
+	return out
 }
 
 func getEnv(key, fallback string) string {

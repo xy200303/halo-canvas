@@ -4,7 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { Play, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { adminRequest, normalizePage, queryClient } from '@/api/client';
+import { adminRequest, fetchAllAdminPages, normalizePage, queryClient } from '@/api/client';
 import { AiBrandIcon } from '@/components/AiBrandIcon';
 import { DataTable } from '@/components/admin/data-table/DataTable';
 import { RecordDetails, RecordId } from '@/components/admin/data-table/RecordDetails';
@@ -174,9 +174,11 @@ export function TasksPage() {
               ? 'success'
               : bs === 'held' || bs === 'dispatched' || bs === 'settling'
                 ? 'blue'
-                : bs === 'pending_verify'
+                : bs === 'pending_usage' || bs === 'pending_verify'
                   ? 'warning'
-                  : 'default';
+                  : bs === 'released_review'
+                    ? 'cyan'
+                    : 'default';
           return <Badge tone={tone}>{bs}</Badge>;
         },
       },
@@ -225,11 +227,12 @@ export function TasksPage() {
           const settled = item.settled_yuan ?? item.charged_yuan ?? '0';
           const cost = item.cost_yuan ?? item.upstream_cost_yuan ?? '0';
           const profit = item.gross_profit_yuan ?? toDecimal(settled).sub(toDecimal(cost)).toString();
+          const bs = item.billing_state || (item.status === 'succeeded' ? 'settled' : item.status);
           const canRefund =
             canWrite &&
             item.status !== 'refunded' &&
-            item.billing_state !== 'refunded' &&
-            (toDecimal(settled).gt(0) || item.billing_state === 'held');
+            !['cancelled', 'released_review', 'refunded'].includes(bs) &&
+            (toDecimal(settled).gt(0) || ['dispatched', 'held', 'pending_usage', 'pending_verify'].includes(bs));
 
           return (
             <div className="flex flex-wrap items-center justify-center gap-1">
@@ -314,7 +317,7 @@ export function TasksPage() {
                 <Button
                   variant="link"
                   size="link"
-                  className="text-amber-600 dark:text-amber-400"
+                  className="text-warning"
                   onClick={() => setRefundTask(item)}
                 >
                   <RotateCcw />
@@ -348,7 +351,17 @@ export function TasksPage() {
         rowKey="id"
         columns={columns}
         urlPrefix="tasks"
-        remotePage={{ total: tasksQuery.data?.total ?? 0 }}
+        remotePage={{
+          total: tasksQuery.data?.total ?? 0,
+          exportRows: () =>
+            fetchAllAdminPages<GenTaskDTO>('/admin/api/v1/tasks', {
+              user_id: search.tasks_user_id,
+              model_key: search.tasks_model_key,
+              media_type: search.tasks_media_type,
+              status: search.tasks_status,
+              billing_state: search.tasks_billing_state,
+            }),
+        }}
         loading={tasksQuery.isLoading}
         error={tasksQuery.error instanceof Error ? tasksQuery.error.message : null}
         onRefresh={() => void tasksQuery.refetch()}
@@ -365,8 +378,9 @@ export function TasksPage() {
             name: 'status',
             label: '执行状态',
             options: [
-              { value: 'succeeded', label: '成功 (succeeded)' },
+              { value: 'queued', label: '排队中 (queued)' },
               { value: 'running', label: '运行中 (running)' },
+              { value: 'succeeded', label: '成功 (succeeded)' },
               { value: 'failed', label: '失败 (failed)' },
               { value: 'refunded', label: '已退费 (refunded)' },
             ],
@@ -375,10 +389,11 @@ export function TasksPage() {
             name: 'billing_state',
             label: '计费状态',
             options: [
-              { value: 'held', label: '预冻结中 (held)' },
+              { value: 'dispatched', label: '已派发预冻中 (dispatched)' },
               { value: 'settled', label: '已实扣结算 (settled)' },
-              { value: 'pending_verify', label: '待核实用量 (pending_verify)' },
-              { value: 'released', label: '已解冻释放 (released)' },
+              { value: 'pending_usage', label: '待核实用量 (pending_usage)' },
+              { value: 'cancelled', label: '已取消解冻 (cancelled)' },
+              { value: 'released_review', label: '合规拦截零扣费 (released_review)' },
               { value: 'refunded', label: '已冲正退回 (refunded)' },
             ],
           },

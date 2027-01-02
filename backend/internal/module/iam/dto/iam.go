@@ -124,6 +124,10 @@ type SetUserRoleRequest struct {
 	Role string `json:"role"`
 }
 
+type UpdateUserStatusRequest struct {
+	Status string `json:"status"`
+}
+
 type CreateAdminRequest struct {
 	Phone    string `json:"phone"`
 	Password string `json:"password"`

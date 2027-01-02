@@ -4,7 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { Coins, Crown, Wallet } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { adminRequest, normalizePage, queryClient } from '@/api/client';
+import { adminRequest, fetchAllAdminPages, normalizePage, queryClient } from '@/api/client';
 import { DataTable } from '@/components/admin/data-table/DataTable';
 import { RecordDetails, RecordId } from '@/components/admin/data-table/RecordDetails';
 import { DeleteButton } from '@/components/admin/DeleteButton';
@@ -117,11 +117,11 @@ export function SubscriptionsWalletsPage() {
   });
 
   const adjustMutation = useMutation({
-    mutationFn: async (params: { userId: string; delta_yuan: string; remark: string }) =>
-      adminRequest(`/admin/api/v1/users/${encodeURIComponent(params.userId)}/adjust-credits`, {
+    mutationFn: async (params: { userId: string; amount_yuan: string; remark: string }) =>
+      adminRequest(`/admin/api/v1/wallets/${encodeURIComponent(params.userId)}/adjust`, {
         method: 'POST',
         body: {
-          delta_yuan: params.delta_yuan,
+          amount_yuan: params.amount_yuan,
           remark: params.remark,
         },
       }),
@@ -130,6 +130,7 @@ export function SubscriptionsWalletsPage() {
       setAdjustTarget(null);
       void queryClient.invalidateQueries({ queryKey: ['admin-billing-wallets'] });
       void queryClient.invalidateQueries({ queryKey: ['admin-billing-ledger'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-system-users'] });
       void queryClient.invalidateQueries({ queryKey: ['admin-dashboard-summary'] });
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : t('common.actionFailed')),
@@ -294,7 +295,7 @@ export function SubscriptionsWalletsPage() {
         cell: ({ row }) => {
           const frz = toDecimal(row.original.frozen_yuan);
           return (
-            <span className={frz.gt(0) ? 'font-medium text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}>
+            <span className={frz.gt(0) ? 'font-medium text-warning' : 'text-muted-foreground'}>
               {formatYuan(frz, { minDecimals: 2, maxDecimals: 6 })}
             </span>
           );
@@ -306,7 +307,7 @@ export function SubscriptionsWalletsPage() {
         size: 165,
         meta: { align: 'right' },
         cell: ({ row }) => (
-          <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+          <span className="font-semibold text-success">
             {formatYuan(row.original.available_yuan, { minDecimals: 2, maxDecimals: 6 })}
           </span>
         ),
@@ -414,7 +415,14 @@ export function SubscriptionsWalletsPage() {
           rowKey="id"
           columns={subColumns}
           urlPrefix="subs"
-          remotePage={{ total: subsQuery.data?.total ?? 0 }}
+          remotePage={{
+            total: subsQuery.data?.total ?? 0,
+            exportRows: () =>
+              fetchAllAdminPages<SubscriptionRowDTO>('/admin/api/v1/subscriptions', {
+                user_id: search.subs_user_id,
+                status: search.subs_status,
+              }),
+          }}
           loading={subsQuery.isLoading}
           error={subsQuery.error instanceof Error ? subsQuery.error.message : null}
           onRefresh={() => void subsQuery.refetch()}
@@ -461,7 +469,14 @@ export function SubscriptionsWalletsPage() {
           rowKey="user_id"
           columns={walletColumns}
           urlPrefix="wallets"
-          remotePage={{ total: walletsQuery.data?.total ?? 0 }}
+          remotePage={{
+            total: walletsQuery.data?.total ?? 0,
+            exportRows: () =>
+              fetchAllAdminPages<WalletRowDTO>('/admin/api/v1/wallets', {
+                keyword: search.wallets_keyword,
+                user_id: search.wallets_keyword,
+              }),
+          }}
           loading={walletsQuery.isLoading}
           error={walletsQuery.error instanceof Error ? walletsQuery.error.message : null}
           onRefresh={() => void walletsQuery.refetch()}
@@ -489,7 +504,7 @@ export function SubscriptionsWalletsPage() {
             }
             adjustMutation.mutate({
               userId: adjustTarget.userId,
-              delta_yuan: d.toFixed(6).replace(/\.?0+$/, '') || '0',
+              amount_yuan: d.toFixed(6).replace(/\.?0+$/, '') || '0',
               remark: adjustTarget.remark.trim(),
             });
           }}

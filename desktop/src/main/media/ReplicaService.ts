@@ -116,11 +116,13 @@ export class ReplicaService {
         const buf = Buffer.from(await resp.arrayBuffer());
         if (buf.byteLength > 0 && buf.byteLength <= 150 * 1024 * 1024) {
           const key = `import_vid_${Date.now()}`;
+          const localToken = process.env.HALO_LOCAL_TOKEN?.trim();
           await fetch(`${this.getGatewayUrl()}/api/assets/media/${key}`, {
             method: 'PUT',
             headers: {
               'Content-Type': ct.startsWith('video/') ? ct : 'video/mp4',
               'x-canvas-client-id': 'halo-replica',
+              ...(localToken ? { 'x-halo-local-token': localToken } : {}),
             },
             body: new Uint8Array(buf),
           });
@@ -131,11 +133,13 @@ export class ReplicaService {
         const buf = Buffer.from(await resp.arrayBuffer());
         if (buf.byteLength > 0 && buf.byteLength <= 25 * 1024 * 1024) {
           const key = `import_img_${Date.now()}`;
+          const localToken = process.env.HALO_LOCAL_TOKEN?.trim();
           await fetch(`${this.getGatewayUrl()}/api/assets/images/${key}`, {
             method: 'PUT',
             headers: {
               'Content-Type': ct.startsWith('image/') ? ct : 'image/png',
               'x-canvas-client-id': 'halo-replica',
+              ...(localToken ? { 'x-halo-local-token': localToken } : {}),
             },
             body: new Uint8Array(buf),
           });
@@ -393,10 +397,17 @@ export class ReplicaService {
     shotCount?: number;
     textModelValue?: string;
   }): Promise<{ totalDurationMs: number; shots: ReplicaShotPlan[]; usedModel?: string }> {
-    if (!options.video || (!options.video.storageKey && !options.video.filePath)) {
+    let resolvedVideo = options.video;
+    if (resolvedVideo && !resolvedVideo.storageKey && !resolvedVideo.filePath && resolvedVideo.url?.trim()) {
+      const imported = await this.importFromLink(resolvedVideo.url.trim());
+      if (imported.mediaStorageKey) {
+        resolvedVideo = { storageKey: imported.mediaStorageKey, collection: 'media' };
+      }
+    }
+    if (!resolvedVideo || (!resolvedVideo.storageKey && !resolvedVideo.filePath)) {
       throw new Error('请先选择或导入参考视频节点后再执行拆镜');
     }
-    const probe = await this.ffmpegSvc.probeMedia(options.video, 18000);
+    const probe = await this.ffmpegSvc.probeMedia(resolvedVideo, 18000);
 
     const lines = (options.transcriptLines ?? []).map((l) => l.trim()).filter(Boolean);
     const count = Math.min(
@@ -455,7 +466,7 @@ export class ReplicaService {
       const startSec = Number((i * segSec).toFixed(2));
       const endSec = Number(Math.min(probe.durationMs / 1000, (i + 1) * segSec).toFixed(2));
       const midSec = Number(((startSec + endSec) / 2).toFixed(2));
-      const frame = await this.ffmpegSvc.extractVideoFrame(options.video, {
+      const frame = await this.ffmpegSvc.extractVideoFrame(resolvedVideo, {
         mode: 'timestamp',
         timestampSec: midSec,
       });

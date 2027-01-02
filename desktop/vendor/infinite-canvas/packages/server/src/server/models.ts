@@ -16,7 +16,17 @@ import { appendFile } from "node:fs/promises";
 import path from "node:path";
 import { requestSignal } from "./request-signal.js";
 
-/** 模型失败的完整诊断只写私有日志；页面只收到错误码与模型服务返回的错误说明。 */
+function normalizeBaseUrl(rawUrl: string | undefined): string {
+    return (rawUrl ?? "").trim().replace(/\/+$/, "");
+}
+
+function normalizeHttpOrigin(rawUrl: string | undefined): string | null {
+    const trimmed = normalizeBaseUrl(rawUrl);
+    if (!trimmed || !URL.canParse(trimmed)) return null;
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.origin.toLowerCase();
+}
 async function logModelFailure(storage: FsStorage, line: string) {
     try { await appendFile(path.join(storage.directory, "private", "model-diagnostics.log"), `${new Date().toISOString()} ${line.slice(0, 1000)}\n`, "utf8"); }
     catch { /* 诊断日志失败不影响请求 */ }
@@ -94,8 +104,32 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
         if (!input.success) return void res.status(400).json({ reachable: false, latencyMs: 0, message: "参数不完整" });
 
         const stored = await findChannelGroup(storage, input.data.groupId).catch(() => null);
-        const effectiveBase = (input.data.baseUrl ?? stored?.channel.baseUrl ?? "").trim().replace(/\/+$/, "");
-        const effectiveKey = (input.data.apiKey?.trim() || stored?.group.apiKey?.trim() || "");
+        const hasProvidedBase = typeof input.data.baseUrl === "string" && input.data.baseUrl.trim().length > 0;
+        const providedBase = hasProvidedBase ? normalizeBaseUrl(input.data.baseUrl) : undefined;
+        const storedBase = normalizeBaseUrl(stored?.channel.baseUrl);
+        const isOfficialVirtual =
+            input.data.groupId === "halo-official-group" || stored?.channel.id === "halo-official";
+
+        if (isOfficialVirtual && providedBase !== undefined && providedBase !== storedBase) {
+            return void res.status(403).json({
+                reachable: false,
+                latencyMs: 0,
+                message: "官方托管渠道不允许覆盖服务地址进行探测",
+            });
+        }
+
+        let allowStoredKeyFallback = true;
+        if (providedBase !== undefined) {
+            const providedOrigin = normalizeHttpOrigin(providedBase);
+            const storedOrigin = normalizeHttpOrigin(storedBase);
+            if (!providedOrigin || !storedOrigin || providedOrigin !== storedOrigin) {
+                allowStoredKeyFallback = false;
+            }
+        }
+
+        const effectiveBase = providedBase ?? storedBase;
+        const explicitKey = input.data.apiKey?.trim() || "";
+        const effectiveKey = explicitKey || (allowStoredKeyFallback ? stored?.group.apiKey?.trim() || "" : "");
         const scriptId = (
             input.data.scriptId ??
             stored?.channel.defaultScriptId ??
@@ -105,6 +139,13 @@ export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks)
 
         if (!/^https?:\/\//i.test(effectiveBase)) {
             return void res.json({ reachable: false, latencyMs: 0, message: "请先填写以 http:// 或 https:// 开头的服务地址" });
+        }
+        if (!allowStoredKeyFallback && !explicitKey) {
+            return void res.status(400).json({
+                reachable: false,
+                latencyMs: 0,
+                message: "修改服务地址域名时请重新输入 API Key 密钥后再测试",
+            });
         }
         if (!effectiveKey) {
             return void res.json({ reachable: false, latencyMs: 0, message: "请先填写 API Key 密钥后再测试" });

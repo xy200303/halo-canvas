@@ -169,9 +169,13 @@ func (s *Service) SaveFile(ctx context.Context, in filecontract.SaveFileInput) (
 	return &out, nil
 }
 
+func isFileExpired(rec *filecontract.FileRecord, now time.Time) bool {
+	return rec != nil && rec.ExpiresAt != nil && !rec.ExpiresAt.After(now)
+}
+
 func (s *Service) GetFileMeta(ctx context.Context, fileID string) (*filecontract.FileRecord, error) {
 	rec, err := s.store.GetByID(ctx, strings.TrimSpace(fileID))
-	if err != nil || rec == nil {
+	if err != nil || rec == nil || isFileExpired(rec, time.Now()) {
 		return nil, errs.NotFound()
 	}
 	out := s.withSignedURL(*rec)
@@ -181,7 +185,7 @@ func (s *Service) GetFileMeta(ctx context.Context, fileID string) (*filecontract
 // ReadFileContent 严格按上传时持久化的 Storage 驱动读取内容或签发云存储临时跳转链接。
 func (s *Service) ReadFileContent(ctx context.Context, fileID string) (*filecontract.FileRecord, []byte, string, error) {
 	rec, err := s.store.GetByID(ctx, strings.TrimSpace(fileID))
-	if err != nil || rec == nil {
+	if err != nil || rec == nil || isFileExpired(rec, time.Now()) {
 		return nil, nil, "", errs.NotFound()
 	}
 	meta := s.withSignedURL(*rec)
@@ -327,6 +331,9 @@ func (s *Service) DeleteFile(ctx context.Context, ownerUserID string, isAdmin bo
 	}
 
 	if !isAdmin {
+		if rec.Scene == filecontract.SceneInvoice || rec.Scene == filecontract.SceneRelease {
+			return errs.Forbidden(errs.CodeForbidden)
+		}
 		caller := strings.TrimSpace(ownerUserID)
 		if caller == "" {
 			return errs.Forbidden(errs.CodeForbidden)

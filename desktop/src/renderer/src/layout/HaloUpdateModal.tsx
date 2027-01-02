@@ -20,6 +20,8 @@ export interface HaloRendererAppRelease {
   version: string;
   min_version: string;
   download_url: string;
+  sha256?: string;
+  is_active?: boolean;
   release_notes: string;
   is_mandatory: boolean;
   published_at: string;

@@ -24,7 +24,8 @@ func (h *Handler) RegisterRoutes(r *gin.Engine, access *middleware.Access) {
 
 	adm.GET("/models", access.Require("models:read"), h.AdminListModels)
 	adm.POST("/models", access.Require("models:write"), h.AdminUpsertModel)
-	adm.DELETE("/models/:modelKey", access.Require("models:write"), h.AdminDeleteModel)
+	adm.DELETE("/models", access.Require("models:write"), h.AdminDeleteModel)
+	adm.DELETE("/models/*modelKey", access.Require("models:write"), h.AdminDeleteModel)
 
 	adm.GET("/providers", access.Require("models:read"), h.AdminListProviders)
 	adm.POST("/providers", access.Require("models:write"), h.AdminUpsertProvider)

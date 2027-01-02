@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { formatBeijingDate } from '../../shared/beijingTime';
 import type { SqliteCommercialStore } from '../commercial/SqliteCommercialStore';
@@ -104,5 +104,61 @@ export class PoolAndBackupService {
       restored++;
     }
     return { restoredProjects: restored };
+  }
+
+  async syncProjectsToCloud(): Promise<{
+    localSnapshot: BackupSnapshotInfo | null;
+    cloudSyncedCount: number;
+    cloudSkipped: boolean;
+  }> {
+    const localSnapshot = this.runDailyAutoBackup(true);
+    const st = this.store.readState();
+    if (!st.accessToken || !st.cloudApiBase) {
+      return { localSnapshot, cloudSyncedCount: 0, cloudSkipped: true };
+    }
+    const projectsDir = join(this.workspaceDir, 'projects');
+    if (!existsSync(projectsDir)) {
+      return { localSnapshot, cloudSyncedCount: 0, cloudSkipped: false };
+    }
+    const base = st.cloudApiBase.replace(/\/+$/, '');
+    let cloudSyncedCount = 0;
+    for (const file of readdirSync(projectsDir)) {
+      if (!file.endsWith('.json')) continue;
+      try {
+        const rawText = readFileSync(join(projectsDir, file), 'utf8');
+        const parsed = JSON.parse(rawText) as {
+          value?: { id?: string; title?: string; nodes?: unknown[] };
+          id?: string;
+          title?: string;
+          nodes?: unknown[];
+        };
+        const doc = parsed?.value && typeof parsed.value === 'object' ? parsed.value : parsed;
+        const projId = String(doc?.id || file.slice(0, -5)).trim();
+        if (!projId) continue;
+        const graphText = JSON.stringify(doc);
+        const resp = await fetch(`${base}/api/v1/projects/sync`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Locale': st.locale === 'en-US' ? 'en-US' : 'zh-CN',
+            Authorization: `Bearer ${st.accessToken}`,
+          },
+          body: JSON.stringify({
+            id: projId,
+            title: doc?.title || projId,
+            node_count: Array.isArray(doc?.nodes) ? doc.nodes.length : 0,
+            size_bytes: Buffer.byteLength(graphText, 'utf8'),
+            graph_json: doc,
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (resp.ok) {
+          cloudSyncedCount += 1;
+        }
+      } catch {
+        // Best-effort per-project sync
+      }
+    }
+    return { localSnapshot, cloudSyncedCount, cloudSkipped: false };
   }
 }

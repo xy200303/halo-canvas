@@ -4,7 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { Check, ShieldBan } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { adminRequest, normalizePage, queryClient } from '@/api/client';
+import { adminRequest, fetchAllAdminPages, normalizePage, queryClient } from '@/api/client';
 import { DataTable } from '@/components/admin/data-table/DataTable';
 import { RecordDetails, RecordId } from '@/components/admin/data-table/RecordDetails';
 import { DeleteButton } from '@/components/admin/DeleteButton';
@@ -56,7 +56,6 @@ export function ModerationPage() {
       pageSize,
       search.mod_user_id ?? '',
       search.mod_decision ?? '',
-      search.mod_scene ?? '',
     ],
     queryFn: async () => {
       const raw = await adminRequest<unknown>('/admin/api/v1/moderation', {
@@ -65,7 +64,6 @@ export function ModerationPage() {
           page_size: pageSize,
           user_id: search.mod_user_id,
           decision: search.mod_decision,
-          scene: search.mod_scene,
         },
       });
       return normalizePage<ModerationLogDTO>(raw, page, pageSize);
@@ -218,7 +216,14 @@ export function ModerationPage() {
         rowKey="id"
         columns={columns}
         urlPrefix="mod"
-        remotePage={{ total: modQuery.data?.total ?? 0 }}
+        remotePage={{
+          total: modQuery.data?.total ?? 0,
+          exportRows: () =>
+            fetchAllAdminPages<ModerationLogDTO>('/admin/api/v1/moderation', {
+              user_id: search.mod_user_id,
+              decision: search.mod_decision,
+            }),
+        }}
         loading={modQuery.isLoading}
         error={modQuery.error instanceof Error ? modQuery.error.message : null}
         onRefresh={() => void modQuery.refetch()}
@@ -232,15 +237,6 @@ export function ModerationPage() {
               { value: 'block', label: '已拦截 (block)' },
               { value: 'review', label: '待复核 (review)' },
               { value: 'pass', label: '已放行 (pass)' },
-            ],
-          },
-          {
-            name: 'scene',
-            label: '业务场景',
-            options: [
-              { value: 'prompt', label: '提示词输入 (prompt)' },
-              { value: 'output', label: '生成产物 (output)' },
-              { value: 'community', label: '社区发布 (community)' },
             ],
           },
         ]}

@@ -11,18 +11,15 @@ import (
 	"time"
 
 	"halo-canvas/internal/module/system/service"
+	"halo-canvas/internal/shared/netguard"
 )
 
-type PluginRegistryClient struct {
-	httpClient *http.Client
-}
+type PluginRegistryClient struct{}
 
 var _ service.PluginFetcher = (*PluginRegistryClient)(nil)
 
 func NewPluginRegistryClient() *PluginRegistryClient {
-	return &PluginRegistryClient{
-		httpClient: &http.Client{Timeout: 5 * time.Second},
-	}
+	return &PluginRegistryClient{}
 }
 
 func resolveRelativeAgainstRegistry(base *url.URL, raw string) string {
@@ -39,6 +36,10 @@ func resolveRelativeAgainstRegistry(base *url.URL, raw string) string {
 
 func (c *PluginRegistryClient) FetchNormalizedIndex(ctx context.Context, registryURL string) ([]byte, error) {
 	regURL := strings.TrimSpace(registryURL)
+	allowPrivate := netguard.AllowPrivateFromEnv()
+	if err := netguard.ValidateExternalURL(regURL, allowPrivate); err != nil {
+		return nil, err
+	}
 	baseParsed, err := url.Parse(regURL)
 	if err != nil {
 		return nil, err
@@ -47,7 +48,7 @@ func (c *PluginRegistryClient) FetchNormalizedIndex(ctx context.Context, registr
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := netguard.NewSafeHTTPClient(5*time.Second, allowPrivate).Do(req)
 	if err != nil {
 		return nil, err
 	}

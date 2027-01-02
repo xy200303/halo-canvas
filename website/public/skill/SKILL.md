@@ -15,10 +15,13 @@ halo tool list                                           # List all builtin & pl
 halo tool schema canvas_compose_video                    # Inspect JSON Schema for a tool
 halo tool call canvas_get_state --input "{}"             # Read active canvas summary
 halo replica import "https://v.douyin.com/..."           # Import link or share copy
+halo replica split --video import_vid_01 --shots 6       # Split workspace video into storyboard shots
 halo voice synth --text "这一句旁白控制在三十五字以内"    # Synthesize voiceover using "My Voice"
 halo layout tidy                                         # Auto-tidy storyboard rows
-halo publish status                                      # Check bound social accounts & titleMax/descMax
-halo backup run                                          # Trigger local canvas snapshot backup
+halo pool status                                         # Inspect configured model channels
+halo publish status                                      # Check 7 social platform specs & titleMax/descMax
+halo publish submit --platform douyin --video v1 --desc "短片正文" --title "短片标题"
+halo backup cloud-sync                                   # Create local snapshot & sync canvas topology to cloud
 ```
 
 ## 2. Standard Storyboard -> Voiceover -> Video -> Speech-Led Composition -> Publish SOP

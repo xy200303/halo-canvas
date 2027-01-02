@@ -13,12 +13,17 @@ type Actor struct {
 	UserID       string
 	Phone        string
 	Nickname     string
+	TokenVersion int
 	Roles        []string
 	IsSuperAdmin bool
 	permSet      map[string]struct{}
 }
 
 func NewActor(userID, phone, nickname string, roles, perms []string) Actor {
+	return NewActorWithTokenVersion(userID, phone, nickname, 1, roles, perms)
+}
+
+func NewActorWithTokenVersion(userID, phone, nickname string, tokenVersion int, roles, perms []string) Actor {
 	set := make(map[string]struct{}, len(perms))
 	for _, p := range perms {
 		if trimmed := strings.TrimSpace(p); trimmed != "" {
@@ -32,14 +37,30 @@ func NewActor(userID, phone, nickname string, roles, perms []string) Actor {
 			break
 		}
 	}
+	if tokenVersion <= 0 {
+		tokenVersion = 1
+	}
 	return Actor{
 		UserID:       strings.TrimSpace(userID),
 		Phone:        strings.TrimSpace(phone),
 		Nickname:     strings.TrimSpace(nickname),
+		TokenVersion: tokenVersion,
 		Roles:        roles,
 		IsSuperAdmin: isSuper,
 		permSet:      set,
 	}
+}
+
+func (a Actor) HasAdminConsoleAccess() bool {
+	if !a.Authenticated() {
+		return false
+	}
+	for p := range a.permSet {
+		if !strings.HasPrefix(p, "client:") {
+			return true
+		}
+	}
+	return false
 }
 
 func (a Actor) Authenticated() bool {

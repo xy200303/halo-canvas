@@ -22,6 +22,7 @@ func startMiniRESPServer(t *testing.T) string {
 
 	var mu sync.Mutex
 	kv := map[string]string{}
+	ttlMs := map[string]int64{}
 
 	go func() {
 		for {
@@ -57,8 +58,22 @@ func startMiniRESPServer(t *testing.T) string {
 					switch cmd {
 					case "PING":
 						_, _ = c.Write([]byte("+PONG\r\n"))
-					case "AUTH", "SELECT", "PEXPIRE", "CLIENT":
+					case "AUTH", "SELECT", "CLIENT":
 						_, _ = c.Write([]byte("+OK\r\n"))
+					case "PEXPIRE":
+						if len(args) >= 3 {
+							ms, _ := strconv.ParseInt(args[2], 10, 64)
+							ttlMs[args[1]] = ms
+						}
+						_, _ = c.Write([]byte(":1\r\n"))
+					case "PTTL":
+						tVal := int64(-1)
+						if _, exists := kv[args[1]]; !exists {
+							tVal = -2
+						} else if ms, hasTTL := ttlMs[args[1]]; hasTTL && ms > 0 {
+							tVal = ms
+						}
+						_, _ = fmt.Fprintf(c, ":%d\r\n", tVal)
 					case "SET":
 						kv[args[1]] = args[2]
 						_, _ = c.Write([]byte("+OK\r\n"))
@@ -71,6 +86,7 @@ func startMiniRESPServer(t *testing.T) string {
 					case "DEL":
 						for _, k := range args[1:] {
 							delete(kv, k)
+							delete(ttlMs, k)
 						}
 						_, _ = c.Write([]byte(":1\r\n"))
 					case "INCR":
@@ -78,6 +94,23 @@ func startMiniRESPServer(t *testing.T) string {
 						cur++
 						kv[args[1]] = strconv.FormatInt(cur, 10)
 						_, _ = fmt.Fprintf(c, ":%d\r\n", cur)
+					case "EVALSHA":
+						_, _ = c.Write([]byte("-NOSCRIPT No matching script. Please use EVAL.\r\n"))
+					case "EVAL":
+						// EVAL <script> 1 <key> <window_ms>
+						if len(args) >= 5 {
+							k := args[3]
+							winMs, _ := strconv.ParseInt(args[4], 10, 64)
+							cur, _ := strconv.ParseInt(kv[k], 10, 64)
+							cur++
+							kv[k] = strconv.FormatInt(cur, 10)
+							if winMs > 0 && (cur == 1 || ttlMs[k] <= 0) {
+								ttlMs[k] = winMs
+							}
+							_, _ = fmt.Fprintf(c, ":%d\r\n", cur)
+						} else {
+							_, _ = c.Write([]byte("-ERR wrong number of arguments for eval\r\n"))
+						}
 					default:
 						_, _ = c.Write([]byte("-ERR unsupported command\r\n"))
 					}

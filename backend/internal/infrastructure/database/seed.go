@@ -20,14 +20,7 @@ const (
 	SeedWalletCreatorID  = "01940000-0000-7000-8000-000000000022"
 )
 
-var requiredAdminAntiLockoutPerms = []string{
-	"menu.dashboard",
-	"dashboard:read",
-	"menu.system.roles",
-	"menu.system.users",
-	"system:read",
-	"system:write",
-}
+var requiredAdminAntiLockoutPerms = opregistry.Default.AllCodes()
 
 // SeedBaseline 幂等初始化内置角色、Casbin 权限规则、默认超管与创作者账号、零余额钱包以及内置数据字典。
 func SeedBaseline(ctx context.Context, store *Store, cfg config.Config) error {
@@ -179,20 +172,15 @@ func seedBuiltinDictionaries(tx *gorm.DB) error {
 	return nil
 }
 
-// ClaimSeedOnce 在 sys_configs 中幂等声明一次性种子标记。
+// ClaimSeedOnce 在 sys_configs 中原子幂等声明一次性种子标记。
 func ClaimSeedOnce(db *gorm.DB, seedKey string) bool {
 	if db == nil || strings.TrimSpace(seedKey) == "" {
 		return false
 	}
 	key := "seed_init:" + strings.TrimSpace(seedKey)
-	var count int64
-	if err := db.Table("sys_configs").Where("key = ?", key).Count(&count).Error; err == nil && count > 0 {
-		return false
-	}
-	_ = db.Exec(`
-		INSERT INTO sys_configs (key, value_text, description)
-		VALUES ($1, '1', 'one-time initial seed marker')
-		ON CONFLICT (key) DO NOTHING
-	`, key).Error
-	return true
+	res := db.Exec(
+		"INSERT INTO sys_configs (key, value_text, description, updated_at) VALUES (?, '1', 'one-time initial seed marker', NOW()) ON CONFLICT (key) DO NOTHING",
+		key,
+	)
+	return res.Error == nil && res.RowsAffected == 1
 }

@@ -269,7 +269,7 @@ export function HaloLayout({ children }: { children: ReactNode }) {
   }, [assetCount, hydrate, hydrated, inCanvas, signedIn]);
 
   useEffect(() => {
-    if (!hydrated || !signedIn) return;
+    if (!hydrated) return;
     const timer = window.setTimeout(() => {
       void haloLocalApi<HaloRendererUpdateStatus>('/api/halo/update/status?check=1')
         .then((next) => {
@@ -279,9 +279,9 @@ export function HaloLayout({ children }: { children: ReactNode }) {
           }
         })
         .catch(() => {});
-    }, 1200);
+    }, 800);
     return () => window.clearTimeout(timer);
-  }, [hydrated, signedIn]);
+  }, [hydrated]);
 
   useEffect(() => {
     const onPreferencesUpdated = () => {
@@ -494,11 +494,29 @@ export function HaloLayout({ children }: { children: ReactNode }) {
 
   if (!signedIn) {
     return (
-      <HaloAuthGate
-        hasDesktopWindowControls={hasDesktopWindowControls}
-        winState={winState}
-        onWindowStateChange={setWinState}
-      />
+      <>
+        <HaloAuthGate
+          hasDesktopWindowControls={hasDesktopWindowControls}
+          winState={winState}
+          onWindowStateChange={setWinState}
+          updateStatus={updateStatus}
+          onOpenUpdate={() => {
+            setUpdateOpen(true);
+            if (!updateStatus || updateStatus.state === 'idle' || updateStatus.state === 'error') {
+              void haloLocalApi<HaloRendererUpdateStatus>('/api/halo/update/status?check=1')
+                .then((next) => setUpdateStatus(next))
+                .catch(() => {});
+            }
+          }}
+        />
+        <HaloUpdateModal
+          open={updateOpen}
+          locale={locale}
+          status={updateStatus}
+          onStatusChange={setUpdateStatus}
+          onOpenChange={setUpdateOpen}
+        />
+      </>
     );
   }
 

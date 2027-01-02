@@ -843,6 +843,17 @@ func (s *Store) ApplySettlement(ctx context.Context, in billingcontract.SettleIn
 				return errs.NotFound()
 			}
 			domHold := h.toDomain()
+			if in.NotStarted {
+				if domHold.State == "settled" {
+					return errs.Conflict(errs.CodeHoldConflict, map[string]string{"state": "settled"})
+				}
+				if domHold.State != "reserved" && domHold.State != "cancelled" && domHold.State != "released_review" {
+					return errs.Conflict(errs.CodeDispatchForbidden, map[string]string{"state": domHold.State})
+				}
+				if domHold.State == "reserved" && domHold.DispatchedAt != nil {
+					return errs.Conflict(errs.CodeDispatchForbidden, map[string]string{"state": "dispatched"})
+				}
+			}
 			if domHold.State == "settled" || domHold.State == "cancelled" || domHold.State == "released_review" {
 				settled := decimal.Zero
 				cost := decimal.Zero
@@ -1014,6 +1025,17 @@ func (s *Store) ApplySettlement(ctx context.Context, in billingcontract.SettleIn
 	h, ok := s.holds[in.HoldID]
 	if !ok {
 		return nil, errs.NotFound()
+	}
+	if in.NotStarted {
+		if h.State == "settled" {
+			return nil, errs.Conflict(errs.CodeHoldConflict, map[string]string{"state": "settled"})
+		}
+		if h.State != "reserved" && h.State != "cancelled" && h.State != "released_review" {
+			return nil, errs.Conflict(errs.CodeDispatchForbidden, map[string]string{"state": h.State})
+		}
+		if h.State == "reserved" && h.DispatchedAt != nil {
+			return nil, errs.Conflict(errs.CodeDispatchForbidden, map[string]string{"state": "dispatched"})
+		}
 	}
 	if h.State == "settled" || h.State == "cancelled" || h.State == "released_review" {
 		settled := decimal.Zero
@@ -1236,34 +1258,58 @@ func markQueueCompletedPG(tx *gorm.DB, holdID, queueID string, now time.Time) er
 	}).Error
 }
 
+const maxSettlementAttempts = 20
+
 func (s *Store) ClaimPendingSettlements(ctx context.Context, now time.Time, limit int) ([]billingservice.SettlementQueueItem, error) {
+	if limit <= 0 {
+		limit = 50
+	}
 	if s.pgEnabled() {
-		var rows []settlementQueueRow
-		err := s.db.DB.WithContext(ctx).
-			Where("state = 'pending' AND next_retry_at <= ?", now).
-			Order("next_retry_at ASC").
-			Limit(limit).
-			Find(&rows).Error
+		var out []billingservice.SettlementQueueItem
+		err := s.db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&settlementQueueRow{}).
+				Where("state = 'pending' AND attempts >= ?", maxSettlementAttempts).
+				Updates(map[string]any{
+					"state":      "failed",
+					"last_error": "max settlement attempts exceeded",
+					"updated_at": now,
+				}).Error; err != nil {
+				return err
+			}
+			var rows []settlementQueueRow
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
+				Where("state = 'pending' AND attempts < ? AND next_retry_at <= ?", maxSettlementAttempts, now).
+				Order("next_retry_at ASC").
+				Limit(limit).
+				Find(&rows).Error; err != nil {
+				return err
+			}
+			out = make([]billingservice.SettlementQueueItem, 0, len(rows))
+			nextRetry := now.Add(30 * time.Second)
+			for _, r := range rows {
+				nextAttempts := r.Attempts + 1
+				if err := tx.Model(&settlementQueueRow{}).Where("id = ?", r.ID).Updates(map[string]any{
+					"attempts":      nextAttempts,
+					"next_retry_at": nextRetry,
+					"updated_at":    now,
+				}).Error; err != nil {
+					return err
+				}
+				out = append(out, billingservice.SettlementQueueItem{
+					ID:          r.ID,
+					HoldID:      r.HoldID,
+					Payload:     r.Payload,
+					Attempts:    nextAttempts,
+					State:       r.State,
+					LastError:   r.LastError,
+					NextRetryAt: nextRetry,
+					CreatedAt:   r.CreatedAt,
+				})
+			}
+			return nil
+		})
 		if err != nil {
 			return nil, err
-		}
-		out := make([]billingservice.SettlementQueueItem, 0, len(rows))
-		for _, r := range rows {
-			_ = s.db.DB.WithContext(ctx).Model(&settlementQueueRow{}).Where("id = ?", r.ID).Updates(map[string]any{
-				"attempts":      r.Attempts + 1,
-				"next_retry_at": now.Add(30 * time.Second),
-				"updated_at":    now,
-			}).Error
-			out = append(out, billingservice.SettlementQueueItem{
-				ID:          r.ID,
-				HoldID:      r.HoldID,
-				Payload:     r.Payload,
-				Attempts:    r.Attempts + 1,
-				State:       r.State,
-				LastError:   r.LastError,
-				NextRetryAt: r.NextRetryAt,
-				CreatedAt:   r.CreatedAt,
-			})
 		}
 		return out, nil
 	}
@@ -1272,7 +1318,17 @@ func (s *Store) ClaimPendingSettlements(ctx context.Context, now time.Time, limi
 	defer s.mu.Unlock()
 	out := make([]billingservice.SettlementQueueItem, 0)
 	for _, item := range s.settleQueue {
-		if item.State == "pending" && !item.NextRetryAt.After(now) {
+		if item.State != "pending" {
+			continue
+		}
+		if item.Attempts >= maxSettlementAttempts {
+			item.State = "failed"
+			if item.LastError == "" {
+				item.LastError = "max settlement attempts exceeded"
+			}
+			continue
+		}
+		if !item.NextRetryAt.After(now) {
 			item.Attempts++
 			item.NextRetryAt = now.Add(30 * time.Second)
 			out = append(out, *item)
@@ -1296,6 +1352,27 @@ func (s *Store) RefundSettledHold(ctx context.Context, operatorID, holdID, reaso
 			var h holdRow
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", holdID).First(&h).Error; err != nil {
 				return errs.NotFound()
+			}
+			if h.State == "reserved" || h.State == "dispatched" || h.State == "pending_usage" || h.State == "review" {
+				var w walletRow
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", h.WalletID).First(&w).Error; err != nil {
+					return err
+				}
+				domHold := h.toDomain()
+				if err := releaseOutstandingPG(tx, &w, &domHold, "admin_force_refund", now); err != nil {
+					return err
+				}
+				zero := decimal.Zero
+				_ = markQueueCompletedPG(tx, domHold.ID, "", now)
+				return tx.Model(&holdRow{}).Where("id = ?", domHold.ID).Updates(map[string]any{
+					"outstanding_hold": decimal.Zero,
+					"settled_yuan":     zero,
+					"cost_yuan":        zero,
+					"state":            "cancelled",
+					"reason_code":      "admin_force_refund",
+					"settled_at":       now,
+					"updated_at":       now,
+				}).Error
 			}
 			if h.State != "settled" || h.SettledYuan == nil || !h.SettledYuan.IsPositive() {
 				return nil
@@ -1362,6 +1439,21 @@ func (s *Store) RefundSettledHold(ctx context.Context, operatorID, holdID, reaso
 	h, ok := s.holds[holdID]
 	if !ok {
 		return errs.NotFound()
+	}
+	if h.State == "reserved" || h.State == "dispatched" || h.State == "pending_usage" || h.State == "review" {
+		w := s.ensureWalletLocked(h.UserID, now)
+		s.releaseOutstandingLocked(w, h, "admin_force_refund", now)
+		zero := decimal.Zero
+		h.SettledYuan = &zero
+		h.CostYuan = &zero
+		h.State = "cancelled"
+		h.ReasonCode = "admin_force_refund"
+		h.SettledAt = &now
+		h.UpdatedAt = now
+		if q, exists := s.settleQueue[h.ID]; exists {
+			q.State = "completed"
+		}
+		return nil
 	}
 	if h.State != "settled" || h.SettledYuan == nil || !h.SettledYuan.IsPositive() || s.opKeys[opKey] {
 		return nil
@@ -1576,6 +1668,9 @@ func (s *Store) ListLedger(ctx context.Context, userID string, limit int) ([]bil
 	if s.pgEnabled() {
 		q := s.db.DB.WithContext(ctx).Model(&ledgerRow{})
 		if userID != "" {
+			if !uuidv7.IsValid(userID) {
+				return []billingservice.LedgerEntry{}, nil
+			}
 			q = q.Where("user_id = ?", userID)
 		}
 		var rows []ledgerRow

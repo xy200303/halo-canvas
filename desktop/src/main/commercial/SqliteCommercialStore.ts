@@ -73,6 +73,7 @@ export class SqliteCommercialStore {
     this.set('entitlement_jwt', '');
     this.set('entitlement_pubkey_hex', '');
     this.set('wallet_json', '');
+    this.set('official_models_cache_json', '');
   }
 
   readState(): StoredCommercialState {

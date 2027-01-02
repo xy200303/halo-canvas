@@ -129,16 +129,20 @@ export function ModelStudio({ defaultView }: Props) {
   const modelsQuery = useQuery({
     queryKey: ['admin-models-catalog', sessionKey],
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/models');
-      return normalizePage<ModelCatalogDTO>(raw, 1, 500).items;
+      const raw = await adminRequest<unknown>('/admin/api/v1/models', {
+        query: { page: 1, page_size: 200 },
+      });
+      return normalizePage<ModelCatalogDTO>(raw, 1, 200).items;
     },
   });
 
   const providersQuery = useQuery({
     queryKey: ['admin-models-providers', sessionKey],
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/providers');
-      return normalizePage<ProviderAccountDTO>(raw, 1, 500).items;
+      const raw = await adminRequest<unknown>('/admin/api/v1/providers', {
+        query: { page: 1, page_size: 200 },
+      });
+      return normalizePage<ProviderAccountDTO>(raw, 1, 200).items;
     },
   });
 
@@ -151,8 +155,10 @@ export function ModelStudio({ defaultView }: Props) {
     queryKey: ['admin-models-benchmarks', sessionKey],
     enabled: modelEditor !== undefined,
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/models/public-benchmarks');
-      return normalizePage<PublicModelBenchmarkDTO>(raw, 1, 500).items;
+      const raw = await adminRequest<unknown>('/admin/api/v1/models/public-benchmarks', {
+        query: { page: 1, page_size: 200 },
+      });
+      return normalizePage<PublicModelBenchmarkDTO>(raw, 1, 200).items;
     },
   });
 
@@ -407,9 +413,9 @@ export function ModelStudio({ defaultView }: Props) {
                   <span
                     className={`size-1.5 rounded-full ${
                       ch.health_status === 'healthy'
-                        ? 'bg-emerald-500'
+                        ? 'bg-success'
                         : ch.health_status === 'cooldown'
-                          ? 'bg-amber-500'
+                          ? 'bg-warning'
                           : 'bg-muted-foreground'
                     }`}
                   />
@@ -596,9 +602,9 @@ export function ModelStudio({ defaultView }: Props) {
               <span
                 className={`size-2 rounded-full ${
                   item.health_status === 'healthy'
-                    ? 'bg-emerald-500'
+                    ? 'bg-success'
                     : item.health_status === 'cooldown'
-                      ? 'bg-amber-500'
+                      ? 'bg-warning'
                       : 'bg-muted-foreground'
                 }`}
               />

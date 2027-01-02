@@ -126,7 +126,7 @@ func (h *Handler) PublishCommunityCanvas(c *gin.Context) {
 		return
 	}
 	var req dto.PublishCommunityCanvasRequest
-	if err := bind.JSON(c, &req); err != nil {
+	if err := bind.JSONWithLimit(c, &req, 27<<20); err != nil {
 		response.Fail(c, err)
 		return
 	}
@@ -401,13 +401,24 @@ func (h *Handler) AdminReviewModeration(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
-	rec, err := h.svc.ReviewModerationRecord(c.Request.Context(), c.Param("id"), req.Decision)
+	reviewerID := strings.TrimSpace(actor.UserID)
+	if reviewerID == "" {
+		reviewerID = strings.TrimSpace(actor.Phone)
+	}
+	reviewNote := strings.TrimSpace(req.ReviewNote)
+	if reviewNote == "" {
+		reviewNote = strings.TrimSpace(req.Note)
+	}
+	rec, err := h.svc.ReviewModerationRecord(c.Request.Context(), c.Param("id"), req.Decision, reviewerID, reviewNote)
 	if err != nil {
 		response.Fail(c, err)
 		return
 	}
 	if h.audit != nil {
-		h.audit.RecordAudit(c.Request.Context(), actor.UserID, actor.Phone, "review_moderation_record", "moderation_record", rec.ID, c.ClientIP(), map[string]any{"decision": rec.Decision})
+		h.audit.RecordAudit(c.Request.Context(), actor.UserID, actor.Phone, "review_moderation_record", "moderation_record", rec.ID, c.ClientIP(), map[string]any{
+			"decision":    rec.Decision,
+			"review_note": rec.ReviewNote,
+		})
 	}
 	response.OK(c, rec)
 }
@@ -445,14 +456,21 @@ func (h *Handler) AdminUpsertAnnouncement(c *gin.Context) {
 	if req.IsActive != nil {
 		isActive = *req.IsActive
 	}
-	saved, err := h.svc.UpsertAnnouncement(c.Request.Context(), service.Announcement{
-		ID:          req.ID,
-		Title:       req.Title,
-		TitleI18n:   req.TitleI18n,
-		Content:     req.Content,
-		ContentI18n: req.ContentI18n,
-		IsActive:    isActive,
-	})
+	ann := service.Announcement{
+		ID:           req.ID,
+		Title:        req.Title,
+		TitleI18n:    req.TitleI18n,
+		Content:      req.Content,
+		ContentI18n:  req.ContentI18n,
+		Level:        req.Level,
+		TargetClient: req.TargetClient,
+		IsActive:     isActive,
+		EndsAt:       req.EndsAt,
+	}
+	if req.StartsAt != nil {
+		ann.StartsAt = *req.StartsAt
+	}
+	saved, err := h.svc.UpsertAnnouncement(c.Request.Context(), ann)
 	if err != nil {
 		response.Fail(c, err)
 		return

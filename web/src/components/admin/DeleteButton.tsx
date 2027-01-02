@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
 import { ConfirmModal } from '@/components/common/ConfirmModal';
 import { Button } from '@/components/ui/button';
 
@@ -43,6 +44,8 @@ export function DeleteButton({ batch, disabled, hint, label, description, onDele
           try {
             await onDelete();
             setOpen(false);
+          } catch (err) {
+            toast.error(err instanceof Error ? err.message : t('common.actionFailed'));
           } finally {
             setBusy(false);
           }

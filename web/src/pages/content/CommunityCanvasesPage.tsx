@@ -4,7 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { Heart, LoaderCircle, MessageSquare, Sparkles, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { adminRequest, normalizePage, queryClient } from '@/api/client';
+import { adminRequest, fetchAllAdminPages, normalizePage, queryClient } from '@/api/client';
 import { DataTable } from '@/components/admin/data-table/DataTable';
 import { RecordDetails, RecordId } from '@/components/admin/data-table/RecordDetails';
 import { DeleteButton } from '@/components/admin/DeleteButton';
@@ -106,6 +106,7 @@ export function CommunityCanvasesPage() {
     queryFn: async () => {
       const raw = await adminRequest<unknown>(
         `/admin/api/v1/community/canvases/${encodeURIComponent(commentCanvas!.id)}/comments`,
+        { query: { page: 1, page_size: 200 } },
       );
       return normalizePage<CommunityCommentDTO>(raw, 1, 200).items;
     },
@@ -122,7 +123,7 @@ export function CommunityCanvasesPage() {
           return (
             <div className="space-y-0.5">
               <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                {item.is_featured && <Sparkles className="size-3.5 shrink-0 text-amber-500" />}
+                {item.is_featured && <Sparkles className="size-3.5 shrink-0 text-warning" />}
                 <span className="truncate">{item.title}</span>
               </div>
               <RecordId label="作品 ID" value={item.id} />
@@ -153,7 +154,7 @@ export function CommunityCanvasesPage() {
           return (
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
               <span className="inline-flex items-center gap-1">
-                <Heart className="size-3.5 text-rose-500" />
+                <Heart className="size-3.5 text-destructive" />
                 {likes}
               </span>
               <span>同款 {remixes}</span>
@@ -269,7 +270,16 @@ export function CommunityCanvasesPage() {
         rowKey="id"
         columns={columns}
         urlPrefix="comm"
-        remotePage={{ total: canvasesQuery.data?.total ?? 0 }}
+        remotePage={{
+          total: canvasesQuery.data?.total ?? 0,
+          exportRows: () =>
+            fetchAllAdminPages<CommunityCanvasDTO>('/admin/api/v1/community/canvases', {
+              q: search.comm_keyword,
+              keyword: search.comm_keyword,
+              status: search.comm_status,
+              is_featured: search.comm_is_featured,
+            }),
+        }}
         loading={canvasesQuery.isLoading}
         error={canvasesQuery.error instanceof Error ? canvasesQuery.error.message : null}
         onRefresh={() => void canvasesQuery.refetch()}

@@ -206,3 +206,27 @@ export async function adminRequest<T>(path: string, options: RequestOptions = {}
 
   return json.data;
 }
+
+export async function fetchAllAdminPages<T>(
+  path: string,
+  query?: RequestOptions['query'],
+  maxPages = 10,
+): Promise<T[]> {
+  const pageSize = 200;
+  const all: T[] = [];
+  for (let page = 1; page <= maxPages; page += 1) {
+    const raw = await adminRequest<unknown>(path, {
+      query: {
+        ...query,
+        page,
+        page_size: pageSize,
+      },
+    });
+    const res = normalizePage<T>(raw, page, pageSize);
+    all.push(...res.items);
+    if (res.items.length < pageSize || all.length >= res.total) {
+      break;
+    }
+  }
+  return all;
+}

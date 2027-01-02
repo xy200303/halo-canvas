@@ -151,15 +151,17 @@ type RefundOrderRequest struct {
 }
 
 type CreateRedeemBatchRequest struct {
-	BatchNo    string          `json:"batch_no"`
-	Prefix     string          `json:"prefix"`
-	RewardType string          `json:"reward_type"`
-	TargetType string          `json:"target_type"`
-	PlanCode   string          `json:"plan_code"`
-	TargetCode string          `json:"target_code"`
-	GrantYuan  decimal.Decimal `json:"grant_yuan"`
-	Count      int             `json:"count"`
-	MaxUses    int             `json:"max_uses"`
+	BatchNo     string          `json:"batch_no"`
+	Prefix      string          `json:"prefix"`
+	RewardType  string          `json:"reward_type"`
+	TargetType  string          `json:"target_type"`
+	PlanCode    string          `json:"plan_code"`
+	TargetCode  string          `json:"target_code"`
+	GrantYuan   decimal.Decimal `json:"grant_yuan"`
+	Count       int             `json:"count"`
+	MaxUses     int             `json:"max_uses"`
+	ExpiresDays int             `json:"expires_days"`
+	ExpiresAt   *time.Time      `json:"expires_at"`
 }
 
 type IssueInvoiceRequest struct {

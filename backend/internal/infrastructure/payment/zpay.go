@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"github.com/shopspring/decimal"
 )
 
 func buildZPayMD5Sign(params map[string]string, secretKey string) string {
@@ -190,6 +192,7 @@ func (r *Registry) zpayQueryOrder(ctx context.Context, orderNo string) (*QueryRe
 		Status      json.RawMessage `json:"status"`
 		TradeStatus string          `json:"trade_status"`
 		TradeNo     string          `json:"trade_no"`
+		Money       json.RawMessage `json:"money"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, err
@@ -199,6 +202,10 @@ func (r *Registry) zpayQueryOrder(ctx context.Context, orderNo string) (*QueryRe
 	ts := strings.ToUpper(strings.TrimSpace(parsed.TradeStatus))
 
 	paid := codeStr == "1" && (statusStr == "1" || ts == "TRADE_SUCCESS" || ts == "TRADE_FINISHED")
+	amt, amtErr := decimal.NewFromString(jsonScalarString(parsed.Money))
+	if paid && (amtErr != nil || !amt.IsPositive()) {
+		return nil, errors.New("zpay query paid order missing positive money")
+	}
 	rawState := statusStr
 	if ts != "" {
 		rawState = ts
@@ -207,6 +214,7 @@ func (r *Registry) zpayQueryOrder(ctx context.Context, orderNo string) (*QueryRe
 		Paid:        paid,
 		ChannelTxID: strings.TrimSpace(parsed.TradeNo),
 		RawState:    rawState,
+		AmountYuan:  amt,
 	}, nil
 }
 
@@ -282,8 +290,10 @@ func (r *Registry) VerifyZPayWebhook(values url.Values) (*WebhookEvent, error) {
 	if gotSign == "" {
 		return nil, errors.New("missing zpay sign parameter")
 	}
-	if pid := strings.TrimSpace(values.Get("pid")); pid != "" && pid != strings.TrimSpace(r.zpayCfg.PID) {
-		return nil, errors.New("zpay webhook pid mismatch")
+	if expectedPID := strings.TrimSpace(r.zpayCfg.PID); expectedPID != "" {
+		if strings.TrimSpace(values.Get("pid")) != expectedPID {
+			return nil, errors.New("zpay webhook pid mismatch")
+		}
 	}
 
 	flat := make(map[string]string, len(values))
@@ -306,11 +316,16 @@ func (r *Registry) VerifyZPayWebhook(values url.Values) (*WebhookEvent, error) {
 	}
 	ts := strings.ToUpper(strings.TrimSpace(values.Get("trade_status")))
 	paid := ts == "TRADE_SUCCESS" || ts == "TRADE_FINISHED"
+	amt, amtErr := decimal.NewFromString(strings.TrimSpace(values.Get("money")))
+	if paid && (amtErr != nil || !amt.IsPositive()) {
+		return nil, errors.New("zpay webhook invalid or non-positive money")
+	}
 
 	return &WebhookEvent{
 		OrderNo:     orderNo,
 		PayChannel:  zpayTypeToChannel(values.Get("type")),
 		ChannelTxID: strings.TrimSpace(values.Get("trade_no")),
 		Paid:        paid,
+		AmountYuan:  amt,
 	}, nil
 }

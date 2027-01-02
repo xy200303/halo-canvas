@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -333,8 +334,8 @@ func (s *Service) BootstrapAccounts(ctx context.Context, in BootstrapInput) (*Ad
 	if !IsValidPhone(adminPhone) {
 		return nil, errs.New(errs.CodeInvalidPhone, http.StatusBadRequest, nil)
 	}
-	if len(strings.TrimSpace(in.AdminPassword)) < 6 {
-		return nil, errs.New(errs.CodePasswordTooShort, http.StatusBadRequest, nil)
+	if err := ValidatePasswordPolicy(in.AdminPassword); err != nil {
+		return nil, err
 	}
 
 	s.mu.Lock()
@@ -359,6 +360,7 @@ func (s *Service) BootstrapAccounts(ctx context.Context, in BootstrapInput) (*Ad
 		Nickname:        adminName,
 		PreferredLocale: i18n.LocaleZhCN,
 		Status:          "active",
+		TokenVersion:    1,
 		CreatedAt:       now,
 		PasswordHash:    string(adminHash),
 	})
@@ -369,7 +371,7 @@ func (s *Service) BootstrapAccounts(ctx context.Context, in BootstrapInput) (*Ad
 	s.assignUserRoleCasbinLocked(savedAdmin.ID, savedAdmin.Phone, "admin")
 
 	var createdInitID string
-	if userPhone := strings.TrimSpace(in.InitUserPhone); IsValidPhone(userPhone) && len(strings.TrimSpace(in.InitUserPassword)) >= 6 {
+	if userPhone := strings.TrimSpace(in.InitUserPhone); IsValidPhone(userPhone) && ValidatePasswordPolicy(in.InitUserPassword) == nil {
 		if existing, _ := s.store.GetUserByPhone(ctx, userPhone); existing == nil {
 			uHash, _ := bcrypt.GenerateFromPassword([]byte(in.InitUserPassword), bcrypt.DefaultCost)
 			uName := strings.TrimSpace(in.InitUserName)
@@ -382,6 +384,7 @@ func (s *Service) BootstrapAccounts(ctx context.Context, in BootstrapInput) (*Ad
 				Nickname:        uName,
 				PreferredLocale: i18n.LocaleZhCN,
 				Status:          "active",
+				TokenVersion:    1,
 				CreatedAt:       now,
 				PasswordHash:    string(uHash),
 			}); uErr == nil && savedInit != nil {
@@ -392,7 +395,7 @@ func (s *Service) BootstrapAccounts(ctx context.Context, in BootstrapInput) (*Ad
 	}
 
 	prof := s.userToAdminProfileLocked(*savedAdmin)
-	res, err := s.issueAdminTokenLocked(prof)
+	res, err := s.issueAdminTokenLocked(prof, savedAdmin.TokenVersion)
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -445,8 +448,8 @@ func (s *Service) RegisterByPhone(ctx context.Context, in RegisterInput) (*AuthR
 	if !IsValidPhone(phone) {
 		return nil, errs.New(errs.CodeInvalidPhone, http.StatusBadRequest, nil)
 	}
-	if len(in.Password) < 6 {
-		return nil, errs.New(errs.CodePasswordTooShort, http.StatusBadRequest, nil)
+	if err := ValidatePasswordPolicy(in.Password); err != nil {
+		return nil, err
 	}
 
 	s.mu.Lock()
@@ -458,10 +461,26 @@ func (s *Service) RegisterByPhone(ctx context.Context, in RegisterInput) (*AuthR
 		s.mu.Unlock()
 		return nil, errs.Conflict(errs.CodePhoneAlreadyExists, map[string]string{"phone": phone})
 	}
-	if s.smsSender.Enabled() && strings.TrimSpace(in.WeChatBindTicket) == "" {
-		if strings.TrimSpace(in.SMSCode) == "" || !s.otpStore.Verify(phone, in.SMSCode, time.Now()) {
+	now := time.Now()
+	if s.smsSender.Enabled() {
+		if strings.TrimSpace(in.SMSCode) == "" || !s.otpStore.Verify(phone, in.SMSCode, now) {
 			s.mu.Unlock()
 			return nil, errs.New(errs.CodeSMSCodeInvalid, http.StatusBadRequest, nil)
+		}
+	}
+
+	nick := strings.TrimSpace(in.Nickname)
+	var openID, unionID string
+	if ticketKey := strings.TrimSpace(in.WeChatBindTicket); ticketKey != "" {
+		tk, ok := s.popWeChatTicketLocked(ticketKey, now)
+		if !ok {
+			s.mu.Unlock()
+			return nil, errs.New(errs.CodeWeChatBindTicketExpired, http.StatusBadRequest, nil)
+		}
+		openID = tk.OpenID
+		unionID = tk.UnionID
+		if nick == "" {
+			nick = tk.Nickname
 		}
 	}
 
@@ -470,22 +489,10 @@ func (s *Service) RegisterByPhone(ctx context.Context, in RegisterInput) (*AuthR
 		s.mu.Unlock()
 		return nil, err
 	}
-	nick := strings.TrimSpace(in.Nickname)
-	var openID, unionID string
-	if ticketKey := strings.TrimSpace(in.WeChatBindTicket); ticketKey != "" {
-		if tk, ok := s.popWeChatTicketLocked(ticketKey, time.Now()); ok {
-			openID = tk.OpenID
-			unionID = tk.UnionID
-			if nick == "" {
-				nick = tk.Nickname
-			}
-		}
-	}
 	if nick == "" {
 		nick = "用户" + phone[max(0, len(phone)-4):]
 	}
 
-	now := time.Now()
 	saved, err := s.store.SaveUser(ctx, User{
 		ID:              uuidv7.New(),
 		Phone:           phone,
@@ -495,6 +502,7 @@ func (s *Service) RegisterByPhone(ctx context.Context, in RegisterInput) (*AuthR
 		WeChatUnionID:   unionID,
 		PreferredLocale: i18n.NormalizeLocale(in.Locale),
 		Status:          "active",
+		TokenVersion:    1,
 		LastLoginAt:     &now,
 		CreatedAt:       now,
 		PasswordHash:    string(hash),
@@ -716,7 +724,10 @@ func (s *Service) HandleWeChatCallback(ctx context.Context, code, state, loginTy
 	defer s.mu.Unlock()
 
 	matched, _ := s.store.GetUserByWeChat(ctx, wxIdent.UnionID, wxIdent.OpenID)
-	if matched != nil && matched.Status == "active" {
+	if matched != nil {
+		if matched.Status != "active" {
+			return nil, errs.Forbidden(errs.CodeAccountDisabled)
+		}
 		now := time.Now()
 		matched.LastLoginAt = &now
 		if locale != "" {
@@ -828,25 +839,59 @@ func (s *Service) BindWeChatPhone(ctx context.Context, in WeChatBindInput) (*Aut
 	if !IsValidPhone(phone) {
 		return nil, errs.New(errs.CodeInvalidPhone, http.StatusBadRequest, nil)
 	}
+	ticketKey := strings.TrimSpace(in.BindTicket)
+	if ticketKey == "" {
+		return nil, errs.New(errs.CodeWeChatBindTicketExpired, http.StatusBadRequest, nil)
+	}
 
 	s.mu.Lock()
-	tk, ok := s.popWeChatTicketLocked(strings.TrimSpace(in.BindTicket), time.Now())
+	tk, ok := s.peekWeChatTicketLocked(ticketKey, time.Now())
 	if !ok {
 		s.mu.Unlock()
 		return nil, errs.New(errs.CodeWeChatBindTicketExpired, http.StatusBadRequest, nil)
 	}
 
+	existing, _ := s.store.GetUserByPhone(ctx, phone)
+	if existing != nil && existing.Status != "active" {
+		s.mu.Unlock()
+		return nil, errs.Forbidden(errs.CodeAccountDisabled)
+	}
+
 	if strings.TrimSpace(in.SMSCode) != "" {
 		smsAllowed := s.smsSender.Enabled()
-		s.mu.Unlock()
 		if !smsAllowed {
+			s.mu.Unlock()
 			return nil, errs.Forbidden(errs.CodeSMSLoginDisabled)
 		}
+		if existing == nil && !s.registerEnabled {
+			s.mu.Unlock()
+			return nil, errs.Forbidden(errs.CodeRegisterDisabled)
+		}
+		var newPassHash string
+		if existing == nil && strings.TrimSpace(in.Password) != "" {
+			if err := ValidatePasswordPolicy(in.Password); err != nil {
+				s.mu.Unlock()
+				return nil, err
+			}
+			h, hErr := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
+			if hErr != nil {
+				s.mu.Unlock()
+				return nil, hErr
+			}
+			newPassHash = string(h)
+		}
 		if !s.otpStore.Verify(phone, in.SMSCode, time.Now()) {
+			s.mu.Unlock()
 			return nil, errs.New(errs.CodeSMSCodeInvalid, http.StatusBadRequest, nil)
 		}
-		s.mu.Lock()
-		existing, _ := s.store.GetUserByPhone(ctx, phone)
+
+		// Re-check user & consume ticket atomically only AFTER OTP verification succeeded
+		tk, ok = s.popWeChatTicketLocked(ticketKey, time.Now())
+		if !ok {
+			s.mu.Unlock()
+			return nil, errs.New(errs.CodeWeChatBindTicketExpired, http.StatusBadRequest, nil)
+		}
+		existing, _ = s.store.GetUserByPhone(ctx, phone)
 		createdNew := existing == nil
 		now := time.Now()
 		var target User
@@ -868,7 +913,9 @@ func (s *Service) BindWeChatPhone(ctx context.Context, in WeChatBindInput) (*Aut
 				Nickname:        nick,
 				PreferredLocale: i18n.NormalizeLocale(in.Locale),
 				Status:          "active",
+				TokenVersion:    1,
 				CreatedAt:       now,
+				PasswordHash:    newPassHash,
 			}
 		} else {
 			if existing.Status != "active" {
@@ -903,24 +950,23 @@ func (s *Service) BindWeChatPhone(ctx context.Context, in WeChatBindInput) (*Aut
 		return res, nil
 	}
 
-	existing, _ := s.store.GetUserByPhone(ctx, phone)
 	createdNew := existing == nil
 	now := time.Now()
 	var target User
 	if existing != nil {
-		if existing.Status != "active" {
-			s.mu.Unlock()
-			return nil, errs.Forbidden(errs.CodeAccountDisabled)
-		}
-		if len(in.Password) < 6 || existing.PasswordHash == "" || bcrypt.CompareHashAndPassword([]byte(existing.PasswordHash), []byte(in.Password)) != nil {
+		if len(in.Password) < 6 || len(in.Password) > 72 || existing.PasswordHash == "" || bcrypt.CompareHashAndPassword([]byte(existing.PasswordHash), []byte(in.Password)) != nil {
 			s.mu.Unlock()
 			return nil, errs.New(errs.CodeInvalidCredentials, http.StatusUnauthorized, nil)
 		}
 		target = *existing
 	} else {
-		if len(in.Password) < 6 {
+		if s.smsSender.Enabled() {
 			s.mu.Unlock()
-			return nil, errs.New(errs.CodePasswordTooShort, http.StatusBadRequest, nil)
+			return nil, errs.New(errs.CodeSMSCodeInvalid, http.StatusBadRequest, nil)
+		}
+		if err := ValidatePasswordPolicy(in.Password); err != nil {
+			s.mu.Unlock()
+			return nil, err
 		}
 		if !s.registerEnabled {
 			s.mu.Unlock()
@@ -944,9 +990,17 @@ func (s *Service) BindWeChatPhone(ctx context.Context, in WeChatBindInput) (*Aut
 			Nickname:        nick,
 			PreferredLocale: i18n.NormalizeLocale(in.Locale),
 			Status:          "active",
+			TokenVersion:    1,
 			CreatedAt:       now,
 			PasswordHash:    string(hash),
 		}
+	}
+
+	// Consume ticket only AFTER password & registration checks succeeded
+	tk, ok = s.popWeChatTicketLocked(ticketKey, now)
+	if !ok {
+		s.mu.Unlock()
+		return nil, errs.New(errs.CodeWeChatBindTicketExpired, http.StatusBadRequest, nil)
 	}
 	target.WeChatOpenID = tk.OpenID
 	if tk.UnionID != "" {
@@ -1006,7 +1060,7 @@ func (s *Service) AdminLogin(ctx context.Context, phone, password string) (*Admi
 		return nil, errs.Forbidden(errs.CodeAdminAccessDenied)
 	}
 	prof := s.userToAdminProfileLocked(*u)
-	return s.issueAdminTokenLocked(prof)
+	return s.issueAdminTokenLocked(prof, u.TokenVersion)
 }
 
 func (s *Service) GetUser(ctx context.Context, idOrPhone string) (*User, error) {
@@ -1117,13 +1171,10 @@ func (s *Service) CreateUserAdmin(ctx context.Context, phone, password, nickname
 	if !IsValidPhone(phone) {
 		return nil, errs.New(errs.CodeInvalidPhone, http.StatusBadRequest, nil)
 	}
-	pwd := strings.TrimSpace(password)
-	if pwd == "" {
-		pwd = s.cfg.InitUserPassword
-	} else if len(pwd) < 6 {
-		return nil, errs.New(errs.CodePasswordTooShort, http.StatusBadRequest, nil)
+	if err := ValidatePasswordPolicy(password); err != nil {
+		return nil, err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(pwd), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, err
 	}
@@ -1143,6 +1194,7 @@ func (s *Service) CreateUserAdmin(ctx context.Context, phone, password, nickname
 		Nickname:        nick,
 		PreferredLocale: i18n.LocaleZhCN,
 		Status:          "active",
+		TokenVersion:    1,
 		CreatedAt:       time.Now(),
 		PasswordHash:    string(hash),
 	})
@@ -1158,29 +1210,81 @@ func (s *Service) CreateUserAdmin(ctx context.Context, phone, password, nickname
 	return &enriched, nil
 }
 
-func (s *Service) ResetUserPasswordAdmin(ctx context.Context, targetIDOrPhone, newPassword string) (*User, error) {
-	pwd := strings.TrimSpace(newPassword)
-	if pwd == "" {
-		pwd = s.cfg.InitUserPassword
-	} else if len(pwd) < 6 {
-		return nil, errs.New(errs.CodePasswordTooShort, http.StatusBadRequest, nil)
+func (s *Service) ResetUserPasswordAdmin(ctx context.Context, operatorIDOrPhone, targetIDOrPhone, newPassword string) (*User, error) {
+	if err := ValidatePasswordPolicy(newPassword); err != nil {
+		return nil, err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(pwd), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, err
 	}
-	u, err := s.store.GetUser(ctx, strings.TrimSpace(targetIDOrPhone))
-	if err != nil || u == nil {
+	op, tgt := s.resolveOperatorAndTarget(ctx, operatorIDOrPhone, targetIDOrPhone)
+	if tgt == nil {
 		return nil, errs.NotFound()
 	}
-	u.PasswordHash = string(hash)
-	saved, err := s.store.SaveUser(ctx, *u)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.validateRoleGrantLocked(op, operatorIDOrPhone, "", nil, tgt, targetIDOrPhone); err != nil {
+		return nil, err
+	}
+	tgt.PasswordHash = string(hash)
+	tgt.TokenVersion = max(1, tgt.TokenVersion) + 1
+	saved, err := s.store.SaveUser(ctx, *tgt)
 	if err != nil {
 		return nil, err
 	}
-	s.mu.RLock()
 	enriched := s.enrichUserLocked(*saved)
-	s.mu.RUnlock()
+	return &enriched, nil
+}
+
+func (s *Service) SetUserStatusAdmin(ctx context.Context, operatorIDOrPhone, targetIDOrPhone, status string) (*User, error) {
+	st := strings.ToLower(strings.TrimSpace(status))
+	if st != "active" && st != "disabled" {
+		return nil, errs.BadRequest()
+	}
+	targetKey := strings.TrimSpace(targetIDOrPhone)
+	if targetKey == "" {
+		return nil, errs.BadRequest()
+	}
+	op, tgt := s.resolveOperatorAndTarget(ctx, operatorIDOrPhone, targetKey)
+	if tgt == nil {
+		return nil, errs.NotFound()
+	}
+	opKey := strings.TrimSpace(operatorIDOrPhone)
+	if (op != nil && op.ID == tgt.ID) || (opKey != "" && (opKey == tgt.ID || opKey == tgt.Phone)) {
+		return nil, errs.Forbidden(errs.CodeSelfRoleChangeForbidden)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.validateRoleGrantLocked(op, opKey, "", nil, tgt, targetKey); err != nil {
+		return nil, err
+	}
+	if st == "disabled" && slices.Contains(s.userRolesByIDLocked(tgt.ID, tgt.Phone), "admin") {
+		allUsers, _ := s.store.ListUsers(ctx, "")
+		otherActiveAdmins := 0
+		for _, u := range allUsers {
+			if u.ID != tgt.ID && u.Status == "active" && slices.Contains(s.userRolesByIDLocked(u.ID, u.Phone), "admin") {
+				otherActiveAdmins++
+			}
+		}
+		if otherActiveAdmins == 0 {
+			return nil, errs.Conflict(errs.CodeBuiltinRoleProtected)
+		}
+	}
+
+	tgt.Status = st
+	if st == "disabled" {
+		tgt.TokenVersion = max(1, tgt.TokenVersion) + 1
+	}
+	saved, err := s.store.SaveUser(ctx, *tgt)
+	if err != nil {
+		return nil, err
+	}
+	enriched := s.enrichUserLocked(*saved)
 	return &enriched, nil
 }
 
@@ -1282,14 +1386,11 @@ func (s *Service) CreateAdminAccount(ctx context.Context, operatorIDOrPhone, pho
 	if !IsValidPhone(phone) {
 		return nil, errs.New(errs.CodeInvalidPhone, http.StatusBadRequest, nil)
 	}
-	pwd := strings.TrimSpace(password)
-	if pwd == "" {
-		pwd = s.cfg.AdminPassword
-	} else if len(pwd) < 6 {
-		return nil, errs.New(errs.CodePasswordTooShort, http.StatusBadRequest, nil)
+	if err := ValidatePasswordPolicy(password); err != nil {
+		return nil, err
 	}
 	role = normalizeRole(role)
-	hash, err := bcrypt.GenerateFromPassword([]byte(pwd), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, err
 	}
@@ -1317,6 +1418,7 @@ func (s *Service) CreateAdminAccount(ctx context.Context, operatorIDOrPhone, pho
 		Nickname:        displayName,
 		PreferredLocale: i18n.LocaleZhCN,
 		Status:          "active",
+		TokenVersion:    1,
 		CreatedAt:       time.Now(),
 		PasswordHash:    string(hash),
 	})
@@ -1330,6 +1432,25 @@ func (s *Service) CreateAdminAccount(ctx context.Context, operatorIDOrPhone, pho
 
 	s.onNewUserProvisioned(ctx, saved.ID)
 	return &prof, nil
+}
+
+func (s *Service) peekWeChatTicketLocked(ticket string, now time.Time) (wechatBindTicket, bool) {
+	tk, ok := s.wechatBindTickets[ticket]
+	if (!ok || now.After(tk.ExpiresAt)) && s.redis != nil && s.redis.Enabled() {
+		if raw, rOK, rErr := s.redis.Get("halocanvas:wxticket:" + ticket); rErr == nil && rOK && raw != "" {
+			if json.Unmarshal([]byte(raw), &tk) == nil {
+				ok = true
+			}
+		}
+	}
+	if !ok || now.After(tk.ExpiresAt) || tk.OpenID == "" {
+		delete(s.wechatBindTickets, ticket)
+		if s.redis != nil && s.redis.Enabled() {
+			_ = s.redis.Del("halocanvas:wxticket:" + ticket)
+		}
+		return wechatBindTicket{}, false
+	}
+	return tk, true
 }
 
 func (s *Service) popWeChatTicketLocked(ticket string, now time.Time) (wechatBindTicket, bool) {
@@ -1355,12 +1476,18 @@ func (s *Service) issueUserTokenLocked(u User) (*AuthResult, error) {
 	now := time.Now()
 	exp := now.Add(7 * 24 * time.Hour).Unix()
 	enriched := s.enrichUserLocked(u)
+	ver := enriched.TokenVersion
+	if ver <= 0 {
+		ver = 1
+	}
 	tok, err := crypto.SignHS256(s.cfg.JWTSecret, crypto.SessionClaims{
-		UserID:   enriched.ID,
-		Phone:    enriched.Phone,
-		Role:     enriched.Role,
-		IssuedAt: now.Unix(),
-		Exp:      exp,
+		UserID:       enriched.ID,
+		Phone:        enriched.Phone,
+		Role:         enriched.Role,
+		TokenVersion: ver,
+		Scope:        "client",
+		IssuedAt:     now.Unix(),
+		Exp:          exp,
 	})
 	if err != nil {
 		return nil, err
@@ -1372,15 +1499,21 @@ func (s *Service) issueUserTokenLocked(u User) (*AuthResult, error) {
 	}, nil
 }
 
-func (s *Service) issueAdminTokenLocked(adm AdminProfile) (*AdminAuthResult, error) {
+func (s *Service) issueAdminTokenLocked(adm AdminProfile, tokenVersion int) (*AdminAuthResult, error) {
 	now := time.Now()
 	exp := now.Add(12 * 3600 * time.Second).Unix()
+	ver := tokenVersion
+	if ver <= 0 {
+		ver = 1
+	}
 	tok, err := crypto.SignHS256(s.cfg.JWTSecret, crypto.SessionClaims{
-		UserID:   adm.ID,
-		Phone:    adm.Phone,
-		Role:     adm.Role,
-		IssuedAt: now.Unix(),
-		Exp:      exp,
+		UserID:       adm.ID,
+		Phone:        adm.Phone,
+		Role:         adm.Role,
+		TokenVersion: ver,
+		Scope:        "admin",
+		IssuedAt:     now.Unix(),
+		Exp:          exp,
 	})
 	if err != nil {
 		return nil, err

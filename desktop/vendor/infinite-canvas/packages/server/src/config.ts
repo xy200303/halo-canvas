@@ -8,13 +8,13 @@ export const CONFIG_FILE = path.join(CONFIG_DIR, "runtime.json");
 export const VERSION = readPackageVersion();
 export const AGENT_PROMPT = readAgentPrompt();
 
-export type ServerConfig = { url: string; mcp?: { command: string; args: string[] } };
+export type ServerConfig = { url: string; port?: number; token?: string; mcp?: { command: string; args: string[] } };
 
 /** 读取本地 本地服务配置，不存在时生成默认配置。 */
 export function loadConfig(create = false): ServerConfig {
     try {
-        const { url } = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")) as ServerConfig;
-        return { url };
+        const { url, port, token } = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")) as ServerConfig;
+        return { url, ...(port ? { port } : {}), ...(token ? { token } : {}) };
     } catch {
         const config = { url: `http://127.0.0.1:${Number(process.env.PORT) || DEFAULT_PORT}` };
         if (create) saveConfig(config);

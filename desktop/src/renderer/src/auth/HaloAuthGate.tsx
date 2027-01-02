@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import {
+  ArrowUpCircle,
   CircleAlert,
   ExternalLink,
   Eye,
@@ -21,6 +22,7 @@ import {
   useHaloCommercialStore,
 } from '../commercial/useHaloCommercialStore';
 import { HaloLogoMark, HaloWindowControls } from '../layout/HaloLayout';
+import type { HaloRendererUpdateStatus } from '../layout/HaloUpdateModal';
 import { HaloQrCornerSwitch } from './HaloQrCornerSwitch';
 
 const DRAG_REGION_STYLE = { WebkitAppRegion: 'drag' } as CSSProperties;
@@ -40,10 +42,14 @@ export function HaloAuthGate({
   hasDesktopWindowControls,
   winState,
   onWindowStateChange,
+  updateStatus,
+  onOpenUpdate,
 }: {
   hasDesktopWindowControls: boolean;
   winState: HaloWindowBridgeState;
   onWindowStateChange: (next: HaloWindowBridgeState) => void;
+  updateStatus?: HaloRendererUpdateStatus | null;
+  onOpenUpdate?: () => void;
 }) {
   const locale = useHaloCommercialStore((s) => s.locale);
   const cloudReachable = useHaloCommercialStore((s) => s.cloudReachable);
@@ -355,6 +361,32 @@ export function HaloAuthGate({
 
         <div className="flex items-center" style={NO_DRAG_REGION_STYLE}>
           <div className="flex items-center gap-0.5 pr-1.5">
+            {onOpenUpdate ? (
+              updateStatus?.hasUpdate ? (
+                <button
+                  type="button"
+                  onClick={onOpenUpdate}
+                  className="mr-1 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border bg-foreground/[0.04] px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.08]"
+                >
+                  <ArrowUpCircle className="size-3.5 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    {locale === 'en-US'
+                      ? `Update v${updateStatus.latestRelease?.version}`
+                      : `发现新版本 v${updateStatus.latestRelease?.version}`}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenUpdate}
+                  aria-label={locale === 'en-US' ? 'Check Updates' : '检查版本更新'}
+                  title={locale === 'en-US' ? 'Check Updates' : '检查版本更新'}
+                  className="grid size-8 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                >
+                  <RefreshCw className="size-3.5" />
+                </button>
+              )
+            ) : null}
             <button
               type="button"
               onClick={() => void toggleLocale()}

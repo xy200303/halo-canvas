@@ -48,9 +48,15 @@ export function createCanvasMcpServer(callTool: CallTool, listPlugins: (signal: 
 
 export async function startMcpServer() {
     const config = loadConfig(true);
+    const localToken = (config.token || process.env.HALO_LOCAL_TOKEN || "").trim();
     async function request(path: string, input: unknown, signal?: AbortSignal) {
         const response = await fetch(new URL(path, config.url), {
-            method: "POST", signal, headers: { "content-type": "application/json" },
+            method: "POST",
+            signal,
+            headers: {
+                "content-type": "application/json",
+                ...(localToken ? { "x-halo-local-token": localToken } : {}),
+            },
             body: JSON.stringify(input),
         });
         const body = await response.json() as { result: unknown; error?: { code: string } };

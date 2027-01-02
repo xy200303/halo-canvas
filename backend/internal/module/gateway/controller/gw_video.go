@@ -27,6 +27,83 @@ type videoCreateSpec struct {
 	extractIDKey []string
 }
 
+func parseDurationSeconds(v any) int {
+	if s, ok := v.(string); ok {
+		clean := strings.ToLower(strings.TrimSpace(s))
+		for _, suf := range []string{"seconds", "secs", "sec", "s"} {
+			if strings.HasSuffix(clean, suf) {
+				clean = strings.TrimSpace(strings.TrimSuffix(clean, suf))
+				break
+			}
+		}
+		if clean == "" {
+			return 0
+		}
+		if n, err := strconv.Atoi(clean); err == nil {
+			return n
+		}
+		if f, err := strconv.ParseFloat(clean, 64); err == nil {
+			return int(f)
+		}
+		return 0
+	}
+	return asInt(v)
+}
+
+func canonicalizeVideoResolution(raw string) (canonical string, rank int) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.Contains(s, "4k") || strings.Contains(s, "2160") || strings.Contains(s, "3840"):
+		return "4k", 5
+	case strings.Contains(s, "2k") || strings.Contains(s, "1440") || strings.Contains(s, "2560"):
+		return "2k", 4
+	case strings.Contains(s, "1080") || strings.Contains(s, "1920") || strings.Contains(s, "fhd"):
+		return "1080p", 3
+	case strings.Contains(s, "720") || strings.Contains(s, "1280") || strings.Contains(s, "hd"):
+		return "720p", 2
+	case strings.Contains(s, "480") || strings.Contains(s, "540"):
+		return "480p", 1
+	default:
+		return "", 0
+	}
+}
+
+func parseInlineVideoFlags(prompt string) (inlineRes string, inlineDur int) {
+	tokens := strings.Fields(prompt)
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		flag := tok
+		val := ""
+		hasEq := false
+		if eqIdx := strings.IndexByte(tok, '='); eqIdx > 0 {
+			flag = tok[:eqIdx]
+			val = strings.Trim(tok[eqIdx+1:], `"'`)
+			hasEq = true
+		}
+		switch strings.ToLower(flag) {
+		case "--rs", "--resolution", "-rs":
+			if !hasEq && i+1 < len(tokens) {
+				val = strings.Trim(tokens[i+1], `"'`)
+				i++
+			}
+			if canon, rk := canonicalizeVideoResolution(val); rk > 0 {
+				if _, curRk := canonicalizeVideoResolution(inlineRes); rk > curRk {
+					inlineRes = canon
+				}
+			}
+		case "--dur", "--duration", "-dur":
+			if !hasEq && i+1 < len(tokens) {
+				val = strings.Trim(tokens[i+1], `"'`)
+				i++
+			}
+			if d := parseDurationSeconds(val); d > inlineDur {
+				inlineDur = d
+			}
+		}
+	}
+	return inlineRes, inlineDur
+}
+
 func extractVideoSpecsFromBody(bodyMap map[string]any, modelField string) (modelKey, prompt, resolution string, durationSec int) {
 	if s, ok := bodyMap[modelField].(string); ok {
 		modelKey = strings.TrimSpace(s)
@@ -69,30 +146,36 @@ func extractVideoSpecsFromBody(bodyMap map[string]any, modelField string) (model
 			}
 		}
 		if durationSec <= 0 {
-			durationSec = asInt(paramsMap["duration"])
+			durationSec = parseDurationSeconds(paramsMap["duration"])
 			if durationSec <= 0 {
-				durationSec = asInt(paramsMap["durationSeconds"])
+				durationSec = parseDurationSeconds(paramsMap["durationSeconds"])
 			}
 		}
 	}
 	if durationSec <= 0 {
 		for _, dk := range []string{"duration", "seconds"} {
-			if d := asInt(bodyMap[dk]); d > 0 {
+			if d := parseDurationSeconds(bodyMap[dk]); d > 0 {
 				durationSec = d
 				break
 			}
 		}
 	}
-	switch {
-	case strings.Contains(resolution, "4k") || strings.Contains(resolution, "2160") || strings.Contains(resolution, "3840"):
-		resolution = "4k"
-	case strings.Contains(resolution, "2k") || strings.Contains(resolution, "1440") || strings.Contains(resolution, "2560"):
-		resolution = "2k"
-	case strings.Contains(resolution, "1080") || strings.Contains(resolution, "1920") || strings.Contains(resolution, "fhd"):
-		resolution = "1080p"
-	case strings.Contains(resolution, "480") || strings.Contains(resolution, "540"):
-		resolution = "480p"
-	default:
+	inlineRes, inlineDur := parseInlineVideoFlags(prompt)
+	canonRes, bodyRank := canonicalizeVideoResolution(resolution)
+	if canonRes != "" {
+		resolution = canonRes
+	}
+	if inlineRes != "" {
+		if _, inlineRank := canonicalizeVideoResolution(inlineRes); inlineRank > bodyRank {
+			resolution = inlineRes
+		}
+	}
+	if inlineDur > durationSec {
+		durationSec = inlineDur
+	}
+	if canon, rk := canonicalizeVideoResolution(resolution); rk > 0 {
+		resolution = canon
+	} else {
 		resolution = "720p"
 	}
 	if durationSec <= 0 {
@@ -182,12 +265,24 @@ func (h *Handler) handleOpenAIVideosCreate(c *gin.Context) {
 		modelKey = strings.TrimSpace(fields["model"])
 		prompt = strings.TrimSpace(fields["prompt"])
 		if r := strings.TrimSpace(fields["resolution_name"]); r != "" {
-			resolution = strings.ToLower(r)
-		} else if strings.Contains(fields["size"], "1080") {
-			resolution = "1080p"
+			if canon, rk := canonicalizeVideoResolution(r); rk > 0 {
+				resolution = canon
+			}
+		} else if canon, rk := canonicalizeVideoResolution(fields["size"]); rk > 0 {
+			resolution = canon
 		}
-		if d, dErr := strconv.Atoi(strings.TrimSpace(fields["seconds"])); dErr == nil && d > 0 {
+		if d := parseDurationSeconds(fields["seconds"]); d > 0 {
 			durationSec = d
+		}
+		if inlineRes, inlineDur := parseInlineVideoFlags(prompt); inlineRes != "" || inlineDur > 0 {
+			if _, curRk := canonicalizeVideoResolution(resolution); inlineRes != "" {
+				if _, inRk := canonicalizeVideoResolution(inlineRes); inRk > curRk {
+					resolution = inlineRes
+				}
+			}
+			if inlineDur > durationSec {
+				durationSec = inlineDur
+			}
 		}
 	} else {
 		if err := json.Unmarshal(rawBody, &bodyMap); err != nil {
@@ -246,7 +341,10 @@ func (h *Handler) executeVideoCreateFlow(
 		response.Fail(c, err)
 		return
 	}
+	callFinalized := false
+	defer h.guardPreparedHold(c, prep, &callFinalized)
 	if len(prep.Routes) == 0 {
+		callFinalized = true
 		h.writeUnconfiguredChannel(c, primaryProto, prep, prompt)
 		return
 	}
@@ -304,6 +402,7 @@ func (h *Handler) executeVideoCreateFlow(
 
 		h.svc.RecordRouteOutcome(rt.ChannelID, true, lat)
 		attempts = append(attempts, succeededAttempt(rt, lat))
+		callFinalized = true
 		_ = h.svc.SubmitAsyncVideoCall(c.Request.Context(), prep, rt, upstreamTaskID, prompt, lat, attempts)
 
 		respCT := resp.Header.Get("Content-Type")
@@ -314,6 +413,7 @@ func (h *Handler) executeVideoCreateFlow(
 		return
 	}
 
+	callFinalized = true
 	h.writeUpstreamFailureAndRelease(c, primaryProto, prep, prompt, attempts, lastStatus, lastCT, lastBody)
 }
 
@@ -322,6 +422,11 @@ func (h *Handler) handleVideoPoll(c *gin.Context, upstreamTaskID, rootSuffix, qu
 	callRec, ok := h.svc.FindCallByUpstreamID(c.Request.Context(), actor.UserID, upstreamTaskID)
 	if !ok || callRec == nil {
 		response.Fail(c, errs.NotFound())
+		return
+	}
+	if callRec.Status == "running" && h.svc.IsAsyncCallExpired(*callRec) {
+		_ = h.svc.FailAsyncVideoCall(c.Request.Context(), callRec.ID, "ASYNC_TASK_TIMEOUT", "async video task exceeded 3h timeout")
+		writeNativeProtocolError(c, callRec.Protocol, http.StatusGatewayTimeout, "async_task_timeout", "异步视频任务已超过 3 小时未完成，已自动释放预冻结算力")
 		return
 	}
 	rt, chOK := h.svc.ResolveChannelByID(c.Request.Context(), callRec.ChannelID)
@@ -348,7 +453,7 @@ func (h *Handler) handleVideoPoll(c *gin.Context, upstreamTaskID, rootSuffix, qu
 
 	resp, doErr := (&http.Client{Timeout: 45 * time.Second}).Do(httpReq)
 	if doErr != nil {
-		writeNativeProtocolError(c, callRec.Protocol, http.StatusBadGateway, "upstream_poll_failed", doErr.Error())
+		writeNativeProtocolError(c, callRec.Protocol, http.StatusBadGateway, "upstream_poll_failed", gatewayservice.RedactUpstreamSecrets(doErr.Error()))
 		return
 	}
 	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
@@ -358,12 +463,17 @@ func (h *Handler) handleVideoPoll(c *gin.Context, upstreamTaskID, rootSuffix, qu
 	if strings.TrimSpace(respCT) == "" {
 		respCT = "application/json; charset=utf-8"
 	}
+	if resp.StatusCode == http.StatusNotFound {
+		_ = h.svc.FailAsyncVideoCall(c.Request.Context(), callRec.ID, "UPSTREAM_TASK_NOT_FOUND", "upstream video task returned HTTP 404")
+		c.Data(resp.StatusCode, respCT, []byte(gatewayservice.RedactUpstreamSecrets(string(rawResp))))
+		return
+	}
 	if resp.StatusCode >= 400 {
-		c.Data(resp.StatusCode, respCT, rawResp)
+		c.Data(resp.StatusCode, respCT, []byte(gatewayservice.RedactUpstreamSecrets(string(rawResp))))
 		return
 	}
 
-	outcome, rewrittenResp, cachedURL, auxFileID := h.inspectAndCacheVideoPollJSON(c, actor.UserID, vendorFlavor, rt.APIKey, rawResp)
+	outcome, rewrittenResp, cachedURL, auxFileID := h.inspectAndCacheVideoPollJSON(c, actor.UserID, vendorFlavor, rt.BaseURL, rt.APIKey, rawResp)
 	if auxFileID != "" {
 		h.svc.BindAuxLookupID(c.Request.Context(), callRec.ID, auxFileID)
 	}
@@ -427,11 +537,14 @@ func (h *Handler) handleHailuoFileRetrieve(c *gin.Context) {
 	httpReq.Header.Set("Authorization", "Bearer "+rt.APIKey)
 	resp, doErr := (&http.Client{Timeout: 45 * time.Second}).Do(httpReq)
 	if doErr != nil {
-		writeNativeProtocolError(c, callRec.Protocol, http.StatusBadGateway, "upstream_retrieve_failed", doErr.Error())
+		writeNativeProtocolError(c, callRec.Protocol, http.StatusBadGateway, "upstream_retrieve_failed", gatewayservice.RedactUpstreamSecrets(doErr.Error()))
 		return
 	}
 	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		_ = h.svc.FailAsyncVideoCall(c.Request.Context(), callRec.ID, "UPSTREAM_FILE_NOT_FOUND", "upstream file retrieve returned HTTP 404")
+	}
 
 	doc, decErr := decodeVideoJSONMap(rawResp)
 	if resp.StatusCode < 300 && decErr == nil {
@@ -477,20 +590,22 @@ func (h *Handler) handleOpenAIVideoContent(c *gin.Context, upstreamTaskID string
 	httpReq.Header.Set("Authorization", "Bearer "+rt.APIKey)
 	resp, doErr := (&http.Client{Timeout: 120 * time.Second}).Do(httpReq)
 	if doErr != nil {
-		writeNativeProtocolError(c, callRec.Protocol, http.StatusBadGateway, "upstream_download_failed", doErr.Error())
+		writeNativeProtocolError(c, callRec.Protocol, http.StatusBadGateway, "upstream_download_failed", gatewayservice.RedactUpstreamSecrets(doErr.Error()))
 		return
 	}
 	defer resp.Body.Close()
 	videoBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, 96<<20))
 	if readErr != nil {
-		writeNativeProtocolError(c, callRec.Protocol, http.StatusBadGateway, "upstream_download_failed", readErr.Error())
+		writeNativeProtocolError(c, callRec.Protocol, http.StatusBadGateway, "upstream_download_failed", gatewayservice.RedactUpstreamSecrets(readErr.Error()))
 		return
 	}
 	respCT := resp.Header.Get("Content-Type")
 	if strings.TrimSpace(respCT) == "" {
 		respCT = "video/mp4"
 	}
-	if resp.StatusCode < 300 {
+	if resp.StatusCode == http.StatusNotFound {
+		_ = h.svc.FailAsyncVideoCall(c.Request.Context(), callRec.ID, "UPSTREAM_CONTENT_NOT_FOUND", "upstream video content returned HTTP 404")
+	} else if resp.StatusCode < 300 {
 		cachedURL := h.svc.SaveGeneratedMediaBytes30D(c.Request.Context(), actor.UserID, requestBaseURL(c), videoBytes, respCT, "mp4")
 		_ = h.svc.CompleteAsyncVideoCall(c.Request.Context(), callRec.ID, cachedURL)
 	}
@@ -499,7 +614,7 @@ func (h *Handler) handleOpenAIVideoContent(c *gin.Context, upstreamTaskID string
 
 func (h *Handler) inspectAndCacheVideoPollJSON(
 	c *gin.Context,
-	userID, flavor, upstreamAPIKey string,
+	userID, flavor, upstreamBaseURL, upstreamAPIKey string,
 	rawJSON []byte,
 ) (outcome string, rewritten []byte, cachedURL string, auxFileID string) {
 	rewritten = rawJSON
@@ -513,7 +628,7 @@ func (h *Handler) inspectAndCacheVideoPollJSON(
 		if flavor == "gemini_veo" {
 			hdrK, hdrV = "x-goog-api-key", upstreamAPIKey
 		}
-		return h.svc.CacheRemoteMedia30DWithBase(c.Request.Context(), userID, reqBase, rawURL, hdrK, hdrV, "video/mp4", "mp4")
+		return h.svc.CacheRemoteMedia30DWithUpstream(c.Request.Context(), userID, reqBase, upstreamBaseURL, rawURL, hdrK, hdrV, "video/mp4", "mp4")
 	}
 
 	switch flavor {

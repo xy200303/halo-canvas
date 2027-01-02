@@ -47,23 +47,30 @@ type PromptFeedItem struct {
 }
 
 type ModerationRecord struct {
-	ID        string    `json:"id"`
-	UserID    string    `json:"user_id"`
-	UserPhone string    `json:"user_phone,omitempty"`
-	Content   string    `json:"content"`
-	Decision  string    `json:"decision"`
-	Reason    string    `json:"reason"`
-	CreatedAt time.Time `json:"created_at"`
+	ID         string     `json:"id"`
+	UserID     string     `json:"user_id"`
+	UserPhone  string     `json:"user_phone,omitempty"`
+	Content    string     `json:"content"`
+	Decision   string     `json:"decision"`
+	Reason     string     `json:"reason"`
+	ReviewerID string     `json:"reviewer_id,omitempty"`
+	ReviewNote string     `json:"review_note,omitempty"`
+	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
 }
 
 type Announcement struct {
-	ID          string            `json:"id"`
-	Title       string            `json:"title"`
-	TitleI18n   map[string]string `json:"title_i18n"`
-	Content     string            `json:"content"`
-	ContentI18n map[string]string `json:"content_i18n"`
-	IsActive    bool              `json:"is_active"`
-	CreatedAt   time.Time         `json:"created_at"`
+	ID           string            `json:"id"`
+	Title        string            `json:"title"`
+	TitleI18n    map[string]string `json:"title_i18n"`
+	Content      string            `json:"content"`
+	ContentI18n  map[string]string `json:"content_i18n"`
+	Level        string            `json:"level"`
+	TargetClient string            `json:"target_client"`
+	IsActive     bool              `json:"is_active"`
+	StartsAt     time.Time         `json:"starts_at"`
+	EndsAt       *time.Time        `json:"ends_at,omitempty"`
+	CreatedAt    time.Time         `json:"created_at"`
 }
 
 type CommunityPreviewNode struct {

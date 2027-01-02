@@ -53,6 +53,11 @@ export async function haloLocalUploadBinary<T>(
     throw new Error('本地画布网关连接异常，请稍后重试');
   }
   const json = (await resp.json().catch(() => null)) as LocalApiEnvelope<T> | null;
+  if (resp.status === 401 && !path.includes('/api/halo/auth/')) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('halocanvas:session-expired'));
+    }
+  }
   if (!resp.ok || !json || !json.ok) {
     throw new Error(json?.message || `上传失败 (${resp.status})`);
   }

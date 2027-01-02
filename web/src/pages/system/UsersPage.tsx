@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Coins, KeyRound, Plus, ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { adminRequest, normalizePage, queryClient } from '@/api/client';
+import { adminRequest, fetchAllAdminPages, normalizePage, queryClient } from '@/api/client';
 import { DataTable } from '@/components/admin/data-table/DataTable';
 import { RecordDetails, RecordId } from '@/components/admin/data-table/RecordDetails';
 import { DeleteButton } from '@/components/admin/DeleteButton';
@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useAdminSearch } from '@/hooks/useAdminSearch';
 import { formatBeijingDateTime } from '@/shared/beijingTime';
@@ -27,6 +28,7 @@ interface AdminUserRowDTO {
   name?: string;
   nickname?: string;
   role: string;
+  status?: 'active' | 'disabled' | string;
   plan_code?: string;
   tier_level?: number;
   balance_yuan?: string;
@@ -35,6 +37,24 @@ interface AdminUserRowDTO {
   is_active?: boolean;
   created_at?: string;
   last_login_at?: string;
+}
+
+interface UserWalletSnapDTO {
+  user_id: string;
+  balance_yuan?: string;
+  balance?: string;
+  available_yuan?: string;
+  available?: string;
+  frozen_yuan?: string;
+  frozen?: string;
+}
+
+interface UserSubscriptionSnapDTO {
+  user_id: string;
+  plan_code: string;
+  plan_name?: string;
+  tier_level?: number;
+  status: string;
 }
 
 interface RoleBriefDTO {
@@ -46,6 +66,13 @@ function resolveUserTarget(u: AdminUserRowDTO): string {
   return u.id || u.user_id || u.phone;
 }
 
+function isUserActive(u: AdminUserRowDTO): boolean {
+  if (typeof u.status === 'string' && u.status.length > 0) {
+    return u.status !== 'disabled';
+  }
+  return u.is_active !== false;
+}
+
 export function UsersPage() {
   const { t } = useTranslation();
   const { search } = useAdminSearch();
@@ -53,6 +80,7 @@ export function UsersPage() {
   const myUserId = useAdminStore((s) => s.userId);
   const myPhone = useAdminStore((s) => s.phone);
   const canWrite = useAdminStore((s) => s.hasPerm('system:write'));
+  const canBillingRead = useAdminStore((s) => s.hasPerm('billing:read'));
   const canBillingWrite = useAdminStore((s) => s.hasPerm('billing:write'));
   const { page, pageSize } = tablePage(search, 'users', 20, 100);
 
@@ -73,10 +101,54 @@ export function UsersPage() {
   const rolesQuery = useQuery({
     queryKey: ['admin-system-roles-brief', sessionKey],
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/roles');
-      return normalizePage<RoleBriefDTO>(raw, 1, 100).items;
+      const raw = await adminRequest<unknown>('/admin/api/v1/roles', {
+        query: { page: 1, page_size: 200 },
+      });
+      return normalizePage<RoleBriefDTO>(raw, 1, 200).items;
     },
   });
+
+  const walletsSnapQuery = useQuery({
+    queryKey: ['admin-billing-wallets', 'users-enrich', sessionKey],
+    enabled: canBillingRead,
+    queryFn: async () => {
+      const raw = await adminRequest<unknown>('/admin/api/v1/wallets', {
+        query: { page: 1, page_size: 200 },
+      });
+      return normalizePage<UserWalletSnapDTO>(raw, 1, 200).items;
+    },
+  });
+
+  const subsSnapQuery = useQuery({
+    queryKey: ['admin-billing-subscriptions', 'users-enrich', sessionKey],
+    enabled: canBillingRead,
+    queryFn: async () => {
+      const raw = await adminRequest<unknown>('/admin/api/v1/subscriptions', {
+        query: { status: 'active', page: 1, page_size: 200 },
+      });
+      return normalizePage<UserSubscriptionSnapDTO>(raw, 1, 200).items;
+    },
+  });
+
+  const walletByUserId = useMemo(() => {
+    const map = new Map<string, UserWalletSnapDTO>();
+    for (const w of walletsSnapQuery.data ?? []) {
+      if (w.user_id) map.set(w.user_id, w);
+    }
+    return map;
+  }, [walletsSnapQuery.data]);
+
+  const subByUserId = useMemo(() => {
+    const map = new Map<string, UserSubscriptionSnapDTO>();
+    for (const s of subsSnapQuery.data ?? []) {
+      if (!s.user_id) continue;
+      const prev = map.get(s.user_id);
+      if (!prev || (s.tier_level ?? 0) >= (prev.tier_level ?? 0)) {
+        map.set(s.user_id, s);
+      }
+    }
+    return map;
+  }, [subsSnapQuery.data]);
 
   const roleOptions = useMemo(() => {
     const list = rolesQuery.data ?? [];
@@ -160,11 +232,19 @@ export function UsersPage() {
   });
 
   const adjustMutation = useMutation({
-    mutationFn: (params: { target: string; delta_yuan: string; remark: string }) =>
-      adminRequest(`/admin/api/v1/users/${encodeURIComponent(params.target)}/adjust-credits`, {
+    mutationFn: (params: { user: AdminUserRowDTO; amount_yuan: string; remark: string }) => {
+      const uid = params.user.id || params.user.user_id || resolveUserTarget(params.user);
+      if (canBillingWrite) {
+        return adminRequest(`/admin/api/v1/wallets/${encodeURIComponent(uid)}/adjust`, {
+          method: 'POST',
+          body: { amount_yuan: params.amount_yuan, remark: params.remark },
+        });
+      }
+      return adminRequest(`/admin/api/v1/users/${encodeURIComponent(resolveUserTarget(params.user))}/adjust-credits`, {
         method: 'POST',
-        body: { delta_yuan: params.delta_yuan, remark: params.remark },
-      }),
+        body: { delta_yuan: params.amount_yuan, remark: params.remark },
+      });
+    },
     onSuccess: () => {
       toast.success('用户钱包调额成功');
       setAdjustModal(null);
@@ -175,13 +255,59 @@ export function UsersPage() {
     onError: (err) => toast.error(err instanceof Error ? err.message : t('common.actionFailed')),
   });
 
+  const statusMutation = useMutation({
+    mutationFn: (params: { id: string; status: 'active' | 'disabled' }) =>
+      adminRequest(`/admin/api/v1/users/${encodeURIComponent(params.id)}/status`, {
+        method: 'PATCH',
+        body: { status: params.status },
+      }),
+    onSuccess: () => {
+      toast.success(t('common.savedSuccess'));
+      void queryClient.invalidateQueries({ queryKey: ['admin-system-users'] });
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : t('common.actionFailed')),
+  });
+
   type UserRow = AdminUserRowDTO & { _key: string };
 
-  function isSelf(u: AdminUserRowDTO): boolean {
-    const uid = u.id || u.user_id;
-    if (uid && myUserId && uid === myUserId) return true;
-    return Boolean(u.phone && myPhone && u.phone === myPhone);
-  }
+  const enrichUser = useCallback(
+    (u: AdminUserRowDTO): UserRow => {
+      const uid = u.id || u.user_id || '';
+      const w = uid ? walletByUserId.get(uid) : undefined;
+      const s = uid ? subByUserId.get(uid) : undefined;
+      const avail = u.available_yuan ?? w?.available_yuan ?? w?.available;
+      const frozen = u.frozen_yuan ?? w?.frozen_yuan ?? w?.frozen;
+      const balance =
+        u.balance_yuan ??
+        w?.balance_yuan ??
+        w?.balance ??
+        (avail !== undefined ? toDecimal(avail).add(toDecimal(frozen)).toString() : undefined);
+      return {
+        ...u,
+        plan_code: u.plan_code || s?.plan_code,
+        tier_level: u.tier_level ?? s?.tier_level,
+        balance_yuan: balance,
+        available_yuan: avail,
+        frozen_yuan: frozen,
+        _key: resolveUserTarget(u),
+      };
+    },
+    [subByUserId, walletByUserId],
+  );
+
+  const enrichedItems = useMemo(
+    () => (usersQuery.data?.items ?? []).map(enrichUser),
+    [enrichUser, usersQuery.data?.items],
+  );
+
+  const isSelf = useCallback(
+    (u: AdminUserRowDTO): boolean => {
+      const uid = u.id || u.user_id;
+      if (uid && myUserId && uid === myUserId) return true;
+      return Boolean(u.phone && myPhone && u.phone === myPhone);
+    },
+    [myPhone, myUserId],
+  );
 
   const columns = useMemo<ColumnDef<UserRow>[]>(
     () => [
@@ -214,7 +340,7 @@ export function UsersPage() {
         cell: ({ row }) => {
           const r = row.original.role;
           const tone =
-            r === 'super_admin' ? 'gold' : r.includes('admin') ? 'purple' : 'default';
+            r === 'super_admin' || r === 'admin' ? 'gold' : r.includes('admin') ? 'purple' : 'default';
           return <Badge tone={tone}>{r}</Badge>;
         },
       },
@@ -245,8 +371,37 @@ export function UsersPage() {
             <div className="space-y-0.5 text-xs tabular-nums">
               <div className="font-semibold text-foreground">{formatYuan(avail, { minDecimals: 2, maxDecimals: 4 })}</div>
               {u.frozen_yuan && toDecimal(u.frozen_yuan).gt(0) && (
-                <div className="text-amber-600 dark:text-amber-400">冻 {formatYuan(u.frozen_yuan)}</div>
+                <div className="text-warning">冻 {formatYuan(u.frozen_yuan)}</div>
               )}
+            </div>
+          );
+        },
+      },
+      {
+        id: 'status',
+        header: t('common.status'),
+        size: 120,
+        cell: ({ row }) => {
+          const u = row.original;
+          const active = isUserActive(u);
+          const protectedAccount = isSelf(u) || u.role === 'admin' || u.role === 'super_admin';
+          const uid = u.id || u.user_id || resolveUserTarget(u);
+          return (
+            <div className="flex items-center gap-1.5">
+              <Switch
+                aria-label={`切换账号状态 ${u.phone}`}
+                checked={active}
+                disabled={!canWrite || statusMutation.isPending || protectedAccount}
+                onCheckedChange={(checked) =>
+                  statusMutation.mutate({
+                    id: uid,
+                    status: checked ? 'active' : 'disabled',
+                  })
+                }
+              />
+              <Badge tone={active ? 'success' : 'default'}>
+                {active ? t('common.enabled') : t('common.disabled')}
+              </Badge>
             </div>
           );
         },
@@ -279,6 +434,7 @@ export function UsersPage() {
                   ['手机号', <RecordId key="p" label="手机号" value={u.phone} full />],
                   ['用户昵称', u.nickname || u.name || '—'],
                   ['系统角色', u.role],
+                  ['账号状态', isUserActive(u) ? t('common.enabled') : t('common.disabled')],
                   ['会员套餐', u.plan_code ? `${u.plan_code} (Lv.${u.tier_level ?? 0})` : '未订阅'],
                   ['钱包总额', u.balance_yuan !== undefined ? formatYuan(u.balance_yuan) : '—'],
                   ['可用余额', u.available_yuan !== undefined ? formatYuan(u.available_yuan) : '—'],
@@ -339,7 +495,7 @@ export function UsersPage() {
         },
       },
     ],
-    [canBillingWrite, canWrite, myPhone, myUserId, t, usersQuery],
+    [canBillingWrite, canWrite, isSelf, statusMutation, t, usersQuery],
   );
 
   return (
@@ -347,16 +503,32 @@ export function UsersPage() {
       <DataTable
         title={t('menu.systemUsers')}
         description="统一采用 RFC 9562 UUIDv7 用户主键，会员权益（Plan）与后台 Casbin 角色权限严格正交隔离；兼容按 UUIDv7 id 或手机号执行角色变更、重置密码与钱包调额。"
-        data={usersQuery.data?.items ?? []}
+        data={enrichedItems}
         rowKey="_key"
         columns={columns}
         urlPrefix="users"
-        remotePage={{ total: usersQuery.data?.total ?? 0 }}
+        remotePage={{
+          total: usersQuery.data?.total ?? 0,
+          exportRows: async () => {
+            const list = await fetchAllAdminPages<AdminUserRowDTO>('/admin/api/v1/users', {
+              keyword: search.users_keyword,
+              phone: search.users_keyword,
+              role: search.users_role,
+            });
+            return list.map(enrichUser);
+          },
+        }}
         loading={usersQuery.isLoading}
         error={usersQuery.error instanceof Error ? usersQuery.error.message : null}
-        onRefresh={() => void usersQuery.refetch()}
+        onRefresh={() => {
+          void usersQuery.refetch();
+          if (canBillingRead) {
+            void walletsSnapQuery.refetch();
+            void subsSnapQuery.refetch();
+          }
+        }}
         exportFileName="halo_users"
-        canSelect={(u) => !isSelf(u)}
+        canSelect={(u) => !isSelf(u) && u.role !== 'admin' && u.role !== 'super_admin'}
         filters={[
           { name: 'keyword', label: '搜索用户', placeholder: '输入 UUIDv7、手机号或昵称…' },
           { name: 'role', label: '角色筛选', options: roleOptions },
@@ -524,8 +696,8 @@ export function UsersPage() {
               return;
             }
             adjustMutation.mutate({
-              target: resolveUserTarget(adjustModal.user),
-              delta_yuan: d.toFixed(6).replace(/\.?0+$/, '') || '0',
+              user: adjustModal.user,
+              amount_yuan: d.toFixed(6).replace(/\.?0+$/, '') || '0',
               remark: adjustModal.remark.trim(),
             });
           }}

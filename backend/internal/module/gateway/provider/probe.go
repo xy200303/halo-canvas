@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"halo-canvas/internal/shared/netguard"
 )
 
 type ProbeOutcome struct {
@@ -27,13 +29,8 @@ type DiscoveredModel struct {
 	Capabilities []string `json:"capabilities"`
 }
 
-func noRedirectClient(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+func noRedirectClient(timeout time.Duration, allowPrivate bool) *http.Client {
+	return netguard.NewSafeNoRedirectHTTPClient(timeout, allowPrivate)
 }
 
 // CanDiscoverModels 返回指定协议是否支持标准 GET /models 自动拉取。
@@ -149,6 +146,10 @@ func DiscoverUpstreamModels(ctx context.Context, baseURL, apiKey, protocol strin
 	if err != nil {
 		return nil, 0, 0, err
 	}
+	allowPrivate := netguard.AllowPrivateFromEnv()
+	if err := netguard.ValidateExternalURL(probeURL, allowPrivate); err != nil {
+		return nil, 0, 0, fmt.Errorf("上游地址安全校验未通过: %v", err)
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, probeURL, nil)
@@ -158,7 +159,7 @@ func DiscoverUpstreamModels(ctx context.Context, baseURL, apiKey, protocol strin
 	applyProbeHeaders(req, protocol, probeURL, apiKey)
 
 	started := time.Now()
-	resp, err := noRedirectClient(12 * time.Second).Do(req)
+	resp, err := noRedirectClient(12*time.Second, allowPrivate).Do(req)
 	lat := max(1, int(time.Since(started).Milliseconds()))
 	if err != nil {
 		return nil, 0, lat, fmt.Errorf("连接上游失败: %v", err)
@@ -223,6 +224,10 @@ func ProbeEndpoint(ctx context.Context, baseURL, apiKey, protocol string) ProbeO
 	if err != nil {
 		return ProbeOutcome{Reachable: false, LatencyMs: 0, StatusText: err.Error()}
 	}
+	allowPrivate := netguard.AllowPrivateFromEnv()
+	if err := netguard.ValidateExternalURL(probeURL, allowPrivate); err != nil {
+		return ProbeOutcome{Reachable: false, LatencyMs: 0, StatusText: err.Error()}
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, probeURL, nil)
@@ -232,7 +237,7 @@ func ProbeEndpoint(ctx context.Context, baseURL, apiKey, protocol string) ProbeO
 	applyProbeHeaders(req, protocol, probeURL, apiKey)
 
 	started := time.Now()
-	resp, err := noRedirectClient(8 * time.Second).Do(req)
+	resp, err := noRedirectClient(8*time.Second, allowPrivate).Do(req)
 	lat := max(1, int(time.Since(started).Milliseconds()))
 	if err != nil {
 		return ProbeOutcome{Reachable: false, LatencyMs: lat, StatusText: err.Error()}

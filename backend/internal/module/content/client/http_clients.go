@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"halo-canvas/internal/module/content/service"
+	"halo-canvas/internal/shared/netguard"
 )
 
 type ModerationHTTPClient struct {
@@ -78,24 +79,25 @@ func (c *ModerationHTTPClient) Check(ctx context.Context, text string) (bool, st
 	return true, reason, nil
 }
 
-type PromptSourceHTTPClient struct {
-	httpClient *http.Client
-}
+type PromptSourceHTTPClient struct{}
 
 var _ service.PromptSourceFetcher = (*PromptSourceHTTPClient)(nil)
 
 func NewPromptSourceClient() *PromptSourceHTTPClient {
-	return &PromptSourceHTTPClient{
-		httpClient: &http.Client{Timeout: 12 * time.Second},
-	}
+	return &PromptSourceHTTPClient{}
 }
 
 func (c *PromptSourceHTTPClient) FetchRaw(ctx context.Context, sourceURL string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(sourceURL), nil)
+	trimmedURL := strings.TrimSpace(sourceURL)
+	allowPrivate := netguard.AllowPrivateFromEnv()
+	if err := netguard.ValidateExternalURL(trimmedURL, allowPrivate); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, trimmedURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := netguard.NewSafeHTTPClient(12*time.Second, allowPrivate).Do(req)
 	if err != nil {
 		return nil, err
 	}

@@ -111,15 +111,46 @@ func (s *Service) UpdateMyProfile(ctx context.Context, idOrPhone string, in Upda
 	}, nil
 }
 
-// ChangeMyPassword 校验原密码后更新当前账号登录密码。
+// ValidatePasswordPolicy 统一校验密码强度（去除首尾空白后至少 8 个字符，且原始字节长度不超过 bcrypt 72 字节上限）。
+func ValidatePasswordPolicy(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(trimmed) < 8 {
+		return errs.New(errs.CodePasswordTooShort, http.StatusBadRequest, nil)
+	}
+	if len(raw) > 72 {
+		return errs.New(errs.CodePasswordRuleInvalid, http.StatusBadRequest, nil)
+	}
+	return nil
+}
+
+// LogoutSession 递增用户 token_version 以在服务端立即吊销当前所有已签发 JWT 会话。
+func (s *Service) LogoutSession(ctx context.Context, idOrPhone string) error {
+	if s.store == nil {
+		return errs.Unauthorized()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	u, err := s.store.GetUser(ctx, strings.TrimSpace(idOrPhone))
+	if err != nil || u == nil {
+		return errs.Unauthorized()
+	}
+	u.TokenVersion = max(1, u.TokenVersion) + 1
+	_, err = s.store.SaveUser(ctx, *u)
+	return err
+}
+
+// ChangeMyPassword 校验原密码后更新当前账号登录密码并递增 token_version 吊销旧会话。
 func (s *Service) ChangeMyPassword(ctx context.Context, idOrPhone, currentPassword, newPassword string) error {
 	if s.store == nil {
 		return errs.NotFound()
 	}
-	trimmedNew := strings.TrimSpace(newPassword)
-	if utf8.RuneCountInString(trimmedNew) < 8 || len(newPassword) > 72 || currentPassword == newPassword {
+	if err := ValidatePasswordPolicy(newPassword); err != nil || currentPassword == newPassword {
 		return errs.New(errs.CodePasswordRuleInvalid, http.StatusBadRequest, nil)
 	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	u, err := s.store.GetUser(ctx, strings.TrimSpace(idOrPhone))
 	if err != nil || u == nil {
@@ -138,6 +169,7 @@ func (s *Service) ChangeMyPassword(ctx context.Context, idOrPhone, currentPasswo
 		return err
 	}
 	u.PasswordHash = string(hash)
+	u.TokenVersion = max(1, u.TokenVersion) + 1
 	_, err = s.store.SaveUser(ctx, *u)
 	return err
 }
@@ -176,7 +208,7 @@ func (s *Service) SendMyPhoneChangeCode(ctx context.Context, idOrPhone, newPhone
 	return s.SendSMSCode(ctx, targetPhone)
 }
 
-// ChangeMyPhone 核销新手机号短信验证码后原子更新账号绑定手机号。
+// ChangeMyPhone 核销新手机号短信验证码后原子更新账号绑定手机号并递增 token_version。
 func (s *Service) ChangeMyPhone(ctx context.Context, idOrPhone, newPhone, code string) error {
 	if s.store == nil {
 		return errs.NotFound()
@@ -210,6 +242,7 @@ func (s *Service) ChangeMyPhone(ctx context.Context, idOrPhone, newPhone, code s
 	}
 
 	u.Phone = targetPhone
+	u.TokenVersion = max(1, u.TokenVersion) + 1
 	_, err = s.store.SaveUser(ctx, *u)
 	return err
 }

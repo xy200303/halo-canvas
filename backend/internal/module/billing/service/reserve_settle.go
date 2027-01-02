@@ -16,7 +16,7 @@ import (
 // RequestDigest 生成预冻结幂等参数摘要：相同 (user_id, request_key) 且摘要一致视为安全重试，摘要不同则报 HOLD_CONFLICT。
 func RequestDigest(in billingcontract.PreChargeInput) string {
 	canonical := fmt.Sprintf(
-		"%s|%s|%s|%d|%d|%s|%s|%s|%s|%t",
+		"%s|%s|%s|%d|%d|%s|%s|%s|%s|%s|%s|%s|%t",
 		strings.TrimSpace(in.ModelKey),
 		strings.TrimSpace(in.MediaType),
 		strings.TrimSpace(in.Snapshot.Unit),
@@ -26,6 +26,9 @@ func RequestDigest(in billingcontract.PreChargeInput) string {
 		in.Snapshot.SaleUnit.Round(6).StringFixed(6),
 		in.Snapshot.SaleInputPerM.Round(6).StringFixed(6),
 		in.Snapshot.SaleOutputPerM.Round(6).StringFixed(6),
+		in.Snapshot.SaleCachedPerM.Round(6).StringFixed(6),
+		in.Snapshot.MinChargeYuan.Round(6).StringFixed(6),
+		in.Snapshot.DiscountRate.Round(6).StringFixed(6),
 		in.Snapshot.IsFree,
 	)
 	sum := sha256.Sum256([]byte(canonical))
@@ -54,11 +57,13 @@ func (s *Service) PreCharge(ctx context.Context, input billingcontract.PreCharge
 		return nil, err
 	}
 	return &billingcontract.HoldReceipt{
-		HoldID:           hold.ID,
-		UserID:           hold.UserID,
-		ReservedYuan:     hold.ReservedYuan,
-		ClampedMaxTokens: hold.ClampedMaxTokens,
-		IsFree:           hold.Funding == "free",
+		HoldID:            hold.ID,
+		UserID:            hold.UserID,
+		ReservedYuan:      hold.ReservedYuan,
+		ClampedMaxTokens:  hold.ClampedMaxTokens,
+		IsFree:            hold.Funding == "free",
+		State:             hold.State,
+		AlreadyDispatched: hold.State != "reserved" || hold.DispatchedAt != nil,
 	}, nil
 }
 
@@ -79,11 +84,14 @@ func (s *Service) Settle(ctx context.Context, input billingcontract.SettleInput)
 		return nil, errs.BadRequest()
 	}
 	input.HoldID = holdID
+	now := s.now()
+	if input.NotStarted {
+		return s.store.ApplySettlement(ctx, input, "", now)
+	}
 	rawBytes, err := json.Marshal(input)
 	if err != nil {
 		return nil, err
 	}
-	now := s.now()
 	qItem, err := s.store.EnqueueSettlement(ctx, holdID, string(rawBytes), now)
 	if err != nil {
 		return nil, err

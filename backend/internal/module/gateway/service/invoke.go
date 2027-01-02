@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -14,9 +16,47 @@ import (
 	billingcontract "halo-canvas/internal/module/billing/contract"
 	filecontract "halo-canvas/internal/module/file/contract"
 	"halo-canvas/internal/shared/errs"
+	"halo-canvas/internal/shared/netguard"
 	"halo-canvas/internal/shared/tokencount"
 	"halo-canvas/internal/shared/uuidv7"
 )
+
+const maxAsyncVideoTaskAge = 3 * time.Hour
+
+var (
+	reBearerToken = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._\-+/=]{6,}`)
+	reSKToken     = regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{6,}`)
+	reGoogleKey   = regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{10,}`)
+	reAPIKeyKV    = regexp.MustCompile(`(?i)(api[_-]?key|x-api-key|x-goog-api-key)\s*([:=])\s*["']?[A-Za-z0-9._\-]{8,}["']?`)
+)
+
+// RedactUpstreamSecrets 将上游错误文本或日志中可能回显的 Bearer / sk-* / API Key 凭据统一脱敏。
+func RedactUpstreamSecrets(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	s := reBearerToken.ReplaceAllString(raw, "Bearer [REDACTED]")
+	s = reSKToken.ReplaceAllString(s, "sk-[REDACTED]")
+	s = reGoogleKey.ReplaceAllString(s, "AIza[REDACTED]")
+	s = reAPIKeyKV.ReplaceAllString(s, "$1$2[REDACTED]")
+	return s
+}
+
+func redactAttempts(attempts []RouteAttempt) []RouteAttempt {
+	if len(attempts) == 0 {
+		return attempts
+	}
+	out := make([]RouteAttempt, len(attempts))
+	for i, a := range attempts {
+		a.Error = RedactUpstreamSecrets(a.Error)
+		out[i] = a
+	}
+	return out
+}
+
+func (s *Service) IsAsyncCallExpired(rec ModelCallRecord) bool {
+	return !rec.CreatedAt.IsZero() && s.now().Sub(rec.CreatedAt) > maxAsyncVideoTaskAge
+}
 
 type ReserveCallInput struct {
 	UserID           string
@@ -81,6 +121,9 @@ func (s *Service) PrepareCall(ctx context.Context, in ReserveCallInput) (*Prepar
 	}
 
 	item, exists := s.store.GetModel(ctx, mk)
+	if exists && !item.IsActive {
+		return nil, errs.NotFound()
+	}
 	if !exists {
 		pCfg := s.GetPricingSyncConfig(ctx)
 		now := s.now()
@@ -204,12 +247,19 @@ func (s *Service) PrepareCall(ctx context.Context, in ReserveCallInput) (*Prepar
 		reservedYuan = holdRec.ReservedYuan
 		clampedMax = holdRec.ClampedMaxTokens
 
+		if holdRec.AlreadyDispatched {
+			return nil, errs.Conflict(errs.CodeDispatchForbidden)
+		}
 		if dErr := s.billing.BeginDispatch(ctx, billingcontract.Dispatch{
 			HoldID:     holdID,
 			UserID:     uid,
 			ModelKey:   mk,
 			ClientKind: "gateway",
 		}); dErr != nil {
+			var appErr *errs.AppError
+			if errors.As(dErr, &appErr) && appErr.Code == errs.CodeDispatchForbidden {
+				return nil, errs.Conflict(errs.CodeDispatchForbidden)
+			}
 			cleanCtx, cancel := detachedSettleContext(ctx)
 			_ = s.billing.CancelHold(cleanCtx, holdID)
 			cancel()
@@ -334,8 +384,8 @@ func (s *Service) FinishSyncCall(ctx context.Context, comp SyncCallCompletion) e
 		Status:           status,
 		BillingState:     billingState,
 		ErrorCode:        comp.ErrorCode,
-		ErrorMessage:     truncateRunes(comp.ErrorMessage, 300),
-		RouteAttempts:    comp.Attempts,
+		ErrorMessage:     truncateRunes(RedactUpstreamSecrets(comp.ErrorMessage), 300),
+		RouteAttempts:    redactAttempts(comp.Attempts),
 		CreatedAt:        now,
 		FinishedAt:       &now,
 	})
@@ -369,7 +419,7 @@ func (s *Service) SubmitAsyncVideoCall(ctx context.Context, prep *PreparedCall, 
 		CostYuan:        decimal.Zero,
 		Status:          "running",
 		BillingState:    "dispatched",
-		RouteAttempts:   attempts,
+		RouteAttempts:   redactAttempts(attempts),
 		CreatedAt:       now,
 	})
 }
@@ -452,7 +502,7 @@ func (s *Service) FailAsyncVideoCall(ctx context.Context, callID, errCode, errMs
 	}
 	rec.Status = "failed"
 	rec.ErrorCode = errCode
-	rec.ErrorMessage = truncateRunes(errMsg, 300)
+	rec.ErrorMessage = truncateRunes(RedactUpstreamSecrets(errMsg), 300)
 	rec.FinishedAt = &now
 	return s.store.UpdateCall(sCtx, *rec)
 }
@@ -489,13 +539,22 @@ func (s *Service) SaveGeneratedMediaBytes30D(ctx context.Context, userID, baseUR
 
 // CacheRemoteMedia30D 将上游临时生成的原片 URL 下载并持久化至云端 30 天缓存桶，返回平台可访问的稳定签名 URL。
 func (s *Service) CacheRemoteMedia30D(ctx context.Context, userID, remoteURL, authHdrKey, authHdrVal, contentType, ext string) string {
-	return s.CacheRemoteMedia30DWithBase(ctx, userID, "", remoteURL, authHdrKey, authHdrVal, contentType, ext)
+	return s.CacheRemoteMedia30DWithUpstream(ctx, userID, "", "", remoteURL, authHdrKey, authHdrVal, contentType, ext)
 }
 
-// CacheRemoteMedia30DWithBase 与 CacheRemoteMedia30D 相同，但优先采用当前网关请求域名构造可回源访问的签名链接。
+// CacheRemoteMedia30DWithBase 与 CacheRemoteMedia30D 相同，但优先采用当前网关请求域名构造可回源访问的签名链接（未显式指定同源 upstreamBaseURL 时绝不附带鉴权头）。
 func (s *Service) CacheRemoteMedia30DWithBase(ctx context.Context, userID, baseURLOverride, remoteURL, authHdrKey, authHdrVal, contentType, ext string) string {
+	return s.CacheRemoteMedia30DWithUpstream(ctx, userID, baseURLOverride, "", remoteURL, authHdrKey, authHdrVal, contentType, ext)
+}
+
+// CacheRemoteMedia30DWithUpstream 经 SSRF 防护客户端拉取远程媒体；仅当 remoteURL 与 upstreamBaseURL 协议及主机完全一致时才附带鉴权头，且跨域重定向自动剥离鉴权头。
+func (s *Service) CacheRemoteMedia30DWithUpstream(ctx context.Context, userID, baseURLOverride, upstreamBaseURL, remoteURL, authHdrKey, authHdrVal, contentType, ext string) string {
 	trimmed := strings.TrimSpace(remoteURL)
 	if s.files == nil || (!strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://")) {
+		return trimmed
+	}
+	allowPrivate := netguard.AllowPrivateFromEnv()
+	if err := netguard.ValidateExternalURL(trimmed, allowPrivate); err != nil {
 		return trimmed
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -504,10 +563,10 @@ func (s *Service) CacheRemoteMedia30DWithBase(ctx context.Context, userID, baseU
 	if err != nil {
 		return trimmed
 	}
-	if authHdrKey != "" && authHdrVal != "" {
+	if authHdrKey != "" && authHdrVal != "" && strings.TrimSpace(upstreamBaseURL) != "" && netguard.SameSchemeAndHost(upstreamBaseURL, trimmed) {
 		req.Header.Set(authHdrKey, authHdrVal)
 	}
-	resp, err := (&http.Client{Timeout: 45 * time.Second}).Do(req)
+	resp, err := netguard.NewSafeHTTPClient(45*time.Second, allowPrivate).Do(req)
 	if err != nil {
 		return trimmed
 	}
@@ -526,6 +585,13 @@ func (s *Service) CacheRemoteMedia30DWithBase(ctx context.Context, userID, baseU
 }
 
 // ---------------- Admin Task Monitor & Refund ----------------
+
+func (s *Service) ListUserCalls(ctx context.Context, userID string, limit int) ([]ModelCallRecord, error) {
+	if limit <= 0 || limit > 2000 {
+		limit = 500
+	}
+	return s.store.ListCallsByUser(ctx, strings.TrimSpace(userID), limit)
+}
 
 func (s *Service) ListCallsAdmin(ctx context.Context, status, modality string) ([]ModelCallRecord, error) {
 	normMod := ""
@@ -565,7 +631,11 @@ func (s *Service) ForceRefundCallAdmin(ctx context.Context, operatorID, callID s
 				return err
 			}
 		} else {
-			_ = s.billing.CancelHold(ctx, rec.HoldID)
+			if cErr := s.billing.CancelHold(ctx, rec.HoldID); cErr != nil {
+				if rErr := s.billing.RefundHold(ctx, operatorID, rec.HoldID, "admin force task refund"); rErr != nil {
+					return rErr
+				}
+			}
 		}
 	}
 	now := s.now()
@@ -619,7 +689,16 @@ func (s *Service) ReconcileRunningAsyncCalls(ctx context.Context, minAge time.Du
 	httpc := &http.Client{Timeout: 30 * time.Second}
 
 	for _, callRec := range running {
-		if callRec.CallMode != "async" || callRec.UpstreamTaskID == "" || callRec.CreatedAt.After(cutoff) {
+		if callRec.CallMode != "async" || callRec.UpstreamTaskID == "" {
+			continue
+		}
+		if s.IsAsyncCallExpired(callRec) {
+			if s.FailAsyncVideoCall(ctx, callRec.ID, "ASYNC_TASK_TIMEOUT", "async video task exceeded 3h timeout") == nil {
+				failedCount++
+			}
+			continue
+		}
+		if callRec.CreatedAt.After(cutoff) {
 			continue
 		}
 		rt, ok := s.ResolveChannelByID(ctx, callRec.ChannelID)
@@ -670,28 +749,37 @@ func (s *Service) pollUpstreamAsyncVideoOnce(ctx context.Context, httpc *http.Cl
 	}
 
 	var raw []byte
+	sawNotFound := false
+	sawOtherFailure := false
 	for _, ep := range endpoints {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ep, nil)
 		if err != nil {
+			sawOtherFailure = true
 			continue
 		}
 		ApplyVideoAuthHeaders(req, authMode, rt.BaseURL, rt.APIKey)
 		resp, doErr := httpc.Do(req)
 		if doErr != nil {
+			sawOtherFailure = true
 			continue
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusNotFound && len(endpoints) > 1 {
+		if resp.StatusCode == http.StatusNotFound {
+			sawNotFound = true
 			continue
 		}
 		if resp.StatusCode >= 400 {
 			return "running", ""
 		}
 		raw = body
+		sawNotFound = false
 		break
 	}
 	if len(raw) == 0 {
+		if sawNotFound && !sawOtherFailure {
+			return "failed", ""
+		}
 		return "running", ""
 	}
 
@@ -710,7 +798,7 @@ func (s *Service) pollUpstreamAsyncVideoOnce(ctx context.Context, httpc *http.Cl
 		if rec.Protocol == "gemini_veo_video" {
 			hdrK, hdrV = "x-goog-api-key", rt.APIKey
 		}
-		return s.CacheRemoteMedia30D(ctx, rec.UserID, u, hdrK, hdrV, "video/mp4", "mp4")
+		return s.CacheRemoteMedia30DWithUpstream(ctx, rec.UserID, "", rt.BaseURL, u, hdrK, hdrV, "video/mp4", "mp4")
 	}
 
 	switch rec.Protocol {
@@ -801,6 +889,9 @@ func (s *Service) pollUpstreamAsyncVideoOnce(ctx context.Context, httpc *http.Cl
 			}
 			retRaw, _ := io.ReadAll(io.LimitReader(retResp.Body, 4<<20))
 			_ = retResp.Body.Close()
+			if retResp.StatusCode == http.StatusNotFound {
+				return "failed", ""
+			}
 			if retResp.StatusCode >= 400 {
 				return "running", ""
 			}

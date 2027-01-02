@@ -1,8 +1,9 @@
-import { cpSync, existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, cpSync, existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { app, BrowserWindow, dialog, shell } from 'electron';
-import { startLocalServer, type LocalWeb } from '@infinite-canvas/server';
+import { app, BrowserWindow, dialog, session, shell } from 'electron';
+import { readChannels, startLocalServer, type LocalWeb } from '@infinite-canvas/server';
 import { DEFAULT_PORT, saveConfig } from '@infinite-canvas/server/config';
 import { mountHaloCommercial } from './commercial/mountHaloCommercial';
 import { SqliteCommercialStore } from './commercial/SqliteCommercialStore';
@@ -14,6 +15,9 @@ let mainWindow: BrowserWindow | null = null;
 let sqliteStore: SqliteCommercialStore | null = null;
 let closeServer: (() => Promise<void>) | null = null;
 let serverUrl = `http://127.0.0.1:${DEFAULT_PORT}`;
+let shuttingDown = false;
+const localAuthToken = process.env.HALO_LOCAL_TOKEN?.trim() || randomBytes(32).toString('hex');
+process.env.HALO_LOCAL_TOKEN = localAuthToken;
 
 function resolvePreloadPath(): string {
   for (const name of ['index.cjs', 'index.js', 'index.mjs']) {
@@ -67,14 +71,58 @@ function resolveWritableHaloHome(): string {
   return localFallback;
 }
 
-function writeHaloRuntimeFile(haloHome: string, gatewayUrl: string): void {
-  mkdirSync(haloHome, { recursive: true });
+function writeHaloRuntimeFile(haloHome: string, gatewayUrl: string, token: string): void {
+  mkdirSync(haloHome, { recursive: true, mode: 0o700 });
   const parsedPort = Number(new URL(gatewayUrl).port) || DEFAULT_PORT;
+  const runtimePath = join(haloHome, 'runtime.json');
   writeFileSync(
-    join(haloHome, 'runtime.json'),
-    JSON.stringify({ url: gatewayUrl, port: parsedPort }, null, 2),
-    'utf8',
+    runtimePath,
+    JSON.stringify({ url: gatewayUrl, port: parsedPort, token }, null, 2),
+    { encoding: 'utf8', mode: 0o600 },
   );
+  try {
+    chmodSync(runtimePath, 0o600);
+  } catch {
+    // Ignore chmod failure on platforms without POSIX permissions
+  }
+}
+
+function registerLocalGatewayTokenInterceptor(gatewayUrl: string, token: string, devRendererUrl?: string): void {
+  const parsedPort = Number(new URL(gatewayUrl).port) || DEFAULT_PORT;
+  const urls = [
+    `http://127.0.0.1:${parsedPort}/*`,
+    `http://localhost:${parsedPort}/*`,
+    `ws://127.0.0.1:${parsedPort}/*`,
+    `ws://localhost:${parsedPort}/*`,
+  ];
+  if (devRendererUrl && URL.canParse(devRendererUrl)) {
+    const devParsed = new URL(devRendererUrl);
+    urls.push(`${devParsed.origin}/*`, `ws://${devParsed.host}/*`);
+  }
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls }, (details, callback) => {
+    details.requestHeaders['X-Halo-Local-Token'] = token;
+    callback({ requestHeaders: details.requestHeaders });
+  });
+}
+
+async function shutdownResources(): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const stopServer = closeServer;
+  closeServer = null;
+  const store = sqliteStore;
+  sqliteStore = null;
+  try {
+    await stopServer?.();
+  } catch {
+    // Ignore server shutdown error on exit
+  } finally {
+    try {
+      store?.close();
+    } catch {
+      // Ignore already-closed SQLite store
+    }
+  }
 }
 
 async function startGatewayWithPortFallback(options: {
@@ -82,15 +130,23 @@ async function startGatewayWithPortFallback(options: {
   preferredPort: number;
   web: LocalWeb;
   storeRef: SqliteCommercialStore;
+  localAuthToken: string;
 }) {
   const launch = (port: number) =>
     startLocalServer({
       dataDirectory: options.dataDirectory,
       port,
+      localAuthToken: options.localAuthToken,
       web: options.web,
-      extendApp: (expressApp, getUrl) => {
+      extendApp: (expressApp, getUrl, storage) => {
         mountHaloCommercial(expressApp, getUrl, options.storeRef);
-        mountHaloStudioRoutes(expressApp, options.dataDirectory, getUrl, options.storeRef);
+        mountHaloStudioRoutes(
+          expressApp,
+          options.dataDirectory,
+          getUrl,
+          options.storeRef,
+          () => readChannels(storage),
+        );
       },
     });
 
@@ -152,7 +208,9 @@ function createWindow(originUrl: string, defaultFullscreen: boolean): void {
   win.on('leave-full-screen', emitWindowState);
 
   win.once('ready-to-show', () => {
-    win.maximize();
+    if (!win.isFullScreen()) {
+      win.maximize();
+    }
     win.show();
     emitWindowState();
   });
@@ -199,23 +257,26 @@ if (!gotSingleInstanceLock) {
         preferredPort: Number(process.env.GATEWAY_PORT || DEFAULT_PORT),
         web,
         storeRef,
+        localAuthToken,
       });
 
       serverUrl = service.url;
       closeServer = service.close;
+      const parsedPort = Number(new URL(service.url).port) || DEFAULT_PORT;
       try {
-        saveConfig({ url: service.url });
+        saveConfig({ url: service.url, port: parsedPort, token: localAuthToken });
       } catch {
         // Global ~/.halocanvas may be write-protected in sandboxed environments
       }
-      writeHaloRuntimeFile(haloHome, service.url);
+      writeHaloRuntimeFile(haloHome, service.url, localAuthToken);
+      registerLocalGatewayTokenInterceptor(service.url, localAuthToken, devRendererUrl);
 
       registerMainIpcHandlers(() => mainWindow, storeRef, () => serverUrl);
-      createWindow(devRendererUrl || service.url, false);
+      createWindow(devRendererUrl || service.url, storeRef.readState().fullscreenPref);
 
       app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) {
-          createWindow(devRendererUrl || serverUrl, false);
+          createWindow(devRendererUrl || serverUrl, storeRef.readState().fullscreenPref);
         }
       });
     })
@@ -225,15 +286,14 @@ if (!gotSingleInstanceLock) {
     });
 }
 
+app.on('before-quit', () => {
+  void shutdownResources();
+});
+
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
-    void (async () => {
-      try {
-        await closeServer?.();
-      } finally {
-        sqliteStore?.close();
-        app.quit();
-      }
-    })();
+    void shutdownResources().finally(() => {
+      app.quit();
+    });
   }
 });

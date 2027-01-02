@@ -11,12 +11,24 @@ export function signedInTarget(target?: string, fallback = '/dashboard') {
     return fallback;
   }
   const basepath = import.meta.env.BASE_URL.replace(/\/+$/, '');
-  const stripped = basepath && target.startsWith(basepath + '/') ? target.slice(basepath.length) : target;
-  const { pathname } = new URL(stripped, 'https://app.invalid');
-  if (pathname === '/' || pathname.startsWith('//') || /^\/(login)(?:\/|$)/i.test(pathname)) {
+  const url = new URL(target, 'https://app.invalid');
+  let strippedPath = url.pathname;
+  if (basepath && (strippedPath === basepath || strippedPath.startsWith(basepath + '/'))) {
+    strippedPath = strippedPath.slice(basepath.length) || '/';
+  }
+  if (strippedPath === '/' || strippedPath.startsWith('//') || /^\/(login)(?:\/|$)/i.test(strippedPath)) {
     return fallback;
   }
-  return pathname;
+  return strippedPath + url.search;
+}
+
+export function signedInNavigateOptions(target?: string, fallback = '/dashboard') {
+  const resolved = signedInTarget(target, fallback);
+  const url = new URL(resolved, 'https://app.invalid');
+  const searchObj = adminSearch(Object.fromEntries(url.searchParams.entries()));
+  return Object.keys(searchObj).length > 0
+    ? { to: url.pathname, search: searchObj }
+    : { to: url.pathname };
 }
 
 export function adminSearch(input: Record<string, unknown>): Record<string, string> {

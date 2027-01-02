@@ -11,22 +11,19 @@ import (
 
 	"github.com/shopspring/decimal"
 	gatewayservice "halo-canvas/internal/module/gateway/service"
+	"halo-canvas/internal/shared/netguard"
 )
 
 // QuotesClient 实现 gatewayservice.QuoteClient，拉取公开模型成本基准（models.dev / BerriAI LiteLLM / 自定义 New API）并支持缓存命中单价解析。
-type QuotesClient struct {
-	httpClient *http.Client
-}
+type QuotesClient struct{}
 
 func NewQuotesClient() *QuotesClient {
-	return &QuotesClient{
-		httpClient: &http.Client{
-			Timeout: 8 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
-	}
+	return &QuotesClient{}
+}
+
+func (c *QuotesClient) safeClient() (*http.Client, bool) {
+	allowPrivate := netguard.AllowPrivateFromEnv()
+	return netguard.NewSafeNoRedirectHTTPClient(8*time.Second, allowPrivate), allowPrivate
 }
 
 func (c *QuotesClient) FetchBenchmarks(ctx context.Context, source, customURL string, usdToCny decimal.Decimal) ([]gatewayservice.PublicModelBenchmark, error) {
@@ -64,7 +61,8 @@ func (c *QuotesClient) fetchModelsDev(ctx context.Context, usdToCny decimal.Deci
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.httpClient.Do(req)
+	httpClient, _ := c.safeClient()
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +158,8 @@ func (c *QuotesClient) fetchLiteLLM(ctx context.Context, usdToCny decimal.Decima
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.httpClient.Do(req)
+	httpClient, _ := c.safeClient()
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -268,11 +267,15 @@ func (c *QuotesClient) fetchCustomNewAPI(ctx context.Context, pricingURL string,
 	if u == "" {
 		return nil, io.EOF
 	}
+	httpClient, allowPrivate := c.safeClient()
+	if err := netguard.ValidateExternalURL(u, allowPrivate); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

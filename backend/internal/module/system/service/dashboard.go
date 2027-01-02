@@ -75,10 +75,11 @@ func (s *Service) GetDashboardSummary(ctx context.Context, days int) (*Dashboard
 		successRateStr = sr.StringFixed(2)
 	}
 
-	nowUTC := time.Now().UTC()
+	beijingZone := time.FixedZone("Asia/Shanghai", 8*3600)
+	nowCST := time.Now().In(beijingZone)
 	trends := make([]DailyTrendPoint, 0, days)
 	for i := days - 1; i >= 0; i-- {
-		dayKey := nowUTC.AddDate(0, 0, -i).Format("2006-01-02")
+		dayKey := nowCST.AddDate(0, 0, -i).Format("2006-01-02")
 		rev := decimal.Zero
 		if bStats.DailyRevenue != nil {
 			if v, ok := bStats.DailyRevenue[dayKey]; ok {

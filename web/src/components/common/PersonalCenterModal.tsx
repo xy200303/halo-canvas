@@ -65,7 +65,10 @@ function AccountProfileSection({
 
   const wallet = walletQuery.data?.wallet;
   const entitlement = walletQuery.data?.entitlement;
-  const hasFrozen = Boolean(wallet && toDecimal(wallet.frozen).gt(0));
+  const walletAvailable = wallet?.available_yuan ?? wallet?.available;
+  const walletFrozen = wallet?.frozen_yuan ?? wallet?.frozen;
+  const walletBalance = wallet?.balance_yuan ?? wallet?.balance;
+  const hasFrozen = Boolean(wallet && toDecimal(walletFrozen).gt(0));
 
   return (
     <section className="grid min-w-0 gap-1 [overflow-wrap:anywhere] [&_dl]:m-0 [&_dl>div]:flex [&_dl>div]:flex-wrap [&_dl>div]:items-center [&_dl>div]:justify-between [&_dl>div]:gap-2 [&_dl>div]:border-0 [&_dl>div]:border-b [&_dl>div]:border-solid [&_dl>div]:border-border [&_dl>div]:py-4 [&_dt]:text-muted-foreground [&_dd]:m-0 [&_dd]:flex [&_dd]:flex-wrap [&_dd]:items-center [&_dd]:gap-2">
@@ -75,13 +78,13 @@ function AccountProfileSection({
           <dt>{t('personalBilling.available')}</dt>
           <dd className="tabular-nums">
             <strong className="font-semibold text-foreground">
-              {wallet ? formatYuan(wallet.available, { minDecimals: 2, maxDecimals: 4 }) : '—'}
+              {wallet ? formatYuan(walletAvailable, { minDecimals: 2, maxDecimals: 4 }) : '—'}
             </strong>
             {hasFrozen && wallet && (
               <span className="text-xs text-muted-foreground">
                 ({t('personalBilling.frozenSummary', {
-                  frozen: formatYuan(wallet.frozen, { minDecimals: 2, maxDecimals: 4 }),
-                  balance: formatYuan(wallet.balance, { minDecimals: 2, maxDecimals: 4 }),
+                  frozen: formatYuan(walletFrozen, { minDecimals: 2, maxDecimals: 4 }),
+                  balance: formatYuan(walletBalance, { minDecimals: 2, maxDecimals: 4 }),
                 })})
               </span>
             )}

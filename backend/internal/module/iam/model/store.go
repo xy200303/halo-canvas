@@ -30,6 +30,7 @@ type userRow struct {
 	WeChatUnionID   *string    `gorm:"column:wechat_union_id"`
 	PreferredLocale string     `gorm:"column:preferred_locale"`
 	Status          string     `gorm:"column:status"`
+	TokenVersion    int        `gorm:"column:token_version"`
 	LastLoginAt     *time.Time `gorm:"column:last_login_at"`
 	CreatedAt       time.Time  `gorm:"column:created_at"`
 	UpdatedAt       time.Time  `gorm:"column:updated_at"`
@@ -77,6 +78,10 @@ func derefStr(p *string) string {
 func fromUserRow(r userRow) service.User {
 	openID := derefStr(r.WeChatOpenID)
 	unionID := derefStr(r.WeChatUnionID)
+	ver := r.TokenVersion
+	if ver <= 0 {
+		ver = 1
+	}
 	return service.User{
 		ID:              r.ID,
 		Phone:           r.Phone,
@@ -88,6 +93,7 @@ func fromUserRow(r userRow) service.User {
 		WeChatUnionID:   unionID,
 		PreferredLocale: r.PreferredLocale,
 		Status:          r.Status,
+		TokenVersion:    ver,
 		LastLoginAt:     r.LastLoginAt,
 		CreatedAt:       r.CreatedAt,
 		PasswordHash:    r.PasswordHash,
@@ -248,7 +254,7 @@ func (r *Repo) ListUsers(ctx context.Context, keyword string) ([]service.User, e
 		q := r.store.DB.WithContext(ctx).Order("created_at DESC")
 		if kw != "" {
 			esc := "%" + bind.EscapeLike(kw) + "%"
-			q = q.Where("(phone ILIKE ? OR nickname ILIKE ?)", esc, esc)
+			q = q.Where("(CAST(id AS TEXT) ILIKE ? OR phone ILIKE ? OR nickname ILIKE ?)", esc, esc, esc)
 		}
 		var rows []userRow
 		if err := q.Find(&rows).Error; err != nil {
@@ -343,7 +349,7 @@ func (r *Repo) GetUserByWeChat(ctx context.Context, unionID, openID string) (*se
 		if unionID != "" {
 			var row userRow
 			if err := r.store.DB.WithContext(ctx).
-				Where("wechat_union_id = ? AND status = 'active'", unionID).
+				Where("wechat_union_id = ?", unionID).
 				First(&row).Error; err == nil {
 				u := fromUserRow(row)
 				return &u, nil
@@ -352,7 +358,7 @@ func (r *Repo) GetUserByWeChat(ctx context.Context, unionID, openID string) (*se
 		if openID != "" {
 			var row userRow
 			if err := r.store.DB.WithContext(ctx).
-				Where("wechat_open_id = ? AND status = 'active'", openID).
+				Where("wechat_open_id = ?", openID).
 				First(&row).Error; err == nil {
 				u := fromUserRow(row)
 				return &u, nil
@@ -365,7 +371,7 @@ func (r *Repo) GetUserByWeChat(ctx context.Context, unionID, openID string) (*se
 	defer r.mu.RUnlock()
 	if unionID != "" {
 		for _, u := range r.usersByID {
-			if u.WeChatUnionID == unionID && u.Status == "active" {
+			if u.WeChatUnionID == unionID {
 				cp := u
 				return &cp, nil
 			}
@@ -373,7 +379,7 @@ func (r *Repo) GetUserByWeChat(ctx context.Context, unionID, openID string) (*se
 	}
 	if openID != "" {
 		for _, u := range r.usersByID {
-			if u.WeChatOpenID == openID && u.Status == "active" {
+			if u.WeChatOpenID == openID {
 				cp := u
 				return &cp, nil
 			}
@@ -470,11 +476,16 @@ func (r *Repo) SaveUser(ctx context.Context, u service.User) (*service.User, err
 	if u.PreferredLocale == "" {
 		u.PreferredLocale = "zh-CN"
 	}
+	if u.TokenVersion <= 0 {
+		u.TokenVersion = 1
+	}
 
 	if r.dbEnabled() {
 		var existing userRow
 		if err := r.store.DB.WithContext(ctx).Where("phone = ?", u.Phone).First(&existing).Error; err == nil {
-			u.ID = existing.ID
+			if existing.ID != u.ID {
+				return nil, errs.Conflict(errs.CodePhoneAlreadyExists, map[string]string{"phone": u.Phone})
+			}
 			if u.CreatedAt.IsZero() {
 				u.CreatedAt = existing.CreatedAt
 			}
@@ -490,6 +501,7 @@ func (r *Repo) SaveUser(ctx context.Context, u service.User) (*service.User, err
 			WeChatUnionID:   nullableStr(u.WeChatUnionID),
 			PreferredLocale: u.PreferredLocale,
 			Status:          u.Status,
+			TokenVersion:    u.TokenVersion,
 			LastLoginAt:     u.LastLoginAt,
 			CreatedAt:       u.CreatedAt,
 			UpdatedAt:       now,
@@ -499,7 +511,7 @@ func (r *Repo) SaveUser(ctx context.Context, u service.User) (*service.User, err
 			DoUpdates: clause.AssignmentColumns([]string{
 				"phone", "password_hash", "nickname", "signature", "avatar_url",
 				"wechat_open_id", "wechat_union_id", "preferred_locale",
-				"status", "last_login_at", "updated_at",
+				"status", "token_version", "last_login_at", "updated_at",
 			}),
 		}).Create(&row).Error; err != nil {
 			return nil, err
@@ -510,8 +522,13 @@ func (r *Repo) SaveUser(ctx context.Context, u service.User) (*service.User, err
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if existingID, ok := r.userIDByPhone[u.Phone]; ok && existingID != "" {
-		u.ID = existingID
+	if existingID, ok := r.userIDByPhone[u.Phone]; ok && existingID != "" && existingID != u.ID {
+		return nil, errs.Conflict(errs.CodePhoneAlreadyExists, map[string]string{"phone": u.Phone})
+	}
+	if prev, existed := r.usersByID[u.ID]; existed && prev.Phone != "" && prev.Phone != u.Phone {
+		if r.userIDByPhone[prev.Phone] == u.ID {
+			delete(r.userIDByPhone, prev.Phone)
+		}
 	}
 	u.WeChatBound = u.WeChatOpenID != "" || u.WeChatUnionID != ""
 	r.usersByID[u.ID] = u

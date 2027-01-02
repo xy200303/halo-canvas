@@ -7,7 +7,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"halo-canvas/internal/middleware"
-	systemcontract "halo-canvas/internal/module/system/contract"
 	"halo-canvas/internal/module/system/dto"
 	"halo-canvas/internal/module/system/service"
 	"halo-canvas/internal/shared/bind"
@@ -92,25 +91,59 @@ func (h *Handler) UpdateSystemSettings(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
-	saved, err := h.svc.UpdateSystemSettings(c.Request.Context(), systemcontract.SystemSettings{
-		UploadMode:                req.UploadMode,
-		OfficialChannelEnabled:    req.OfficialChannelEnabled,
-		TopologyBackupDays:        req.TopologyBackupDays,
-		MediaCacheTTLDays:         req.MediaCacheTTLDays,
-		MaxCanvasSnapshotMB:       req.MaxCanvasSnapshotMB,
-		OfflineLicenseTTLHours:    req.OfflineLicenseTTLHours,
-		NewUserWelcomeYuan:        req.NewUserWelcomeYuan,
-		DefaultTrialYuan:          req.DefaultTrialYuan,
-		BillingDisplayMode:        req.BillingDisplayMode,
-		CreditsPerYuan:            req.CreditsPerYuan,
-		ModerationZeroCharge:      req.ModerationZeroCharge,
-		AIGCWatermarkTraceEnabled: req.AIGCWatermarkTraceEnabled,
-		FreeTierBrandWatermark:    req.FreeTierBrandWatermark,
-		LocalGatewayDefaultPort:   req.LocalGatewayDefaultPort,
-		SupportContact:            req.SupportContact,
-		PluginRegistryURL:         req.PluginRegistryURL,
-		DocsURL:                   req.DocsURL,
-	})
+	next := h.svc.GetSystemSettings(c.Request.Context())
+	if req.UploadMode != "" {
+		next.UploadMode = req.UploadMode
+	}
+	if req.OfficialChannelEnabled != nil {
+		next.OfficialChannelEnabled = *req.OfficialChannelEnabled
+	}
+	if req.TopologyBackupDays > 0 {
+		next.TopologyBackupDays = req.TopologyBackupDays
+	}
+	if req.MediaCacheTTLDays > 0 {
+		next.MediaCacheTTLDays = req.MediaCacheTTLDays
+	}
+	if req.MaxCanvasSnapshotMB > 0 {
+		next.MaxCanvasSnapshotMB = req.MaxCanvasSnapshotMB
+	}
+	if req.OfflineLicenseTTLHours > 0 {
+		next.OfflineLicenseTTLHours = req.OfflineLicenseTTLHours
+	}
+	if req.NewUserWelcomeYuan != nil {
+		next.NewUserWelcomeYuan = *req.NewUserWelcomeYuan
+	}
+	if req.DefaultTrialYuan != nil {
+		next.DefaultTrialYuan = *req.DefaultTrialYuan
+	}
+	if req.BillingDisplayMode != "" {
+		next.BillingDisplayMode = req.BillingDisplayMode
+	}
+	if req.CreditsPerYuan != nil {
+		next.CreditsPerYuan = *req.CreditsPerYuan
+	}
+	if req.ModerationZeroCharge != nil {
+		next.ModerationZeroCharge = *req.ModerationZeroCharge
+	}
+	if req.AIGCWatermarkTraceEnabled != nil {
+		next.AIGCWatermarkTraceEnabled = *req.AIGCWatermarkTraceEnabled
+	}
+	if req.FreeTierBrandWatermark != nil {
+		next.FreeTierBrandWatermark = *req.FreeTierBrandWatermark
+	}
+	if req.LocalGatewayDefaultPort > 0 {
+		next.LocalGatewayDefaultPort = req.LocalGatewayDefaultPort
+	}
+	if req.SupportContact != nil {
+		next.SupportContact = *req.SupportContact
+	}
+	if req.PluginRegistryURL != nil {
+		next.PluginRegistryURL = *req.PluginRegistryURL
+	}
+	if req.DocsURL != nil {
+		next.DocsURL = *req.DocsURL
+	}
+	saved, err := h.svc.UpdateSystemSettings(c.Request.Context(), next)
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -135,14 +168,21 @@ func (h *Handler) UpsertRelease(c *gin.Context) {
 		response.Fail(c, err)
 		return
 	}
+	isActive := true
+	if req.IsActive != nil {
+		isActive = *req.IsActive
+	}
 	saved, err := h.svc.UpsertRelease(c.Request.Context(), service.AppRelease{
 		ID:           req.ID,
 		Platform:     req.Platform,
+		Channel:      req.Channel,
 		Version:      req.Version,
 		MinVersion:   req.MinVersion,
 		DownloadURL:  req.DownloadURL,
+		SHA256:       req.SHA256,
 		ReleaseNotes: req.ReleaseNotes,
 		IsMandatory:  req.IsMandatory,
+		IsActive:     isActive,
 		PublishedAt:  req.PublishedAt,
 	})
 	if err != nil {
@@ -275,15 +315,18 @@ func (h *Handler) ListAuditLogs(c *gin.Context) {
 	if kw == "" {
 		kw = c.Query("keyword")
 	}
-	list, err := h.svc.ListAuditLogs(
+	page, pageSize, _ := response.ParsePage(c)
+	list, total, err := h.svc.ListAuditLogsPage(
 		c.Request.Context(),
 		c.Query("action"),
 		c.Query("target_type"),
 		kw,
+		page,
+		pageSize,
 	)
 	if err != nil {
 		response.Fail(c, err)
 		return
 	}
-	paginateSlice(c, list)
+	response.Page(c, list, total, page, pageSize)
 }

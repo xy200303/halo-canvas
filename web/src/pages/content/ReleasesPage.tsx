@@ -22,6 +22,7 @@ import { useAdminStore } from '@/stores/useAdminStore';
 interface AppReleaseDTO {
   id: string;
   version: string;
+  min_version?: string;
   channel: 'stable' | 'beta' | string;
   platform: string;
   download_url: string;
@@ -44,8 +45,15 @@ export function ReleasesPage() {
   const releasesQuery = useQuery({
     queryKey: ['admin-content-releases', sessionKey],
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/releases');
-      return normalizePage<AppReleaseDTO>(raw, 1, 200).items;
+      const raw = await adminRequest<unknown>('/admin/api/v1/releases', {
+        query: { page: 1, page_size: 200 },
+      });
+      return normalizePage<AppReleaseDTO>(raw, 1, 200).items.map((row) => ({
+        ...row,
+        channel: row.channel || 'stable',
+        min_version: row.min_version ?? '',
+        is_active: row.is_active ?? true,
+      }));
     },
   });
 
@@ -67,16 +75,24 @@ export function ReleasesPage() {
       {
         id: 'version',
         header: '版本号 / 通道',
-        size: 165,
-        cell: ({ row }) => (
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5 font-mono font-semibold text-foreground">
-              v{row.original.version.replace(/^v/i, '')}
-              {row.original.is_mandatory && <Badge tone="red">强更</Badge>}
+        size: 185,
+        cell: ({ row }) => {
+          const ch = row.original.channel || 'stable';
+          return (
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 font-mono font-semibold text-foreground">
+                v{row.original.version.replace(/^v/i, '')}
+                {row.original.is_mandatory && <Badge tone="red">强更</Badge>}
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                <Badge tone={ch === 'stable' ? 'green' : 'purple'}>{ch}</Badge>
+                {row.original.min_version && (
+                  <Badge tone="outline">最低 v{row.original.min_version.replace(/^v/i, '')}</Badge>
+                )}
+              </div>
             </div>
-            <Badge tone={row.original.channel === 'stable' ? 'green' : 'purple'}>{row.original.channel}</Badge>
-          </div>
-        ),
+          );
+        },
       },
       {
         id: 'platform',
@@ -126,8 +142,15 @@ export function ReleasesPage() {
           <Switch
             aria-label={`切换版本 ${row.original.version}`}
             disabled={!canWrite || saveMutation.isPending}
-            checked={row.original.is_active}
-            onCheckedChange={(checked) => saveMutation.mutate({ ...row.original, is_active: checked })}
+            checked={row.original.is_active ?? true}
+            onCheckedChange={(checked) =>
+              saveMutation.mutate({
+                ...row.original,
+                channel: row.original.channel || 'stable',
+                min_version: row.original.min_version ?? '',
+                is_active: checked,
+              })
+            }
           />
         ),
       },
@@ -155,7 +178,8 @@ export function ReleasesPage() {
                 fields={[
                   ['记录 ID', <RecordId key="id" label="版本 ID" value={item.id} full />],
                   ['版本号', item.version],
-                  ['发布通道', item.channel],
+                  ['最低兼容版本 (min_version)', item.min_version || '—'],
+                  ['发布通道', item.channel || 'stable'],
                   ['运行平台', item.platform],
                   ['强制更新', item.is_mandatory ? '是（低于此版本强制升级）' : '否'],
                   ['下载地址', <code key="u">{item.download_url}</code>],
@@ -166,7 +190,18 @@ export function ReleasesPage() {
               />
               {canWrite && (
                 <>
-                  <Button variant="link" size="link" onClick={() => setEditing({ ...item })}>
+                  <Button
+                    variant="link"
+                    size="link"
+                    onClick={() =>
+                      setEditing({
+                        ...item,
+                        channel: item.channel || 'stable',
+                        min_version: item.min_version ?? '',
+                        is_active: item.is_active ?? true,
+                      })
+                    }
+                  >
                     <Pencil />
                     {t('common.edit')}
                   </Button>
@@ -225,6 +260,7 @@ export function ReleasesPage() {
                 setEditing({
                   id: '',
                   version: '0.1.0',
+                  min_version: '',
                   channel: 'stable',
                   platform: platformOptions[0]?.value || 'win32',
                   download_url: '',
@@ -273,19 +309,30 @@ export function ReleasesPage() {
             }
             saveMutation.mutate({
               ...editing,
+              channel: editing.channel || 'stable',
               version: editing.version.trim(),
+              min_version: editing.min_version?.trim() || '',
               download_url: editing.download_url.trim(),
               sha256: editing.sha256?.trim() || '',
+              is_active: editing.is_active ?? true,
             });
           }}
         >
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Field id="rel-ver" label="语义化版本号 (SemVer)" required>
               <Input
                 id="rel-ver"
                 placeholder="1.2.0"
                 value={editing.version}
                 onChange={(e) => setEditing({ ...editing, version: e.target.value })}
+              />
+            </Field>
+            <Field id="rel-min-ver" label="最低兼容版本 (min_version)">
+              <Input
+                id="rel-min-ver"
+                placeholder="如 1.0.0（选填）"
+                value={editing.min_version ?? ''}
+                onChange={(e) => setEditing({ ...editing, min_version: e.target.value })}
               />
             </Field>
             <Field id="rel-plat" label="运行平台">
@@ -299,7 +346,7 @@ export function ReleasesPage() {
             <Field id="rel-chan" label="更新通道">
               <Select
                 id="rel-chan"
-                value={editing.channel}
+                value={editing.channel || 'stable'}
                 options={[
                   { value: 'stable', label: '正式稳定通道 (stable)' },
                   { value: 'beta', label: '抢先体验通道 (beta)' },

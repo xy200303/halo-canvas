@@ -61,8 +61,37 @@ func (a *Access) OptionalSession() gin.HandlerFunc {
 func (a *Access) AuthSession() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		actor, err := a.resolveActor(c)
-		if err != nil || !actor.Authenticated() {
+		if err != nil {
+			response.Fail(c, err)
+			c.Abort()
+			return
+		}
+		if !actor.Authenticated() {
 			response.Fail(c, errs.Unauthorized())
+			c.Abort()
+			return
+		}
+		c.Set(ctxKeyActor, actor)
+		c.Next()
+	}
+}
+
+// RequireAdminConsole 校验登录身份并要求至少持有一项非 client:* 的运营管理后台权限。
+func (a *Access) RequireAdminConsole() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		actor, err := a.resolveActor(c)
+		if err != nil {
+			response.Fail(c, err)
+			c.Abort()
+			return
+		}
+		if !actor.Authenticated() {
+			response.Fail(c, errs.Unauthorized())
+			c.Abort()
+			return
+		}
+		if !actor.HasAdminConsoleAccess() {
+			response.Fail(c, errs.Forbidden(errs.CodeAdminAccessDenied))
 			c.Abort()
 			return
 		}
@@ -80,7 +109,12 @@ func (a *Access) Require(perms ...string) gin.HandlerFunc {
 	}
 	return func(c *gin.Context) {
 		actor, err := a.resolveActor(c)
-		if err != nil || !actor.Authenticated() {
+		if err != nil {
+			response.Fail(c, err)
+			c.Abort()
+			return
+		}
+		if !actor.Authenticated() {
 			response.Fail(c, errs.Unauthorized())
 			c.Abort()
 			return
@@ -95,6 +129,13 @@ func (a *Access) Require(perms ...string) gin.HandlerFunc {
 	}
 }
 
+func requestPath(c *gin.Context) string {
+	if c == nil || c.Request == nil || c.Request.URL == nil {
+		return ""
+	}
+	return c.Request.URL.Path
+}
+
 func (a *Access) resolveActor(c *gin.Context) (iamcontract.Actor, error) {
 	if existing, ok := Actor(c); ok {
 		return existing, nil
@@ -103,6 +144,10 @@ func (a *Access) resolveActor(c *gin.Context) (iamcontract.Actor, error) {
 	if err != nil || claims == nil {
 		return iamcontract.Actor{}, errs.Unauthorized()
 	}
+	reqPath := requestPath(c)
+	if strings.HasPrefix(reqPath, "/admin/api/") && strings.EqualFold(strings.TrimSpace(claims.Scope), "client") {
+		return iamcontract.Actor{}, errs.Forbidden(errs.CodeAdminAccessDenied)
+	}
 	subject := strings.TrimSpace(claims.UserID)
 	if subject == "" {
 		subject = strings.TrimSpace(claims.Phone)
@@ -110,25 +155,45 @@ func (a *Access) resolveActor(c *gin.Context) (iamcontract.Actor, error) {
 	if subject == "" {
 		return iamcontract.Actor{}, errs.Unauthorized()
 	}
-	if a.Sessions == nil {
-		return iamcontract.NewActor(subject, claims.Phone, "", nil, []string{"client:workspace"}), nil
+	claimVer := claims.TokenVersion
+	if claimVer <= 0 {
+		claimVer = 1
 	}
-	return a.Sessions.CurrentActor(c.Request.Context(), subject)
+	if a.Sessions == nil {
+		return iamcontract.NewActorWithTokenVersion(subject, claims.Phone, "", claimVer, nil, []string{"client:workspace"}), nil
+	}
+	actor, err := a.Sessions.CurrentActor(c.Request.Context(), subject)
+	if err != nil {
+		return iamcontract.Actor{}, err
+	}
+	actorVer := actor.TokenVersion
+	if actorVer <= 0 {
+		actorVer = 1
+	}
+	if claimVer != actorVer {
+		return iamcontract.Actor{}, errs.Unauthorized()
+	}
+	return actor, nil
 }
 
 func (a *Access) parseBearer(c *gin.Context) (*crypto.SessionClaims, error) {
 	token := ""
 	header := strings.TrimSpace(c.GetHeader("Authorization"))
-	if strings.HasPrefix(header, "Bearer ") {
-		token = strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
-	} else if strings.HasPrefix(header, "Token ") {
-		token = strings.TrimSpace(strings.TrimPrefix(header, "Token "))
-	} else if xAPIKey := strings.TrimSpace(c.GetHeader("x-api-key")); xAPIKey != "" {
-		token = xAPIKey
-	} else if gAPIKey := strings.TrimSpace(c.GetHeader("x-goog-api-key")); gAPIKey != "" {
-		token = gAPIKey
-	} else if qKey := strings.TrimSpace(c.Query("key")); qKey != "" {
-		token = qKey
+	reqPath := requestPath(c)
+	isGateway := reqPath == "/gw" || strings.HasPrefix(reqPath, "/gw/")
+
+	if len(header) > 7 && strings.EqualFold(header[:7], "Bearer ") {
+		token = strings.TrimSpace(header[7:])
+	} else if isGateway {
+		if len(header) > 6 && strings.EqualFold(header[:6], "Token ") {
+			token = strings.TrimSpace(header[6:])
+		} else if xAPIKey := strings.TrimSpace(c.GetHeader("x-api-key")); xAPIKey != "" {
+			token = xAPIKey
+		} else if gAPIKey := strings.TrimSpace(c.GetHeader("x-goog-api-key")); gAPIKey != "" {
+			token = gAPIKey
+		} else if qKey := strings.TrimSpace(c.Query("key")); qKey != "" {
+			token = qKey
+		}
 	}
 	if token == "" {
 		return nil, crypto.ErrInvalidToken

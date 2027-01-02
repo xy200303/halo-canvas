@@ -37,6 +37,7 @@ type User struct {
 	WeChatUnionID      string     `json:"-"`
 	PreferredLocale    string     `json:"preferred_locale"`
 	Status             string     `json:"status"`
+	TokenVersion       int        `json:"-"`
 	LastLoginAt        *time.Time `json:"last_login_at,omitempty"`
 	CreatedAt          time.Time  `json:"created_at"`
 	PasswordHash       string     `json:"-"`

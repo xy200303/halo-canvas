@@ -244,6 +244,7 @@ type redeemCodeRow struct {
 	MaxUses    int             `gorm:"column:max_uses"`
 	UsedCount  int             `gorm:"column:used_count"`
 	IsActive   bool            `gorm:"column:is_active"`
+	ExpiresAt  *time.Time      `gorm:"column:expires_at"`
 	CreatedAt  time.Time       `gorm:"column:created_at"`
 }
 
@@ -253,11 +254,13 @@ type invoiceRow struct {
 	ID         string          `gorm:"column:id;primaryKey"`
 	UserID     string          `gorm:"column:user_id"`
 	OrderNo    string          `gorm:"column:order_no"`
+	InvoiceNo  string          `gorm:"column:invoice_no"`
 	TitleType  string          `gorm:"column:title_type"`
 	TitleName  string          `gorm:"column:title_name"`
 	TaxNo      string          `gorm:"column:tax_no"`
 	AmountYuan decimal.Decimal `gorm:"column:amount_yuan"`
 	Email      string          `gorm:"column:email"`
+	Remark     string          `gorm:"column:remark"`
 	Status     string          `gorm:"column:status"`
 	PDFFileID  string          `gorm:"column:pdf_file_id"`
 	EmailSent  bool            `gorm:"column:email_sent"`
@@ -273,11 +276,13 @@ func (r invoiceRow) toDomain() billingservice.InvoiceRequest {
 		ID:         r.ID,
 		UserID:     r.UserID,
 		OrderNo:    r.OrderNo,
+		InvoiceNo:  r.InvoiceNo,
 		TitleType:  r.TitleType,
 		TitleName:  r.TitleName,
 		TaxNo:      r.TaxNo,
 		AmountYuan: r.AmountYuan.Round(2),
 		Email:      r.Email,
+		Remark:     r.Remark,
 		Status:     r.Status,
 		PDFFileID:  r.PDFFileID,
 		EmailSent:  r.EmailSent,
@@ -612,7 +617,7 @@ func (s *Store) ActivateTrial(ctx context.Context, userID, deviceFP, clientIP st
 				return err
 			}
 			if grantYuan.IsPositive() {
-				if err := postCreditInTxPG(tx, userID, "sub_init:"+sub.ID, "grant", grantYuan, "", "trial_grant", "26h trial credit grant", now); err != nil {
+				if err := postCreditInTxPG(tx, userID, "sub_init:"+sub.ID, "grant", grantYuan, "", "", "trial_grant", "26h trial credit grant", now); err != nil {
 					return err
 				}
 			}
@@ -753,6 +758,111 @@ func (s *Store) ListDevices(ctx context.Context, userID string) ([]billingservic
 	return out, nil
 }
 
+func (s *Store) BindDeviceWithLimit(ctx context.Context, dev billingservice.DeviceRecord, maxDevices int, now time.Time) ([]billingservice.DeviceRecord, error) {
+	if maxDevices <= 0 {
+		maxDevices = 1
+	}
+	if s.pgEnabled() {
+		var out []billingservice.DeviceRecord
+		err := s.db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if _, err := s.ensureWalletPG(tx, dev.UserID, now); err != nil {
+				return err
+			}
+			var w walletRow
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ?", dev.UserID).First(&w).Error; err != nil {
+				return err
+			}
+			var rows []deviceRow
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ? AND is_active = TRUE", dev.UserID).Order("bound_at ASC").Find(&rows).Error; err != nil {
+				return err
+			}
+			alreadyBound := false
+			for _, r := range rows {
+				if r.DeviceFingerprint == dev.DeviceFingerprint {
+					alreadyBound = true
+					break
+				}
+			}
+			if !alreadyBound && len(rows) >= maxDevices {
+				return errs.Conflict(errs.CodeDeviceLimitReached, map[string]string{
+					"max_devices": fmt.Sprintf("%d", maxDevices),
+				})
+			}
+			if err := tx.Exec(`
+				INSERT INTO user_devices (id, user_id, device_fingerprint, device_name, platform, is_active, bound_at, last_seen_at)
+				VALUES ($1, $2, $3, $4, $5, TRUE, $6, $6)
+				ON CONFLICT (user_id, device_fingerprint) DO UPDATE
+				SET device_name = EXCLUDED.device_name,
+				    platform = EXCLUDED.platform,
+				    is_active = TRUE,
+				    last_seen_at = EXCLUDED.last_seen_at,
+				    unbound_at = NULL
+			`, dev.ID, dev.UserID, dev.DeviceFingerprint, dev.DeviceName, dev.Platform, dev.LastSeenAt).Error; err != nil {
+				return err
+			}
+			var updated []deviceRow
+			if err := tx.Where("user_id = ? AND is_active = TRUE", dev.UserID).Order("bound_at ASC").Find(&updated).Error; err != nil {
+				return err
+			}
+			out = make([]billingservice.DeviceRecord, 0, len(updated))
+			for _, r := range updated {
+				out = append(out, billingservice.DeviceRecord{
+					ID:                r.ID,
+					UserID:            r.UserID,
+					DeviceFingerprint: r.DeviceFingerprint,
+					DeviceName:        r.DeviceName,
+					Platform:          r.Platform,
+					IsActive:          r.IsActive,
+					BoundAt:           r.BoundAt,
+					LastSeenAt:        r.LastSeenAt,
+				})
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.ensureWalletLocked(dev.UserID, now)
+	list := s.devices[dev.UserID]
+	activeCount := 0
+	foundIdx := -1
+	for i := range list {
+		if list[i].DeviceFingerprint == dev.DeviceFingerprint {
+			foundIdx = i
+		}
+		if list[i].IsActive {
+			activeCount++
+		}
+	}
+	alreadyActive := foundIdx >= 0 && list[foundIdx].IsActive
+	if !alreadyActive && activeCount >= maxDevices {
+		return nil, errs.Conflict(errs.CodeDeviceLimitReached, map[string]string{
+			"max_devices": fmt.Sprintf("%d", maxDevices),
+		})
+	}
+	if foundIdx >= 0 {
+		list[foundIdx].IsActive = true
+		list[foundIdx].DeviceName = dev.DeviceName
+		list[foundIdx].Platform = dev.Platform
+		list[foundIdx].LastSeenAt = dev.LastSeenAt
+		s.devices[dev.UserID] = list
+	} else {
+		s.devices[dev.UserID] = append(list, dev)
+	}
+	out := make([]billingservice.DeviceRecord, 0, len(s.devices[dev.UserID]))
+	for _, d := range s.devices[dev.UserID] {
+		if d.IsActive {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) SaveDevice(ctx context.Context, dev billingservice.DeviceRecord) error {
 	if s.pgEnabled() {
 		return s.db.DB.WithContext(ctx).Exec(`
@@ -860,10 +970,26 @@ func (s *Store) RebindDevice(ctx context.Context, userID, oldFP string, newDev b
 func (s *Store) CreateOrder(ctx context.Context, ord billingservice.Order, reservePromoPlanCode string) error {
 	if s.pgEnabled() {
 		return s.db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			// 先自动过期该用户已超时的 pending 订单
-			_ = tx.Model(&orderRow{}).
+			// 先自动过期该用户已超时的 pending 订单并释放其早鸟预留名额
+			var staleOrders []orderRow
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("user_id = ? AND status = 'pending' AND expires_at <= ?", ord.UserID, ord.CreatedAt).
-				Updates(map[string]any{"status": "expired", "updated_at": ord.CreatedAt}).Error
+				Find(&staleOrders).Error; err != nil {
+				return err
+			}
+			for _, stale := range staleOrders {
+				if stale.IsPromo && stale.OrderType == "plan" {
+					if err := tx.Exec(`UPDATE plans SET promo_reserved = GREATEST(promo_reserved - 1, 0), updated_at = $1 WHERE code = $2`, ord.CreatedAt, stale.TargetCode).Error; err != nil {
+						return err
+					}
+				}
+				if err := tx.Model(&orderRow{}).Where("id = ?", stale.ID).Updates(map[string]any{
+					"status":     "expired",
+					"updated_at": ord.CreatedAt,
+				}).Error; err != nil {
+					return err
+				}
+			}
 
 			var pendingCount int64
 			if err := tx.Model(&orderRow{}).Where("user_id = ? AND status = 'pending'", ord.UserID).Count(&pendingCount).Error; err != nil {
@@ -915,6 +1041,12 @@ func (s *Store) CreateOrder(ctx context.Context, ord billingservice.Order, reser
 	for _, existing := range s.orders {
 		if existing.UserID == ord.UserID && existing.Status == "pending" {
 			if !existing.ExpiresAt.After(ord.CreatedAt) {
+				if existing.IsPromo && existing.OrderType == "plan" {
+					if p, exists := s.plans[existing.TargetCode]; exists && p.PromoReserved > 0 {
+						p.PromoReserved--
+						s.plans[existing.TargetCode] = p
+					}
+				}
 				existing.Status = "expired"
 				continue
 			}
@@ -960,6 +1092,9 @@ func (s *Store) ListOrders(ctx context.Context, userID string) ([]billingservice
 	if s.pgEnabled() {
 		q := s.db.DB.WithContext(ctx).Model(&orderRow{})
 		if userID != "" {
+			if !uuidv7.IsValid(userID) {
+				return []billingservice.Order{}, nil
+			}
 			q = q.Where("user_id = ?", userID)
 		}
 		var rows []orderRow
@@ -1070,6 +1205,7 @@ func (s *Store) ConfirmOrderPaid(ctx context.Context, orderNo, payChannel, chann
 			if ord.Status != "pending" && ord.Status != "expired" {
 				return errs.BadRequest()
 			}
+			wasPending := ord.Status == "pending"
 
 			switch ord.OrderType {
 			case "plan":
@@ -1080,7 +1216,7 @@ func (s *Store) ConfirmOrderPaid(ctx context.Context, orderNo, payChannel, chann
 				domPlan := p.toDomain()
 				if ord.IsPromo {
 					res := p.PromoReserved
-					if res > 0 {
+					if wasPending && res > 0 {
 						res--
 					}
 					if err := tx.Model(&planRow{}).Where("id = ?", p.ID).Updates(map[string]any{
@@ -1091,7 +1227,8 @@ func (s *Store) ConfirmOrderPaid(ctx context.Context, orderNo, payChannel, chann
 						return err
 					}
 				}
-				newSub, grantYuan := buildActivatedSubscription(ord.UserID, ord.ID, ord.PayableYuan, "order", domPlan, now)
+				effectivePaid := ord.PayableYuan.Add(ord.DiscountYuan).Round(2)
+				newSub, grantYuan := buildActivatedSubscription(ord.UserID, ord.ID, effectivePaid, "order", domPlan, now)
 				// 先创建新订阅（temporarily inactive or upgrade existing active sub first to satisfy single-active unique index!）
 				if err := tx.Model(&subRow{}).Where("user_id = ? AND status = 'active'", ord.UserID).Updates(map[string]any{
 					"status":     "upgraded",
@@ -1103,11 +1240,13 @@ func (s *Store) ConfirmOrderPaid(ctx context.Context, orderNo, payChannel, chann
 				if err := tx.Create(&newSubRow).Error; err != nil {
 					return err
 				}
-				_ = tx.Model(&subRow{}).Where("user_id = ? AND status = 'upgraded' AND upgraded_to_id IS NULL AND id <> ?", ord.UserID, newSub.ID).
-					Update("upgraded_to_id", newSub.ID).Error
+				if err := tx.Model(&subRow{}).Where("user_id = ? AND status = 'upgraded' AND upgraded_to_id IS NULL AND id <> ?", ord.UserID, newSub.ID).
+					Update("upgraded_to_id", newSub.ID).Error; err != nil {
+					return err
+				}
 
 				if grantYuan.IsPositive() {
-					if err := postCreditInTxPG(tx, ord.UserID, "order_plan:"+ord.OrderNo, "grant", grantYuan, ord.OrderNo, "plan_grant", "subscription plan initial/cycle grant", now); err != nil {
+					if err := postCreditInTxPG(tx, ord.UserID, "order_plan:"+ord.OrderNo, "grant", grantYuan, ord.OrderNo, "", "plan_grant", "subscription plan initial/cycle grant", now); err != nil {
 						return err
 					}
 				}
@@ -1117,11 +1256,11 @@ func (s *Store) ConfirmOrderPaid(ctx context.Context, orderNo, payChannel, chann
 				if err := tx.Where("code = ?", ord.TargetCode).First(&pk).Error; err != nil {
 					return err
 				}
-				if err := postCreditInTxPG(tx, ord.UserID, "order_topup:"+ord.OrderNo, "topup", pk.AmountYuan.Round(6), ord.OrderNo, "pack_topup", "credit pack purchase", now); err != nil {
+				if err := postCreditInTxPG(tx, ord.UserID, "order_topup:"+ord.OrderNo, "topup", pk.AmountYuan.Round(6), ord.OrderNo, "", "pack_topup", "credit pack purchase", now); err != nil {
 					return err
 				}
 				if pk.BonusYuan.IsPositive() {
-					if err := postCreditInTxPG(tx, ord.UserID, "order_bonus:"+ord.OrderNo, "grant", pk.BonusYuan.Round(6), ord.OrderNo, "pack_bonus", "credit pack bonus grant", now); err != nil {
+					if err := postCreditInTxPG(tx, ord.UserID, "order_bonus:"+ord.OrderNo, "grant", pk.BonusYuan.Round(6), ord.OrderNo, "", "pack_bonus", "credit pack bonus grant", now); err != nil {
 						return err
 					}
 				}
@@ -1163,6 +1302,10 @@ func (s *Store) ConfirmOrderPaid(ctx context.Context, orderNo, payChannel, chann
 		cp := *ord
 		return &cp, nil
 	}
+	if ord.Status != "pending" && ord.Status != "expired" {
+		return nil, errs.BadRequest()
+	}
+	wasPending := ord.Status == "pending"
 	switch ord.OrderType {
 	case "plan":
 		plan, exists := s.plans[ord.TargetCode]
@@ -1170,13 +1313,14 @@ func (s *Store) ConfirmOrderPaid(ctx context.Context, orderNo, payChannel, chann
 			return nil, errs.NotFound()
 		}
 		if ord.IsPromo {
-			if plan.PromoReserved > 0 {
+			if wasPending && plan.PromoReserved > 0 {
 				plan.PromoReserved--
 			}
 			plan.PromoSold++
 			s.plans[ord.TargetCode] = plan
 		}
-		newSub, grantYuan := buildActivatedSubscription(ord.UserID, ord.ID, ord.PayableYuan, "order", plan, now)
+		effectivePaid := ord.PayableYuan.Add(ord.DiscountYuan).Round(2)
+		newSub, grantYuan := buildActivatedSubscription(ord.UserID, ord.ID, effectivePaid, "order", plan, now)
 		if oldSub := s.activeSubLocked(ord.UserID, now); oldSub != nil {
 			oldSub.Status = "upgraded"
 			oldSub.UpgradedToID = newSub.ID
@@ -1205,7 +1349,7 @@ func (s *Store) ConfirmOrderPaid(ctx context.Context, orderNo, payChannel, chann
 	return &cp, nil
 }
 
-func postCreditInTxPG(tx *gorm.DB, userID, opKey, kind string, amt decimal.Decimal, orderNo, reasonCode, remark string, now time.Time) error {
+func postCreditInTxPG(tx *gorm.DB, userID, opKey, kind string, amt decimal.Decimal, orderNo, operatorID, reasonCode, remark string, now time.Time) error {
 	cleanAmt := amt.Round(6)
 	if cleanAmt.IsZero() {
 		return nil
@@ -1251,6 +1395,7 @@ func postCreditInTxPG(tx *gorm.DB, userID, opKey, kind string, amt decimal.Decim
 		Amount:        cleanAmt,
 		BalanceAfter:  balAfter,
 		OrderNo:       orderNo,
+		OperatorID:    nullableUUIDPtr(operatorID),
 		ReasonCode:    reasonCode,
 		Remark:        remark,
 		CreatedAt:     now,
@@ -1315,15 +1460,21 @@ func (s *Store) RefundOrder(ctx context.Context, operatorID, orderNo, reason, re
 			}
 			// 冲正该订单发放的余额（最多冲正至可用余额为 0，确保不破坏 balance >= frozen 不变式）
 			var grantedSum decimal.Decimal
-			_ = tx.Raw(`SELECT COALESCE(SUM(amount), 0) FROM wallet_ledger WHERE order_no = $1 AND amount > 0`, ord.OrderNo).Scan(&grantedSum).Error
+			if err := tx.Raw(`SELECT COALESCE(SUM(amount), 0) FROM wallet_ledger WHERE order_no = $1 AND amount > 0`, ord.OrderNo).Scan(&grantedSum).Error; err != nil {
+				return err
+			}
 			if grantedSum.IsPositive() {
-				_ = postCreditInTxPG(tx, ord.UserID, "order_reversal:"+ord.OrderNo, "reversal", grantedSum.Neg(), ord.OrderNo, "order_refund", reason, now)
+				if err := postCreditInTxPG(tx, ord.UserID, "order_reversal:"+ord.OrderNo, "reversal", grantedSum.Neg(), ord.OrderNo, operatorID, "order_refund", reason, now); err != nil {
+					return err
+				}
 			}
 			if ord.OrderType == "plan" {
-				_ = tx.Model(&subRow{}).Where("order_id = ? AND status = 'active'", ord.ID).Updates(map[string]any{
+				if err := tx.Model(&subRow{}).Where("order_id = ? AND status = 'active'", ord.ID).Updates(map[string]any{
 					"status":     "revoked",
 					"updated_at": now,
-				}).Error
+				}).Error; err != nil {
+					return err
+				}
 			}
 			return tx.Model(&orderRow{}).Where("id = ?", ord.ID).Updates(map[string]any{
 				"status":        "refunded",
@@ -1366,15 +1517,23 @@ func (s *Store) RefundOrder(ctx context.Context, operatorID, orderNo, reason, re
 }
 
 func (s *Store) DeleteOrder(ctx context.Context, orderNo string) error {
+	now := time.Now().UTC()
 	if s.pgEnabled() {
-		var ord orderRow
-		if err := s.db.DB.WithContext(ctx).Where("order_no = ?", orderNo).First(&ord).Error; err != nil {
-			return errs.NotFound()
-		}
-		if ord.Status == "paid" {
-			return errs.Forbidden(errs.CodePaidOrderProtected)
-		}
-		return s.db.DB.WithContext(ctx).Where("id = ?", ord.ID).Delete(&orderRow{}).Error
+		return s.db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var ord orderRow
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("order_no = ?", orderNo).First(&ord).Error; err != nil {
+				return errs.NotFound()
+			}
+			if ord.Status == "paid" {
+				return errs.Forbidden(errs.CodePaidOrderProtected)
+			}
+			if ord.Status == "pending" && ord.IsPromo && ord.OrderType == "plan" {
+				if err := tx.Exec(`UPDATE plans SET promo_reserved = GREATEST(promo_reserved - 1, 0), updated_at = $1 WHERE code = $2`, now, ord.TargetCode).Error; err != nil {
+					return err
+				}
+			}
+			return tx.Where("id = ?", ord.ID).Delete(&orderRow{}).Error
+		})
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1384,6 +1543,12 @@ func (s *Store) DeleteOrder(ctx context.Context, orderNo string) error {
 	}
 	if ord.Status == "paid" {
 		return errs.Forbidden(errs.CodePaidOrderProtected)
+	}
+	if ord.Status == "pending" && ord.IsPromo && ord.OrderType == "plan" {
+		if p, exists := s.plans[ord.TargetCode]; exists && p.PromoReserved > 0 {
+			p.PromoReserved--
+			s.plans[ord.TargetCode] = p
+		}
 	}
 	delete(s.orders, orderNo)
 	return nil
@@ -1423,6 +1588,7 @@ func (s *Store) CreateRedeemCodes(ctx context.Context, items []billingservice.Re
 				MaxUses:    it.MaxUses,
 				UsedCount:  it.UsedCount,
 				IsActive:   it.IsActive,
+				ExpiresAt:  it.ExpiresAt,
 				CreatedAt:  it.CreatedAt,
 			})
 		}
@@ -1441,8 +1607,18 @@ func (s *Store) RedeemCode(ctx context.Context, userID, codeHash, clientIP strin
 	if s.pgEnabled() {
 		var summary string
 		err := s.db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if _, err := s.ensureWalletPG(tx, userID, now); err != nil {
+				return err
+			}
+			var w walletRow
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ?", userID).First(&w).Error; err != nil {
+				return err
+			}
 			var rc redeemCodeRow
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("code_hash = ? AND is_active = TRUE", codeHash).First(&rc).Error; err != nil {
+				return errs.New(errs.CodeRedeemCodeInvalid, http.StatusBadRequest, nil)
+			}
+			if rc.ExpiresAt != nil && !rc.ExpiresAt.After(now) {
 				return errs.New(errs.CodeRedeemCodeInvalid, http.StatusBadRequest, nil)
 			}
 			if rc.UsedCount >= rc.MaxUses {
@@ -1455,6 +1631,33 @@ func (s *Store) RedeemCode(ctx context.Context, userID, codeHash, clientIP strin
 			if already > 0 {
 				return errs.New(errs.CodeRedeemCodeInvalid, http.StatusBadRequest, nil)
 			}
+
+			var domPlan *billingservice.Plan
+			if rc.RewardType == "plan" && rc.PlanCode != "" {
+				var p planRow
+				if err := tx.Where("code = ?", rc.PlanCode).First(&p).Error; err != nil {
+					return err
+				}
+				dp := p.toDomain()
+				domPlan = &dp
+
+				var activeSub subRow
+				if subErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ? AND status = 'active'", userID).First(&activeSub).Error; subErr == nil {
+					if activeSub.ExpiresAt != nil && !activeSub.ExpiresAt.After(now) {
+						if err := tx.Model(&subRow{}).Where("id = ?", activeSub.ID).Updates(map[string]any{
+							"status":     "expired",
+							"updated_at": now,
+						}).Error; err != nil {
+							return err
+						}
+					} else if activeSub.TierLevel > domPlan.TierLevel {
+						return errs.Conflict(errs.CodeSubscriptionHigherTier, map[string]string{
+							"current_plan": activeSub.PlanCode,
+						})
+					}
+				}
+			}
+
 			if err := tx.Exec(`
 				INSERT INTO redeem_logs (id, redeem_code_id, user_id, redeemed_ip, created_at)
 				VALUES ($1, $2, $3, $4, $5)
@@ -1465,28 +1668,27 @@ func (s *Store) RedeemCode(ctx context.Context, userID, codeHash, clientIP strin
 				return err
 			}
 
-			if rc.RewardType == "plan" && rc.PlanCode != "" {
-				var p planRow
-				if err := tx.Where("code = ?", rc.PlanCode).First(&p).Error; err != nil {
+			if domPlan != nil {
+				newSub, grantYuan := buildActivatedSubscription(userID, "", decimal.Zero, "redeem", *domPlan, now)
+				if err := tx.Model(&subRow{}).Where("user_id = ? AND status = 'active'", userID).Updates(map[string]any{"status": "upgraded", "updated_at": now}).Error; err != nil {
 					return err
 				}
-				domPlan := p.toDomain()
-				newSub, grantYuan := buildActivatedSubscription(userID, "", decimal.Zero, "redeem", domPlan, now)
-				_ = tx.Model(&subRow{}).Where("user_id = ? AND status = 'active'", userID).Updates(map[string]any{"status": "upgraded", "updated_at": now}).Error
 				newSubR := domainToSubRow(newSub, now)
 				if err := tx.Create(&newSubR).Error; err != nil {
 					return err
 				}
+				_ = tx.Model(&subRow{}).Where("user_id = ? AND status = 'upgraded' AND upgraded_to_id IS NULL AND id <> ?", userID, newSub.ID).
+					Update("upgraded_to_id", newSub.ID).Error
 				totalGrant := grantYuan.Add(rc.GrantYuan).Round(6)
 				if totalGrant.IsPositive() {
-					if err := postCreditInTxPG(tx, userID, fmt.Sprintf("redeem:%s:%s", rc.ID, userID), "grant", totalGrant, "", "redeem_grant", "redeem code plan + credit", now); err != nil {
+					if err := postCreditInTxPG(tx, userID, fmt.Sprintf("redeem:%s:%s", rc.ID, userID), "grant", totalGrant, "", "", "redeem_grant", "redeem code plan + credit", now); err != nil {
 						return err
 					}
 				}
 				summary = domPlan.Name
 				return nil
 			}
-			if err := postCreditInTxPG(tx, userID, fmt.Sprintf("redeem:%s:%s", rc.ID, userID), "grant", rc.GrantYuan, "", "redeem_grant", "redeem code credit", now); err != nil {
+			if err := postCreditInTxPG(tx, userID, fmt.Sprintf("redeem:%s:%s", rc.ID, userID), "grant", rc.GrantYuan, "", "", "redeem_grant", "redeem code credit", now); err != nil {
 				return err
 			}
 			summary = "¥" + rc.GrantYuan.StringFixed(2)
@@ -1507,20 +1709,29 @@ func (s *Store) RedeemCode(ctx context.Context, userID, codeHash, clientIP strin
 	if found == nil || found.UsedCount >= found.MaxUses {
 		return "", errs.New(errs.CodeRedeemCodeInvalid, http.StatusBadRequest, nil)
 	}
+	if found.ExpiresAt != nil && !found.ExpiresAt.After(now) {
+		return "", errs.New(errs.CodeRedeemCodeInvalid, http.StatusBadRequest, nil)
+	}
 	logKey := found.ID + "|" + userID
 	if s.redeemLogs[logKey] {
 		return "", errs.New(errs.CodeRedeemCodeInvalid, http.StatusBadRequest, nil)
 	}
-	s.redeemLogs[logKey] = true
-	found.UsedCount++
 	if found.RewardType == "plan" && found.PlanCode != "" {
 		plan, exists := s.plans[found.PlanCode]
 		if !exists {
 			return "", errs.NotFound()
 		}
+		if activeSub := s.activeSubLocked(userID, now); activeSub != nil && activeSub.TierLevel > plan.TierLevel {
+			return "", errs.Conflict(errs.CodeSubscriptionHigherTier, map[string]string{
+				"current_plan": activeSub.PlanCode,
+			})
+		}
+		s.redeemLogs[logKey] = true
+		found.UsedCount++
 		newSub, grantYuan := buildActivatedSubscription(userID, "", decimal.Zero, "redeem", plan, now)
 		if old := s.activeSubLocked(userID, now); old != nil {
 			old.Status = "upgraded"
+			old.UpgradedToID = newSub.ID
 		}
 		s.subs[newSub.ID] = &newSub
 		totalGrant := grantYuan.Add(found.GrantYuan).Round(6)
@@ -1529,6 +1740,8 @@ func (s *Store) RedeemCode(ctx context.Context, userID, codeHash, clientIP strin
 		}
 		return plan.Name, nil
 	}
+	s.redeemLogs[logKey] = true
+	found.UsedCount++
 	s.postCreditLocked(userID, fmt.Sprintf("redeem:%s:%s", found.ID, userID), "grant", found.GrantYuan, "", "", "redeem_grant", "redeem code credit", now)
 	return "¥" + found.GrantYuan.StringFixed(2), nil
 }
@@ -1550,6 +1763,7 @@ func (s *Store) ListRedeemCodes(ctx context.Context) ([]billingservice.RedeemCod
 				MaxUses:    r.MaxUses,
 				UsedCount:  r.UsedCount,
 				IsActive:   r.IsActive,
+				ExpiresAt:  r.ExpiresAt,
 				CreatedAt:  r.CreatedAt,
 			})
 		}
@@ -1591,11 +1805,13 @@ func (s *Store) CreateInvoice(ctx context.Context, inv billingservice.InvoiceReq
 			ID:         inv.ID,
 			UserID:     inv.UserID,
 			OrderNo:    inv.OrderNo,
+			InvoiceNo:  inv.InvoiceNo,
 			TitleType:  inv.TitleType,
 			TitleName:  inv.TitleName,
 			TaxNo:      inv.TaxNo,
 			AmountYuan: inv.AmountYuan,
 			Email:      inv.Email,
+			Remark:     inv.Remark,
 			Status:     inv.Status,
 			CreatedAt:  inv.CreatedAt,
 		}
@@ -1640,6 +1856,9 @@ func (s *Store) ListInvoices(ctx context.Context, userID string) ([]billingservi
 	if s.pgEnabled() {
 		q := s.db.DB.WithContext(ctx).Model(&invoiceRow{})
 		if userID != "" {
+			if !uuidv7.IsValid(userID) {
+				return []billingservice.InvoiceRequest{}, nil
+			}
 			q = q.Where("user_id = ?", userID)
 		}
 		var rows []invoiceRow
@@ -1668,6 +1887,8 @@ func (s *Store) ListInvoices(ctx context.Context, userID string) ([]billingservi
 func (s *Store) UpdateInvoice(ctx context.Context, inv billingservice.InvoiceRequest) error {
 	if s.pgEnabled() {
 		return s.db.DB.WithContext(ctx).Model(&invoiceRow{}).Where("id = ?", inv.ID).Updates(map[string]any{
+			"invoice_no":  inv.InvoiceNo,
+			"remark":      inv.Remark,
 			"status":      inv.Status,
 			"pdf_file_id": inv.PDFFileID,
 			"email_sent":  inv.EmailSent,
@@ -1793,7 +2014,7 @@ func (s *Store) SweepExpired(ctx context.Context, holdTimeout time.Duration, now
 				grantAmt := p.CycleGrantYuan.Round(6)
 				if grantAmt.IsPositive() {
 					opKey := fmt.Sprintf("sub_cycle:%s:%d", lockedSub.ID, newCycleNum)
-					if err := postCreditInTxPG(stx, lockedSub.UserID, opKey, "grant", grantAmt, "", "cycle_grant", fmt.Sprintf("rolling cycle %d/%d grant", newCycleNum, lockedSub.MaxGrantCycles), now); err != nil {
+					if err := postCreditInTxPG(stx, lockedSub.UserID, opKey, "grant", grantAmt, "", "", "cycle_grant", fmt.Sprintf("rolling cycle %d/%d grant", newCycleNum, lockedSub.MaxGrantCycles), now); err != nil {
 						return err
 					}
 				}

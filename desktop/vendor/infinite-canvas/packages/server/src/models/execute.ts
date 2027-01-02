@@ -42,7 +42,15 @@ export async function executeModel(storage: FsStorage, request: LocalModelReques
             try { return new Blob([await asset.handle.readFile({ signal })], { type: asset.mime }); }
             finally { await asset.handle.close(); }
         }
-        const response = await fetch(source, { signal });
+        const localToken = process.env.HALO_LOCAL_TOKEN?.trim();
+        const isLocalGatewayAsset =
+            Boolean(localToken) &&
+            URL.canParse(source) &&
+            ["127.0.0.1", "localhost"].includes(new URL(source).hostname);
+        const response = await fetch(source, {
+            signal,
+            ...(isLocalGatewayAsset ? { headers: { "x-halo-local-token": localToken! } } : {}),
+        });
         if (!response.ok) throw new ModelExecutionError("MODEL_REFERENCE_MISSING");
         return response.blob();
     };

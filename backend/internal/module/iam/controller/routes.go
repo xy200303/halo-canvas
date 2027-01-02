@@ -17,6 +17,7 @@ func (h *Handler) RegisterPublic(v1 *gin.RouterGroup) {
 }
 
 func (h *Handler) RegisterSelf(me *gin.RouterGroup) {
+	me.POST("/auth/logout", h.Logout)
 	me.GET("/me/profile", h.GetMyProfile)
 	me.PUT("/me/profile", h.UpdateMyProfile)
 	me.PUT("/me/locale", h.UpdateMyLocale)
@@ -30,7 +31,7 @@ func (h *Handler) RegisterAuthed(_ *gin.RouterGroup) {
 
 func (h *Handler) RegisterAdmin(adm *gin.RouterGroup) {
 	adm.POST("/auth/login", h.AdminLogin)
-	adm.POST("/auth/logout", h.AdminLogout)
+	adm.POST("/auth/logout", h.access.AuthSession(), h.AdminLogout)
 	adm.GET("/auth/me", h.access.AuthSession(), h.AdminMe)
 
 	adm.GET("/auth/settings", h.access.Require("system:read"), h.AdminGetAuthSettings)
@@ -42,6 +43,7 @@ func (h *Handler) RegisterAdmin(adm *gin.RouterGroup) {
 	adm.POST("/users/:id/reset-password", h.access.Require("system:write"), h.AdminResetUserPassword)
 	adm.POST("/users/:id/adjust-credits", h.access.Require("system:write"), h.AdminAdjustUserCredits)
 	adm.PUT("/users/:id/role", h.access.Require("system:write"), h.AdminSetUserRole)
+	adm.PATCH("/users/:id/status", h.access.Require("system:write"), h.AdminUpdateUserStatus)
 
 	adm.GET("/admins", h.access.Require("system:read"), h.AdminListAdmins)
 	adm.POST("/admins", h.access.Require("system:write"), h.AdminCreateAdmin)

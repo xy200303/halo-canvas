@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { CheckCircle2, LoaderCircle, RefreshCw, Scale, ShieldAlert, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { adminRequest, normalizePage } from '@/api/client';
+import { adminRequest, fetchAllAdminPages, normalizePage } from '@/api/client';
 import { DataTable } from '@/components/admin/data-table/DataTable';
 import { RecordDetails, RecordId } from '@/components/admin/data-table/RecordDetails';
 import { tablePage } from '@/components/admin/tablePage';
@@ -175,8 +175,8 @@ export function LedgerPage() {
             <span
               className={
                 d.isNegative()
-                  ? 'font-semibold text-rose-600 dark:text-rose-400'
-                  : 'font-semibold text-emerald-700 dark:text-emerald-400'
+                  ? 'font-semibold text-destructive'
+                  : 'font-semibold text-success'
               }
             >
               {formatSignedYuan(rawDelta, 6)}
@@ -260,7 +260,22 @@ export function LedgerPage() {
         rowKey="_rowKey"
         columns={columns}
         urlPrefix="ledger"
-        remotePage={{ total: ledgerQuery.data?.total ?? 0 }}
+        remotePage={{
+          total: ledgerQuery.data?.total ?? 0,
+          exportRows: async () => {
+            const list = await fetchAllAdminPages<LedgerEntryDTO>('/admin/api/v1/ledger', {
+              user_id: search.ledger_user_id,
+              tx_type: search.ledger_tx_type,
+              kind: search.ledger_tx_type,
+              order_no: search.ledger_order_no,
+              ref_id: search.ledger_order_no,
+            });
+            return list.map((item, index) => ({
+              ...item,
+              _rowKey: String(item.id ?? `${item.user_id}-${item.seq ?? index}-${item.created_at}`),
+            }));
+          },
+        }}
         loading={ledgerQuery.isLoading}
         error={ledgerQuery.error instanceof Error ? ledgerQuery.error.message : null}
         onRefresh={() => void ledgerQuery.refetch()}

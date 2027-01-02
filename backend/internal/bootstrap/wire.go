@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -47,24 +48,37 @@ import (
 )
 
 type App struct {
-	Cfg      config.Config
-	DB       *database.Store
-	Engine   *gin.Engine
-	Access   *middleware.Access
-	IAM      *iamservice.Service
-	Billing  *billingservice.Service
-	Gateway  *gatewayservice.Service
-	Content  *contentservice.Service
-	File     *fileservice.Service
-	Sync     *syncservice.Service
-	System   *systemservice.Service
-	stopFunc context.CancelFunc
+	Cfg       config.Config
+	DB        *database.Store
+	Redis     *redisstore.Client
+	Engine    *gin.Engine
+	Access    *middleware.Access
+	IAM       *iamservice.Service
+	Billing   *billingservice.Service
+	Gateway   *gatewayservice.Service
+	Content   *contentservice.Service
+	File      *fileservice.Service
+	Sync      *syncservice.Service
+	System    *systemservice.Service
+	stopFunc  context.CancelFunc
+	closeOnce sync.Once
 }
 
 func (a *App) Close() {
-	if a != nil && a.stopFunc != nil {
-		a.stopFunc()
+	if a == nil {
+		return
 	}
+	a.closeOnce.Do(func() {
+		if a.stopFunc != nil {
+			a.stopFunc()
+		}
+		if a.Redis != nil {
+			_ = a.Redis.Close()
+		}
+		if a.DB != nil {
+			_ = a.DB.Close()
+		}
+	})
 }
 
 // Wire 统一完成基础设施与七大业务域（system / iam / file / billing / content / gateway / sync）按域 MVC 装配。
@@ -89,9 +103,11 @@ func Wire(ctx context.Context, cfg config.Config, dbStore *database.Store) (*App
 
 	redeemLim := ratelimit.New(10, time.Minute)
 	smsLim := ratelimit.New(5, time.Minute)
+	authLim := ratelimit.New(20, time.Minute)
 	if redisCli != nil {
 		redeemLim.AttachRedis(redisCli)
 		smsLim.AttachRedis(redisCli)
+		authLim.AttachRedis(redisCli)
 	}
 
 	// 1. system 域（提供全局配置读取与审计写入契约）
@@ -168,6 +184,7 @@ func Wire(ctx context.Context, cfg config.Config, dbStore *database.Store) (*App
 	// 组装中间件与七大域 HTTP Controller
 	access := middleware.NewAccess(cfg.JWTSecret, iamSvc, opregistry.Default)
 	iamHandler := iamcontroller.NewHandler(iamSvc, access, systemSvc, systemSvc, smsLim, storageReg, paymentReg)
+	iamHandler.AttachAuthLimiter(authLim)
 	billingHandler := billingcontroller.NewHandler(billingSvc, systemSvc, redeemLim)
 	gatewayHandler := gatewaycontroller.NewHandler(gatewaySvc, billingSvc)
 	contentHandler := contentcontroller.NewHandler(contentSvc, access, systemSvc)
@@ -205,13 +222,15 @@ func Wire(ctx context.Context, cfg config.Config, dbStore *database.Store) (*App
 				"moderation_api_active": cfg.Moderation.Configured(),
 			}
 		},
-		SiteDistPath: cfg.SiteDistPath,
-		SPADistPath:  cfg.SPADistPath,
+		TrustedProxies: cfg.TrustedProxies,
+		SiteDistPath:   cfg.SiteDistPath,
+		SPADistPath:    cfg.SPADistPath,
 	})
 
 	return &App{
 		Cfg:      cfg,
 		DB:       dbStore,
+		Redis:    redisCli,
 		Engine:   engine,
 		Access:   access,
 		IAM:      iamSvc,

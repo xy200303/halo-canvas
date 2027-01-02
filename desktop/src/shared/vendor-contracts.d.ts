@@ -187,6 +187,13 @@ declare module '@infinite-canvas/server' {
     }>;
   }
 
+  export interface FsStorageLike {
+    readonly directory: string;
+    read<T>(collection: string, key: string): Promise<{ value: T } | null>;
+  }
+
+  export function readChannels(storage: FsStorageLike): Promise<ServerModelChannel[]>;
+
   export function registerChannelProviderHooks(hooks: {
     isAuthenticated?: () => boolean;
     resolveVirtualChannels?: () => Promise<ServerModelChannel[]>;
@@ -210,9 +217,10 @@ declare module '@infinite-canvas/server' {
     dataDirectory: string;
     web: LocalWeb;
     port: number;
+    localAuthToken?: string;
     skipThirdPartyPlugins?: boolean;
     mcp?: Record<string, unknown>;
-    extendApp?: (app: Express, getUrl: () => string) => void;
+    extendApp?: (app: Express, getUrl: () => string, storage: FsStorageLike) => void;
   }): Promise<{
     url: string;
     close: () => Promise<void>;
@@ -221,7 +229,21 @@ declare module '@infinite-canvas/server' {
 
 declare module '@infinite-canvas/server/config' {
   export const DEFAULT_PORT: number;
-  export function saveConfig(config: { url: string; mcp?: Record<string, unknown> }): void;
+  export function saveConfig(config: {
+    url: string;
+    port?: number;
+    token?: string;
+    mcp?: Record<string, unknown>;
+  }): void;
+}
+
+declare module '@infinite-canvas/model-runtime/call-scripts/builtin' {
+  export const builtinCallScripts: Array<{
+    id: string;
+    name: string;
+    capability: 'image' | 'video' | 'text' | 'audio';
+    source: string;
+  }>;
 }
 
 declare module '@infinite-canvas/plugin-sdk' {

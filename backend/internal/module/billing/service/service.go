@@ -208,7 +208,19 @@ func (s *Service) ListLedger(ctx context.Context, userID string, limit int) ([]L
 	if limit <= 0 || limit > 2000 {
 		limit = 500
 	}
-	rows, err := s.store.ListLedger(ctx, strings.TrimSpace(userID), limit)
+	cleanUID := strings.TrimSpace(userID)
+	if cleanUID != "" && !uuidv7.IsValid(cleanUID) {
+		if s.users != nil {
+			if u, err := s.users.FindUser(ctx, cleanUID); err == nil && u != nil && uuidv7.IsValid(u.ID) {
+				cleanUID = u.ID
+			} else {
+				return []LedgerEntry{}, nil
+			}
+		} else {
+			return []LedgerEntry{}, nil
+		}
+	}
+	rows, err := s.store.ListLedger(ctx, cleanUID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +251,7 @@ func (s *Service) SweepMaintenance(ctx context.Context, holdTimeout time.Duratio
 				}
 				checked++
 				if qRes, qErr := s.payments.QueryOrder(ctx, ord.PayChannel, ord.OrderNo); qErr == nil && qRes != nil && qRes.Paid {
-					if !qRes.AmountYuan.IsPositive() || qRes.AmountYuan.Round(2).Equal(ord.PayableYuan.Round(2)) {
+					if matchesExactOrderAmount(qRes.AmountYuan, ord.PayableYuan) {
 						_, _ = s.store.ConfirmOrderPaid(ctx, ord.OrderNo, ord.PayChannel, qRes.ChannelTxID, now)
 					}
 				}

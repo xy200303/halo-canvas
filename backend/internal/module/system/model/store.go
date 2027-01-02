@@ -57,11 +57,14 @@ func (dictItemRow) TableName() string { return "sys_dict_items" }
 type appReleaseRow struct {
 	ID           string    `gorm:"column:id;primaryKey"`
 	Platform     string    `gorm:"column:platform"`
+	Channel      string    `gorm:"column:channel"`
 	Version      string    `gorm:"column:version"`
 	MinVersion   string    `gorm:"column:min_version"`
 	DownloadURL  string    `gorm:"column:download_url"`
+	SHA256       string    `gorm:"column:sha256"`
 	ReleaseNotes string    `gorm:"column:release_notes"`
 	IsMandatory  bool      `gorm:"column:is_mandatory"`
+	IsActive     bool      `gorm:"column:is_active"`
 	PublishedAt  time.Time `gorm:"column:published_at"`
 }
 
@@ -424,14 +427,21 @@ func (r *Repo) ListReleases(ctx context.Context) ([]service.AppRelease, error) {
 		}
 		out := make([]service.AppRelease, 0, len(rows))
 		for _, row := range rows {
+			ch := strings.TrimSpace(row.Channel)
+			if ch == "" {
+				ch = "stable"
+			}
 			out = append(out, service.AppRelease{
 				ID:           row.ID,
 				Platform:     row.Platform,
+				Channel:      ch,
 				Version:      row.Version,
 				MinVersion:   row.MinVersion,
 				DownloadURL:  row.DownloadURL,
+				SHA256:       row.SHA256,
 				ReleaseNotes: row.ReleaseNotes,
 				IsMandatory:  row.IsMandatory,
+				IsActive:     row.IsActive,
 				PublishedAt:  row.PublishedAt,
 			})
 		}
@@ -449,20 +459,26 @@ func (r *Repo) SaveRelease(ctx context.Context, rel service.AppRelease) error {
 	if !uuidv7.IsValid(rel.ID) {
 		rel.ID = uuidv7.New()
 	}
+	if strings.TrimSpace(rel.Channel) == "" {
+		rel.Channel = "stable"
+	}
 	if r.dbEnabled() {
 		row := appReleaseRow{
 			ID:           rel.ID,
 			Platform:     rel.Platform,
+			Channel:      rel.Channel,
 			Version:      rel.Version,
 			MinVersion:   rel.MinVersion,
 			DownloadURL:  rel.DownloadURL,
+			SHA256:       rel.SHA256,
 			ReleaseNotes: rel.ReleaseNotes,
 			IsMandatory:  rel.IsMandatory,
+			IsActive:     rel.IsActive,
 			PublishedAt:  rel.PublishedAt,
 		}
 		return r.store.DB.WithContext(ctx).Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "platform"}, {Name: "version"}},
-			DoUpdates: clause.AssignmentColumns([]string{"min_version", "download_url", "release_notes", "is_mandatory", "published_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"channel", "min_version", "download_url", "sha256", "release_notes", "is_mandatory", "is_active", "published_at"}),
 		}).Create(&row).Error
 	}
 
@@ -544,80 +560,118 @@ func (r *Repo) InsertAuditLog(ctx context.Context, entry service.AuditLog) error
 	return nil
 }
 
+func fromAuditLogRow(row auditLogRow) service.AuditLog {
+	var det map[string]any
+	if len(row.Detail) > 0 {
+		_ = json.Unmarshal(row.Detail, &det)
+	}
+	if det == nil {
+		det = map[string]any{}
+	}
+	opID := ""
+	if row.OperatorID != nil {
+		opID = *row.OperatorID
+	}
+	admDisplay := row.OperatorPhone
+	if admDisplay == "" {
+		admDisplay = opID
+	}
+	return service.AuditLog{
+		ID:            row.ID,
+		OperatorID:    opID,
+		OperatorPhone: row.OperatorPhone,
+		AdminID:       admDisplay,
+		Action:        row.Action,
+		TargetType:    row.TargetType,
+		TargetID:      row.TargetID,
+		Detail:        det,
+		IP:            row.IP,
+		CreatedAt:     row.CreatedAt,
+	}
+}
+
+func matchAuditLogMemory(item service.AuditLog, actionLower, targetType, kwLower string) bool {
+	if actionLower != "" && !strings.Contains(strings.ToLower(item.Action), actionLower) {
+		return false
+	}
+	if targetType != "" && item.TargetType != targetType {
+		return false
+	}
+	if kwLower != "" {
+		hay := strings.ToLower(item.OperatorID + " " + item.OperatorPhone + " " + item.AdminID + " " + item.Action + " " + item.TargetID + " " + item.TargetType)
+		if !strings.Contains(hay, kwLower) {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *Repo) ListAuditLogs(ctx context.Context, action, targetType, keyword string, limit int) ([]service.AuditLog, error) {
 	if limit <= 0 {
 		limit = 1000
 	}
+	list, _, err := r.ListAuditLogsPage(ctx, action, targetType, keyword, 1, limit)
+	return list, err
+}
+
+func (r *Repo) ListAuditLogsPage(ctx context.Context, action, targetType, keyword string, page, pageSize int) ([]service.AuditLog, int64, error) {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	offset := (page - 1) * pageSize
+
 	if r.dbEnabled() {
-		q := r.store.DB.WithContext(ctx).Order("created_at DESC").Limit(limit)
+		q := r.store.DB.WithContext(ctx).Model(&auditLogRow{})
 		if action != "" {
-			q = q.Where("action = ?", action)
+			q = q.Where("action ILIKE ?", "%"+bind.EscapeLike(action)+"%")
 		}
 		if targetType != "" {
 			q = q.Where("target_type = ?", targetType)
 		}
 		if keyword != "" {
 			esc := "%" + bind.EscapeLike(keyword) + "%"
-			q = q.Where("(operator_phone ILIKE ? OR action ILIKE ? OR target_id ILIKE ?)", esc, esc, esc)
+			q = q.Where("(COALESCE(CAST(operator_id AS TEXT), '') ILIKE ? OR operator_phone ILIKE ? OR action ILIKE ? OR target_id ILIKE ? OR target_type ILIKE ?)", esc, esc, esc, esc, esc)
+		}
+		var total int64
+		if err := q.Count(&total).Error; err != nil {
+			return nil, 0, err
+		}
+		if total == 0 || int64(offset) >= total {
+			return []service.AuditLog{}, total, nil
 		}
 		var rows []auditLogRow
-		if err := q.Find(&rows).Error; err != nil {
-			return nil, err
+		if err := q.Order("created_at DESC").Offset(offset).Limit(pageSize).Find(&rows).Error; err != nil {
+			return nil, 0, err
 		}
 		out := make([]service.AuditLog, 0, len(rows))
 		for _, row := range rows {
-			var det map[string]any
-			if len(row.Detail) > 0 {
-				_ = json.Unmarshal(row.Detail, &det)
-			}
-			if det == nil {
-				det = map[string]any{}
-			}
-			opID := ""
-			if row.OperatorID != nil {
-				opID = *row.OperatorID
-			}
-			admDisplay := row.OperatorPhone
-			if admDisplay == "" {
-				admDisplay = opID
-			}
-			out = append(out, service.AuditLog{
-				ID:            row.ID,
-				OperatorID:    opID,
-				OperatorPhone: row.OperatorPhone,
-				AdminID:       admDisplay,
-				Action:        row.Action,
-				TargetType:    row.TargetType,
-				TargetID:      row.TargetID,
-				Detail:        det,
-				IP:            row.IP,
-				CreatedAt:     row.CreatedAt,
-			})
+			out = append(out, fromAuditLogRow(row))
 		}
-		return out, nil
+		return out, total, nil
 	}
 
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	kw := strings.ToLower(keyword)
-	out := make([]service.AuditLog, 0, len(r.audits))
+	actLower := strings.ToLower(action)
+	kwLower := strings.ToLower(keyword)
+	matched := make([]service.AuditLog, 0, len(r.audits))
 	for _, item := range r.audits {
-		if action != "" && item.Action != action {
-			continue
-		}
-		if targetType != "" && item.TargetType != targetType {
-			continue
-		}
-		if kw != "" {
-			hay := strings.ToLower(item.OperatorPhone + " " + item.Action + " " + item.TargetID + " " + item.TargetType)
-			if !strings.Contains(hay, kw) {
-				continue
-			}
-		}
-		out = append(out, item)
-		if len(out) >= limit {
-			break
+		if matchAuditLogMemory(item, actLower, targetType, kwLower) {
+			matched = append(matched, item)
 		}
 	}
-	return out, nil
+	total := int64(len(matched))
+	if offset >= len(matched) {
+		return []service.AuditLog{}, total, nil
+	}
+	end := offset + pageSize
+	if end > len(matched) {
+		end = len(matched)
+	}
+	out := make([]service.AuditLog, end-offset)
+	copy(out, matched[offset:end])
+	return out, total, nil
 }

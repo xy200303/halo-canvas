@@ -4,6 +4,7 @@ interface LiveReleaseItem {
   platform: string;
   version: string;
   download_url: string;
+  is_active?: boolean;
   release_notes?: string;
   published_at?: string;
 }
@@ -95,7 +96,16 @@ export function initSmartDownload(): void {
         ok?: boolean;
         data?: { releases?: LiveReleaseItem[] };
       };
-      const latest = json?.data?.releases?.[0];
+      const releases = Array.isArray(json?.data?.releases) ? json.data.releases : [];
+      const latest = releases.find(
+        (item) =>
+          Boolean(item?.version) &&
+          Boolean(item?.download_url) &&
+          item.is_active !== false &&
+          typeof item.platform === 'string' &&
+          item.platform.trim().toLowerCase() === platform &&
+          /^https?:\/\//i.test(item.download_url.trim()),
+      );
       if (!latest?.version || !latest?.download_url) return;
 
       const card = document.querySelector<HTMLElement>(`[data-platform-card="${platform}"]`);

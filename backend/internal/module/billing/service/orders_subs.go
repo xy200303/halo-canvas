@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -246,26 +245,8 @@ func (s *Service) IssueEntitlementBundle(ctx context.Context, userID, deviceFP, 
 	}
 
 	fp := strings.TrimSpace(deviceFP)
-	devices, err := s.store.ListDevices(ctx, uid)
-	if err != nil {
-		return nil, err
-	}
+	var devices []DeviceRecord
 	if fp != "" {
-		activeCount := 0
-		alreadyBound := false
-		for _, d := range devices {
-			if d.IsActive {
-				activeCount++
-				if d.DeviceFingerprint == fp {
-					alreadyBound = true
-				}
-			}
-		}
-		if !alreadyBound && activeCount >= ent.MaxDevices {
-			return nil, errs.Conflict(errs.CodeDeviceLimitReached, map[string]string{
-				"max_devices": fmt.Sprintf("%d", ent.MaxDevices),
-			})
-		}
 		dev := DeviceRecord{
 			ID:                uuidv7.New(),
 			UserID:            uid,
@@ -279,10 +260,15 @@ func (s *Service) IssueEntitlementBundle(ctx context.Context, userID, deviceFP, 
 		if dev.DeviceName == "" {
 			dev.DeviceName = "HaloCanvas Desktop"
 		}
-		if err := s.store.SaveDevice(ctx, dev); err != nil {
+		devices, err = s.store.BindDeviceWithLimit(ctx, dev, ent.MaxDevices, now)
+		if err != nil {
 			return nil, err
 		}
-		devices, _ = s.store.ListDevices(ctx, uid)
+	} else {
+		devices, err = s.store.ListDevices(ctx, uid)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	ttlHours := 72
@@ -533,7 +519,7 @@ func (s *Service) CreateOrder(ctx context.Context, in CreateOrderInput) (*OrderC
 	)
 
 	switch oType {
-	case "plan", "subscription", "upgrade":
+	case "plan", "subscription", "upgrade", "subscription_upgrade":
 		oType = "plan"
 		plan, ok := s.store.GetPlan(ctx, target)
 		if !ok {
@@ -698,6 +684,10 @@ func (s *Service) SwitchOrderChannel(ctx context.Context, userID, orderNo, payCh
 	}, nil
 }
 
+func matchesExactOrderAmount(paidAmount, payableYuan decimal.Decimal) bool {
+	return paidAmount.IsPositive() && paidAmount.Round(2).Equal(payableYuan.Round(2))
+}
+
 func (s *Service) GetAndSyncOrder(ctx context.Context, userID string, isAdmin bool, orderNo string) (*OrderCheckoutResult, error) {
 	ord, ok := s.store.GetOrder(ctx, strings.TrimSpace(orderNo))
 	if !ok {
@@ -708,7 +698,7 @@ func (s *Service) GetAndSyncOrder(ctx context.Context, userID string, isAdmin bo
 	}
 	if ord.Status == "pending" && s.payments != nil && ord.PayChannel != "" {
 		if qRes, err := s.payments.QueryOrder(ctx, ord.PayChannel, ord.OrderNo); err == nil && qRes != nil && qRes.Paid {
-			if !qRes.AmountYuan.IsPositive() || qRes.AmountYuan.Round(2).Equal(ord.PayableYuan.Round(2)) {
+			if matchesExactOrderAmount(qRes.AmountYuan, ord.PayableYuan) {
 				if confirmed, cErr := s.store.ConfirmOrderPaid(ctx, ord.OrderNo, ord.PayChannel, qRes.ChannelTxID, s.now()); cErr == nil && confirmed != nil {
 					ord = confirmed
 				}
@@ -752,7 +742,7 @@ func (s *Service) RenderAlipayCashierHTML(ctx context.Context, orderNo, sig stri
 	}
 	if ord.Status == "pending" {
 		if qRes, err := s.payments.QueryOrder(ctx, payment.ChannelAlipayQR, ord.OrderNo); err == nil && qRes != nil && qRes.Paid {
-			if !qRes.AmountYuan.IsPositive() || qRes.AmountYuan.Round(2).Equal(ord.PayableYuan.Round(2)) {
+			if matchesExactOrderAmount(qRes.AmountYuan, ord.PayableYuan) {
 				if confirmed, cErr := s.store.ConfirmOrderPaid(ctx, ord.OrderNo, payment.ChannelAlipayQR, qRes.ChannelTxID, s.now()); cErr == nil && confirmed != nil {
 					ord = confirmed
 				}
@@ -791,7 +781,7 @@ func (s *Service) SyncAlipayReturnOrder(ctx context.Context, orderNo string) (*O
 	}
 	if ord.Status == "pending" && s.payments != nil && s.payments.AlipayConfigured() {
 		if qRes, err := s.payments.QueryOrder(ctx, payment.ChannelAlipayQR, ord.OrderNo); err == nil && qRes != nil && qRes.Paid {
-			if !qRes.AmountYuan.IsPositive() || qRes.AmountYuan.Round(2).Equal(ord.PayableYuan.Round(2)) {
+			if matchesExactOrderAmount(qRes.AmountYuan, ord.PayableYuan) {
 				if confirmed, cErr := s.store.ConfirmOrderPaid(ctx, ord.OrderNo, payment.ChannelAlipayQR, qRes.ChannelTxID, s.now()); cErr == nil && confirmed != nil {
 					ord = confirmed
 				}
@@ -827,6 +817,13 @@ func (s *Service) HandleWeChatWebhook(ctx context.Context, headers http.Header, 
 		return errs.BadRequest(map[string]string{"reason": err.Error()})
 	}
 	if ev.Paid {
+		ord, ok := s.store.GetOrder(ctx, ev.OrderNo)
+		if !ok {
+			return errs.NotFound()
+		}
+		if !matchesExactOrderAmount(ev.AmountYuan, ord.PayableYuan) {
+			return errs.BadRequest(map[string]string{"reason": "wechatpay amount mismatch"})
+		}
 		return s.ConfirmOrderPaid(ctx, ev.OrderNo, ev.PayChannel, ev.ChannelTxID)
 	}
 	return nil
@@ -845,7 +842,7 @@ func (s *Service) HandleAlipayWebhook(ctx context.Context, values url.Values) er
 		if !ok {
 			return errs.NotFound()
 		}
-		if ev.AmountYuan.IsPositive() && !ev.AmountYuan.Round(2).Equal(ord.PayableYuan.Round(2)) {
+		if !matchesExactOrderAmount(ev.AmountYuan, ord.PayableYuan) {
 			return errs.BadRequest(map[string]string{"reason": "alipay total_amount mismatch"})
 		}
 		return s.ConfirmOrderPaid(ctx, ev.OrderNo, ev.PayChannel, ev.ChannelTxID)
@@ -862,6 +859,13 @@ func (s *Service) HandleZPayWebhook(ctx context.Context, values url.Values) erro
 		return errs.BadRequest(map[string]string{"reason": err.Error()})
 	}
 	if ev.Paid {
+		ord, ok := s.store.GetOrder(ctx, ev.OrderNo)
+		if !ok {
+			return errs.NotFound()
+		}
+		if !matchesExactOrderAmount(ev.AmountYuan, ord.PayableYuan) {
+			return errs.BadRequest(map[string]string{"reason": "zpay money mismatch"})
+		}
 		return s.ConfirmOrderPaid(ctx, ev.OrderNo, ev.PayChannel, ev.ChannelTxID)
 	}
 	return nil
@@ -958,15 +962,17 @@ func (s *Service) enrichOrderPhones(ctx context.Context, rows []Order) {
 // ---------------- 4. Redeem Codes & Electronic Invoices ----------------
 
 type CreateRedeemBatchInput struct {
-	BatchNo    string
-	Prefix     string
-	Count      int
-	RewardType string // credit | plan
-	TargetType string // plan | credit_pack
-	PlanCode   string
-	TargetCode string
-	GrantYuan  decimal.Decimal
-	MaxUses    int
+	BatchNo     string
+	Prefix      string
+	Count       int
+	RewardType  string // credit | plan
+	TargetType  string // plan | credit_pack
+	PlanCode    string
+	TargetCode  string
+	GrantYuan   decimal.Decimal
+	MaxUses     int
+	ExpiresDays int
+	ExpiresAt   *time.Time
 }
 
 type RedeemBatchResult struct {
@@ -1015,11 +1021,25 @@ func (s *Service) GenerateRedeemBatch(ctx context.Context, operatorID string, in
 			return nil, errs.BadRequest()
 		}
 	}
+	if in.ExpiresDays < 0 {
+		return nil, errs.BadRequest()
+	}
 	maxUses := in.MaxUses
 	if maxUses <= 0 {
 		maxUses = 1
 	}
 	now := s.now()
+	var expAt *time.Time
+	if in.ExpiresAt != nil {
+		t := in.ExpiresAt.UTC()
+		if !t.After(now) {
+			return nil, errs.BadRequest()
+		}
+		expAt = &t
+	} else if in.ExpiresDays > 0 {
+		t := now.Add(time.Duration(in.ExpiresDays) * 24 * time.Hour)
+		expAt = &t
+	}
 	batchNo := strings.TrimSpace(in.BatchNo)
 	if batchNo == "" {
 		batchNo = "RB-" + now.In(beijingZone).Format("20060102-150405")
@@ -1056,6 +1076,7 @@ func (s *Service) GenerateRedeemBatch(ctx context.Context, operatorID string, in
 			MaxUses:    maxUses,
 			UsedCount:  0,
 			IsActive:   true,
+			ExpiresAt:  expAt,
 			CreatedAt:  now,
 		})
 	}
@@ -1179,13 +1200,23 @@ func (s *Service) ListInvoices(ctx context.Context, userID string) ([]InvoiceReq
 }
 
 func (s *Service) IssueInvoiceAdmin(ctx context.Context, operatorID, invoiceID string) (*InvoiceRequest, error) {
-	return s.IssueInvoiceAdminWithPDF(ctx, operatorID, invoiceID, "")
+	return s.IssueInvoiceAdminWithDetails(ctx, operatorID, invoiceID, "", "", "")
 }
 
 func (s *Service) IssueInvoiceAdminWithPDF(ctx context.Context, operatorID, invoiceID, customPDFBase64 string) (*InvoiceRequest, error) {
+	return s.IssueInvoiceAdminWithDetails(ctx, operatorID, invoiceID, "", "", customPDFBase64)
+}
+
+func (s *Service) IssueInvoiceAdminWithDetails(ctx context.Context, operatorID, invoiceID, invoiceNo, remark, customPDFBase64 string) (*InvoiceRequest, error) {
 	inv, ok := s.store.GetInvoice(ctx, strings.TrimSpace(invoiceID))
 	if !ok {
 		return nil, errs.NotFound()
+	}
+	if cleanNo := strings.TrimSpace(invoiceNo); cleanNo != "" {
+		inv.InvoiceNo = cleanNo
+	}
+	if cleanRemark := strings.TrimSpace(remark); cleanRemark != "" {
+		inv.Remark = cleanRemark
 	}
 	now := s.now()
 	var pdfBytes []byte
@@ -1240,6 +1271,7 @@ func (s *Service) IssueInvoiceAdminWithPDF(ctx context.Context, operatorID, invo
 	}
 	s.recordAudit(ctx, operatorID, "invoice.issue", "invoice", inv.ID, map[string]any{
 		"order_no":   inv.OrderNo,
+		"invoice_no": inv.InvoiceNo,
 		"email_sent": inv.EmailSent,
 	})
 	return inv, nil

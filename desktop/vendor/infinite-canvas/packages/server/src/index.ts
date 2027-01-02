@@ -13,11 +13,11 @@ import { logger } from "./utils/logger.js";
 
 export type WebHost = { middleware: RequestHandler; close: () => Promise<void> };
 export type LocalWeb = { directory: string } | { create: (http: Server) => Promise<WebHost> };
-export { registerChannelProviderHooks, type ChannelProviderHooks } from "./models/channels.js";
+export { readChannels, registerChannelProviderHooks, type ChannelProviderHooks } from "./models/channels.js";
 export { registerPublicMediaUploadHook, type PublicMediaUploadHook } from "./models/execute.js";
 export { registerPluginRegistryHook } from "./plugins/manager.js";
 
-export async function startLocalServer(options: { dataDirectory: string; web: LocalWeb; port: number; skipThirdPartyPlugins?: boolean; mcp?: ServerConfig["mcp"]; extendApp?: (app: import("express").Express, getUrl: () => string) => void }) {
+export async function startLocalServer(options: { dataDirectory: string; web: LocalWeb; port: number; localAuthToken?: string; skipThirdPartyPlugins?: boolean; mcp?: ServerConfig["mcp"]; extendApp?: (app: import("express").Express, getUrl: () => string, storage: FsStorage) => void }) {
     if ("directory" in options.web) await access(path.join(options.web.directory, "index.html"));
     const storage = await FsStorage.open(options.dataDirectory);
     const plugins = new PluginManager(storage, options.skipThirdPartyPlugins);
@@ -49,8 +49,8 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         await tasks.ready;
         const middleware = "directory" in options.web ? createStaticWeb(options.web.directory) : (web = await options.web.create(http)).middleware;
         const session = new CanvasSession();
-        http.on("request", createCanvasHttpApp(config, session, { storage, web: middleware, plugins, tasks, extendApp: options.extendApp }));
-        mountEventSockets(http, session, storage);
+        http.on("request", createCanvasHttpApp(config, session, { storage, web: middleware, plugins, tasks, localAuthToken: options.localAuthToken, extendApp: options.extendApp }));
+        mountEventSockets(http, session, storage, config);
         await new Promise<void>((resolve, reject) => {
             http.once("error", reject);
             http.listen(options.port, "127.0.0.1", () => { http.off("error", reject); resolve(); });

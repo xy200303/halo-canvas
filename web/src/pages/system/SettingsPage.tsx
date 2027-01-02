@@ -4,7 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { ExternalLink, FolderTree, HardDrive, LoaderCircle, Save, SlidersHorizontal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { adminRequest, normalizePage, queryClient } from '@/api/client';
+import { adminRequest, fetchAllAdminPages, normalizePage, queryClient } from '@/api/client';
 import { DataTable } from '@/components/admin/data-table/DataTable';
 import { RecordDetails, RecordId } from '@/components/admin/data-table/RecordDetails';
 import { DeleteButton } from '@/components/admin/DeleteButton';
@@ -614,7 +614,21 @@ export function SettingsPage() {
               rowKey="_id"
               columns={fileColumns}
               urlPrefix="files"
-              remotePage={{ total: filesQuery.data?.total ?? 0 }}
+              remotePage={{
+                total: filesQuery.data?.total ?? 0,
+                exportRows: async () => {
+                  const list = await fetchAllAdminPages<ManagedFileDTO>('/admin/api/v1/files', {
+                    prefix: selectedFolder || undefined,
+                    category: selectedFolder || undefined,
+                    folder: selectedFolder || undefined,
+                    keyword: search.files_keyword,
+                  });
+                  return list.map((f, i) => ({
+                    ...f,
+                    _id: String(f.file_id || f.id || f.path || `f-${i}`),
+                  }));
+                },
+              }}
               loading={filesQuery.isLoading}
               error={filesQuery.error instanceof Error ? filesQuery.error.message : null}
               onRefresh={() => {

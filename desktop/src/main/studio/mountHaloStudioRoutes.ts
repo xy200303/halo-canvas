@@ -1,20 +1,49 @@
 import { shell } from 'electron';
 import express, { type Express } from 'express';
+import type { ServerModelChannel } from '@infinite-canvas/server';
 import type { SqliteCommercialStore } from '../commercial/SqliteCommercialStore';
-import { FfmpegStudioService } from '../media/FfmpegStudioService';
+import {
+  FfmpegStudioService,
+  type ComposeSpeechLedRequest,
+  type MediaLocator,
+} from '../media/FfmpegStudioService';
 import { ReplicaService } from '../media/ReplicaService';
 import { PoolAndBackupService } from './PoolAndBackupService';
 import { PublisherService } from './PublisherService';
 import { VoiceCloneService } from './VoiceCloneService';
+
+function sanitizeHttpLocator(raw: unknown, ffmpegSvc: FfmpegStudioService): MediaLocator {
+  if (!raw || typeof raw !== 'object') return {};
+  const rec = raw as Record<string, unknown>;
+  const filePath =
+    typeof rec.filePath === 'string' && rec.filePath.trim() ? rec.filePath.trim() : undefined;
+  if (filePath && !ffmpegSvc.isPathConfinedToWorkspace(filePath)) {
+    throw new Error('拒绝访问工作区目录之外的本地文件路径');
+  }
+  return {
+    storageKey: typeof rec.storageKey === 'string' ? rec.storageKey : undefined,
+    collection:
+      rec.collection === 'images' ? 'images' : rec.collection === 'media' ? 'media' : undefined,
+    filePath,
+    url: typeof rec.url === 'string' ? rec.url : undefined,
+  };
+}
 
 export function mountHaloStudioRoutes(
   app: Express,
   workspaceDir: string,
   getGatewayUrl: () => string,
   sqliteStore: SqliteCommercialStore,
+  readUserChannels?: () => Promise<ServerModelChannel[]>,
 ): void {
   const ffmpegSvc = new FfmpegStudioService(workspaceDir, getGatewayUrl);
-  const voiceSvc = new VoiceCloneService(sqliteStore, getGatewayUrl, ffmpegSvc);
+  const voiceSvc = new VoiceCloneService(
+    sqliteStore,
+    getGatewayUrl,
+    ffmpegSvc,
+    readUserChannels,
+    workspaceDir,
+  );
   const replicaSvc = new ReplicaService(ffmpegSvc, getGatewayUrl, voiceSvc);
   const publisherSvc = new PublisherService(getGatewayUrl);
   const localBackupSvc = new PoolAndBackupService(sqliteStore, workspaceDir);
@@ -34,7 +63,7 @@ export function mountHaloStudioRoutes(
 
   app.post('/api/halo/media/probe', async (req, res) => {
     try {
-      const data = await ffmpegSvc.probeMedia(req.body ?? {});
+      const data = await ffmpegSvc.probeMedia(sanitizeHttpLocator(req.body, ffmpegSvc));
       res.json({ ok: true, data });
     } catch (err) {
       res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
@@ -43,7 +72,19 @@ export function mountHaloStudioRoutes(
 
   app.post('/api/halo/media/compose-video', async (req, res) => {
     try {
-      const data = await ffmpegSvc.composeSpeechLedVideo(req.body);
+      const rawBody = (req.body ?? {}) as ComposeSpeechLedRequest;
+      const sanitizedReq: ComposeSpeechLedRequest = {
+        ...rawBody,
+        segments: Array.isArray(rawBody.segments)
+          ? rawBody.segments.map((seg) => ({
+              ...seg,
+              video: sanitizeHttpLocator(seg?.video, ffmpegSvc),
+              voice: seg?.voice ? sanitizeHttpLocator(seg.voice, ffmpegSvc) : undefined,
+            }))
+          : [],
+        music: rawBody.music ? sanitizeHttpLocator(rawBody.music, ffmpegSvc) : undefined,
+      };
+      const data = await ffmpegSvc.composeSpeechLedVideo(sanitizedReq);
       res.json({ ok: true, data });
     } catch (err) {
       res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
@@ -53,7 +94,7 @@ export function mountHaloStudioRoutes(
   app.post('/api/halo/media/trim-video', async (req, res) => {
     try {
       const data = await ffmpegSvc.trimVideo(
-        { storageKey: req.body?.storageKey, filePath: req.body?.filePath },
+        sanitizeHttpLocator(req.body, ffmpegSvc),
         Number(req.body?.startSec ?? 0),
         Number(req.body?.endSec ?? 5),
       );
@@ -66,7 +107,7 @@ export function mountHaloStudioRoutes(
   app.post('/api/halo/media/video-volume', async (req, res) => {
     try {
       const data = await ffmpegSvc.setVideoVolume(
-        { storageKey: req.body?.storageKey, filePath: req.body?.filePath },
+        sanitizeHttpLocator(req.body, ffmpegSvc),
         Number(req.body?.volume ?? 1),
       );
       res.json({ ok: true, data });
@@ -78,7 +119,7 @@ export function mountHaloStudioRoutes(
   app.post('/api/halo/media/extract-frame', async (req, res) => {
     try {
       const data = await ffmpegSvc.extractVideoFrame(
-        { storageKey: req.body?.storageKey, filePath: req.body?.filePath },
+        sanitizeHttpLocator(req.body, ffmpegSvc),
         { mode: req.body?.mode === 'timestamp' ? 'timestamp' : 'tail', timestampSec: Number(req.body?.timestampSec ?? 0) },
       );
       res.json({ ok: true, data });
@@ -162,9 +203,19 @@ export function mountHaloStudioRoutes(
     }
   });
 
-  app.post('/api/halo/replica/split-shots', async (req, res) => {
+  app.post(['/api/halo/replica/split-shots', '/api/halo/replica/split'], async (req, res) => {
     try {
-      const data = await replicaSvc.splitReplicaStoryboard(req.body ?? {});
+      const body = req.body ?? {};
+      const videoArg =
+        body.video !== undefined
+          ? sanitizeHttpLocator(body.video, ffmpegSvc)
+          : body.storageKey || body.url || body.filePath
+            ? sanitizeHttpLocator(body, ffmpegSvc)
+            : undefined;
+      const data = await replicaSvc.splitReplicaStoryboard({
+        ...body,
+        video: videoArg,
+      });
       res.json({ ok: true, data });
     } catch (err) {
       res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
@@ -174,7 +225,7 @@ export function mountHaloStudioRoutes(
   app.post('/api/halo/replica/tail-continue', async (req, res) => {
     try {
       const data = await replicaSvc.buildTailContinuePlan({
-        sourceVideo: { storageKey: req.body?.storageKey, filePath: req.body?.filePath },
+        sourceVideo: sanitizeHttpLocator(req.body, ffmpegSvc),
         nextPlotPrompt: String(req.body?.nextPlotPrompt ?? ''),
         taggedReferences: Array.isArray(req.body?.taggedReferences) ? req.body.taggedReferences : [],
       });
@@ -299,6 +350,15 @@ export function mountHaloStudioRoutes(
   app.post('/api/halo/backups/restore', (req, res) => {
     try {
       const data = localBackupSvc.restoreBackup(String(req.body?.dateFolder ?? ''));
+      res.json({ ok: true, data });
+    } catch (err) {
+      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/halo/backups/cloud-sync', async (_req, res) => {
+    try {
+      const data = await localBackupSvc.syncProjectsToCloud();
       res.json({ ok: true, data });
     } catch (err) {
       res.status(400).json({ ok: false, message: err instanceof Error ? err.message : String(err) });

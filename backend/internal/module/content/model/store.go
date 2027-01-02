@@ -50,28 +50,33 @@ type promptSourceRow struct {
 func (promptSourceRow) TableName() string { return "prompt_sources" }
 
 type moderationRow struct {
-	ID        string    `gorm:"column:id;primaryKey"`
-	UserID    *string   `gorm:"column:user_id"`
-	UserPhone string    `gorm:"column:user_phone"`
-	Content   string    `gorm:"column:content"`
-	Decision  string    `gorm:"column:decision"`
-	Reason    string    `gorm:"column:reason"`
-	CreatedAt time.Time `gorm:"column:created_at"`
-	UpdatedAt time.Time `gorm:"column:updated_at"`
+	ID         string     `gorm:"column:id;primaryKey"`
+	UserID     *string    `gorm:"column:user_id"`
+	UserPhone  string     `gorm:"column:user_phone"`
+	Content    string     `gorm:"column:content"`
+	Decision   string     `gorm:"column:decision"`
+	Reason     string     `gorm:"column:reason"`
+	ReviewerID string     `gorm:"column:reviewer_id"`
+	ReviewNote string     `gorm:"column:review_note"`
+	ReviewedAt *time.Time `gorm:"column:reviewed_at"`
+	CreatedAt  time.Time  `gorm:"column:created_at"`
+	UpdatedAt  time.Time  `gorm:"column:updated_at"`
 }
 
 func (moderationRow) TableName() string { return "moderation_records" }
 
 type announcementRow struct {
-	ID          string     `gorm:"column:id;primaryKey"`
-	Title       string     `gorm:"column:title"`
-	TitleI18n   []byte     `gorm:"column:title_i18n;type:jsonb"`
-	Content     string     `gorm:"column:content"`
-	ContentI18n []byte     `gorm:"column:content_i18n;type:jsonb"`
-	IsActive    bool       `gorm:"column:is_active"`
-	StartsAt    time.Time  `gorm:"column:starts_at"`
-	EndsAt      *time.Time `gorm:"column:ends_at"`
-	CreatedAt   time.Time  `gorm:"column:created_at"`
+	ID           string     `gorm:"column:id;primaryKey"`
+	Title        string     `gorm:"column:title"`
+	TitleI18n    []byte     `gorm:"column:title_i18n;type:jsonb"`
+	Content      string     `gorm:"column:content"`
+	ContentI18n  []byte     `gorm:"column:content_i18n;type:jsonb"`
+	Level        string     `gorm:"column:level"`
+	TargetClient string     `gorm:"column:target_client"`
+	IsActive     bool       `gorm:"column:is_active"`
+	StartsAt     time.Time  `gorm:"column:starts_at"`
+	EndsAt       *time.Time `gorm:"column:ends_at"`
+	CreatedAt    time.Time  `gorm:"column:created_at"`
 }
 
 func (announcementRow) TableName() string { return "announcements" }
@@ -512,13 +517,16 @@ func (r *Repo) ListModerationRecords(ctx context.Context, limit int) ([]service.
 				uid = row.UserPhone
 			}
 			out = append(out, service.ModerationRecord{
-				ID:        row.ID,
-				UserID:    uid,
-				UserPhone: row.UserPhone,
-				Content:   row.Content,
-				Decision:  row.Decision,
-				Reason:    row.Reason,
-				CreatedAt: row.CreatedAt,
+				ID:         row.ID,
+				UserID:     uid,
+				UserPhone:  row.UserPhone,
+				Content:    row.Content,
+				Decision:   row.Decision,
+				Reason:     row.Reason,
+				ReviewerID: row.ReviewerID,
+				ReviewNote: row.ReviewNote,
+				ReviewedAt: row.ReviewedAt,
+				CreatedAt:  row.CreatedAt,
 			})
 		}
 		return out, nil
@@ -544,13 +552,16 @@ func (r *Repo) GetModerationRecord(ctx context.Context, id string) (*service.Mod
 			uid = *row.UserID
 		}
 		return &service.ModerationRecord{
-			ID:        row.ID,
-			UserID:    uid,
-			UserPhone: row.UserPhone,
-			Content:   row.Content,
-			Decision:  row.Decision,
-			Reason:    row.Reason,
-			CreatedAt: row.CreatedAt,
+			ID:         row.ID,
+			UserID:     uid,
+			UserPhone:  row.UserPhone,
+			Content:    row.Content,
+			Decision:   row.Decision,
+			Reason:     row.Reason,
+			ReviewerID: row.ReviewerID,
+			ReviewNote: row.ReviewNote,
+			ReviewedAt: row.ReviewedAt,
+			CreatedAt:  row.CreatedAt,
 		}, nil
 	}
 	r.mu.RLock()
@@ -579,14 +590,17 @@ func (r *Repo) SaveModerationRecord(ctx context.Context, rec service.ModerationR
 			uidPtr = &v
 		}
 		row := moderationRow{
-			ID:        rec.ID,
-			UserID:    uidPtr,
-			UserPhone: rec.UserPhone,
-			Content:   rec.Content,
-			Decision:  rec.Decision,
-			Reason:    rec.Reason,
-			CreatedAt: rec.CreatedAt,
-			UpdatedAt: now,
+			ID:         rec.ID,
+			UserID:     uidPtr,
+			UserPhone:  rec.UserPhone,
+			Content:    rec.Content,
+			Decision:   rec.Decision,
+			Reason:     rec.Reason,
+			ReviewerID: rec.ReviewerID,
+			ReviewNote: rec.ReviewNote,
+			ReviewedAt: rec.ReviewedAt,
+			CreatedAt:  rec.CreatedAt,
+			UpdatedAt:  now,
 		}
 		return r.store.DB.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
 	}
@@ -627,11 +641,43 @@ func (r *Repo) DeleteModerationRecord(ctx context.Context, id string) error {
 	return errs.NotFound()
 }
 
+func fromAnnouncementRow(row announcementRow) service.Announcement {
+	var tMap, cMap map[string]string
+	_ = json.Unmarshal(row.TitleI18n, &tMap)
+	_ = json.Unmarshal(row.ContentI18n, &cMap)
+	lvl := strings.TrimSpace(row.Level)
+	if lvl == "" {
+		lvl = "info"
+	}
+	tc := strings.TrimSpace(row.TargetClient)
+	if tc == "" {
+		tc = "all"
+	}
+	startsAt := row.StartsAt
+	if startsAt.IsZero() {
+		startsAt = row.CreatedAt
+	}
+	return service.Announcement{
+		ID:           row.ID,
+		Title:        row.Title,
+		TitleI18n:    tMap,
+		Content:      row.Content,
+		ContentI18n:  cMap,
+		Level:        lvl,
+		TargetClient: tc,
+		IsActive:     row.IsActive,
+		StartsAt:     startsAt,
+		EndsAt:       row.EndsAt,
+		CreatedAt:    row.CreatedAt,
+	}
+}
+
 func (r *Repo) ListAnnouncements(ctx context.Context, activeOnly bool) ([]service.Announcement, error) {
+	now := time.Now()
 	if r.dbEnabled() {
 		q := r.store.DB.WithContext(ctx).Order("created_at DESC")
 		if activeOnly {
-			q = q.Where("is_active = TRUE")
+			q = q.Where("is_active = TRUE AND (starts_at IS NULL OR starts_at <= ?) AND (ends_at IS NULL OR ends_at > ?)", now, now)
 		}
 		var rows []announcementRow
 		if err := q.Find(&rows).Error; err != nil {
@@ -639,18 +685,7 @@ func (r *Repo) ListAnnouncements(ctx context.Context, activeOnly bool) ([]servic
 		}
 		out := make([]service.Announcement, 0, len(rows))
 		for _, row := range rows {
-			var tMap, cMap map[string]string
-			_ = json.Unmarshal(row.TitleI18n, &tMap)
-			_ = json.Unmarshal(row.ContentI18n, &cMap)
-			out = append(out, service.Announcement{
-				ID:          row.ID,
-				Title:       row.Title,
-				TitleI18n:   tMap,
-				Content:     row.Content,
-				ContentI18n: cMap,
-				IsActive:    row.IsActive,
-				CreatedAt:   row.CreatedAt,
-			})
+			out = append(out, fromAnnouncementRow(row))
 		}
 		return out, nil
 	}
@@ -658,8 +693,16 @@ func (r *Repo) ListAnnouncements(ctx context.Context, activeOnly bool) ([]servic
 	defer r.mu.RUnlock()
 	out := make([]service.Announcement, 0, len(r.announcements))
 	for _, a := range r.announcements {
-		if activeOnly && !a.IsActive {
-			continue
+		if activeOnly {
+			if !a.IsActive {
+				continue
+			}
+			if !a.StartsAt.IsZero() && a.StartsAt.After(now) {
+				continue
+			}
+			if a.EndsAt != nil && !a.EndsAt.After(now) {
+				continue
+			}
 		}
 		out = append(out, a)
 	}
@@ -675,18 +718,8 @@ func (r *Repo) GetAnnouncement(ctx context.Context, id string) (*service.Announc
 		if err := r.store.DB.WithContext(ctx).Where("id = ?", id).First(&row).Error; err != nil {
 			return nil, errs.NotFound()
 		}
-		var tMap, cMap map[string]string
-		_ = json.Unmarshal(row.TitleI18n, &tMap)
-		_ = json.Unmarshal(row.ContentI18n, &cMap)
-		return &service.Announcement{
-			ID:          row.ID,
-			Title:       row.Title,
-			TitleI18n:   tMap,
-			Content:     row.Content,
-			ContentI18n: cMap,
-			IsActive:    row.IsActive,
-			CreatedAt:   row.CreatedAt,
-		}, nil
+		ann := fromAnnouncementRow(row)
+		return &ann, nil
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -706,16 +739,28 @@ func (r *Repo) SaveAnnouncement(ctx context.Context, ann service.Announcement) e
 	if ann.CreatedAt.IsZero() {
 		ann.CreatedAt = time.Now()
 	}
+	if ann.StartsAt.IsZero() {
+		ann.StartsAt = ann.CreatedAt
+	}
+	if strings.TrimSpace(ann.Level) == "" {
+		ann.Level = "info"
+	}
+	if strings.TrimSpace(ann.TargetClient) == "" {
+		ann.TargetClient = "all"
+	}
 	if r.dbEnabled() {
 		row := announcementRow{
-			ID:          ann.ID,
-			Title:       ann.Title,
-			TitleI18n:   marshalJSONOr(ann.TitleI18n, "{}"),
-			Content:     ann.Content,
-			ContentI18n: marshalJSONOr(ann.ContentI18n, "{}"),
-			IsActive:    ann.IsActive,
-			StartsAt:    ann.CreatedAt,
-			CreatedAt:   ann.CreatedAt,
+			ID:           ann.ID,
+			Title:        ann.Title,
+			TitleI18n:    marshalJSONOr(ann.TitleI18n, "{}"),
+			Content:      ann.Content,
+			ContentI18n:  marshalJSONOr(ann.ContentI18n, "{}"),
+			Level:        ann.Level,
+			TargetClient: ann.TargetClient,
+			IsActive:     ann.IsActive,
+			StartsAt:     ann.StartsAt,
+			EndsAt:       ann.EndsAt,
+			CreatedAt:    ann.CreatedAt,
 		}
 		return r.store.DB.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
 	}
@@ -767,15 +812,30 @@ func (r *Repo) CountCommunityCanvases(ctx context.Context) (int64, error) {
 	return int64(len(r.community)), nil
 }
 
+const communitySummarySelectSQL = `id, share_code, source_project_id, author_id, author_phone, author_name, is_official, title, summary, category, aspect_ratio, cover_url, node_count, connection_count, models_used,
+jsonb_build_object(
+	'nodes', COALESCE((
+		SELECT jsonb_agg(jsonb_build_object('id', n->'id', 'type', n->'type', 'title', n->'title', 'width', n->'width', 'height', n->'height', 'position', n->'position'))
+		FROM (SELECT value AS n FROM jsonb_array_elements(COALESCE(canvas_snapshot->'nodes', '[]'::jsonb)) LIMIT 16) sub_n
+	), '[]'::jsonb),
+	'connections', COALESCE((
+		SELECT jsonb_agg(jsonb_build_object('id', c->'id', 'fromNodeId', c->'fromNodeId', 'toNodeId', c->'toNodeId'))
+		FROM (SELECT value AS c FROM jsonb_array_elements(COALESCE(canvas_snapshot->'connections', '[]'::jsonb)) LIMIT 24) sub_c
+	), '[]'::jsonb)
+) AS canvas_snapshot,
+visibility, status, is_featured, like_count, comment_count, remix_count, created_at, updated_at`
+
 func (r *Repo) ListCommunityCanvases(ctx context.Context) ([]service.CommunityCanvas, error) {
 	if r.dbEnabled() {
 		var rows []communityCanvasRow
-		if err := r.store.DB.WithContext(ctx).Order("created_at DESC").Find(&rows).Error; err != nil {
+		if err := r.store.DB.WithContext(ctx).Select(communitySummarySelectSQL).Order("created_at DESC").Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		out := make([]service.CommunityCanvas, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, fromCommunityCanvasRow(row))
+			item := fromCommunityCanvasRow(row)
+			item.CanvasSnapshot = nil
+			out = append(out, item)
 		}
 		return out, nil
 	}
@@ -843,6 +903,16 @@ func (r *Repo) FindCommunityCanvasBySource(ctx context.Context, authorID, author
 	for i := range r.community {
 		it := r.community[i]
 		if it.SourceProjectID != src {
+			continue
+		}
+		if uuidv7.IsValid(it.AuthorID) && uuidv7.IsValid(authorID) {
+			if it.AuthorID == authorID {
+				cp := it
+				return &cp, nil
+			}
+			continue
+		}
+		if uuidv7.IsValid(it.AuthorID) {
 			continue
 		}
 		if (authorID != "" && (it.AuthorID == authorID || it.AuthorPhone == authorID)) ||

@@ -99,16 +99,16 @@ export const PLATFORM_RELEASES: PlatformRelease[] = [
     sysReq: '单文件 AppImage 免安装直跑 · 需 libfuse2',
     version: '0.1.0',
     publishedAt: '2026-12-26',
-    fileName: 'HaloCanvas-0.1.0-linux-x86_64.AppImage',
+    fileName: 'HaloCanvas-0.1.0-linux-x64.AppImage',
     sizeBytes: 141605469,
     sizeText: '135.0 MB',
     sha256: '38a4375b0a90723c07217b6652d651fb1d926724c41b5b5bb4c267d4400a441b',
-    downloadUrl: `${GH_DL}/HaloCanvas-0.1.0-linux-x86_64.AppImage`,
+    downloadUrl: `${GH_DL}/HaloCanvas-0.1.0-linux-x64.AppImage`,
     cliFileName: 'halo-linux-amd64',
     cliSizeText: '5.9 MB',
     cliSha256: '2e66a2bdbd92f30de63187ef5bb7fcaa72654331451e8af26248512613101b14',
     cliDownloadUrl: `${GH_DL}/halo-linux-amd64`,
-    note: '单文件便携 AppImage，赋予执行权限 chmod +x HaloCanvas-0.1.0-linux-x86_64.AppImage 后直接启动。',
+    note: '单文件便携 AppImage，赋予执行权限 chmod +x HaloCanvas-0.1.0-linux-x64.AppImage 后直接启动。',
   },
 ];
 
@@ -216,7 +216,7 @@ export const PIPELINE_SCENES: PipelineScene[] = [
       },
       {
         time: '16.10s',
-        route: 'LOCAL /api/halo/studio/ffmpeg/compose',
+        route: 'LOCAL /api/halo/media/compose-video',
         summary: '本机 CPU/GPU 合成音画与字幕，不占云端带宽与存储配额',
         status: '导出完成',
       },
@@ -264,7 +264,7 @@ export const PIPELINE_SCENES: PipelineScene[] = [
       },
       {
         time: '01.90s',
-        route: 'halo replica split --shots',
+        route: 'halo replica split --video <key> --shots 8',
         summary: '生成带景别锚点与台词脚本的无限画布节点组',
         status: '8 节点入图',
       },
@@ -449,9 +449,9 @@ export const FEATURE_MODULES = [
     codeTitle: '命令行一键拆镜与合成示例',
     codeLines: [
       '$ halo replica import "https://v.douyin.com/xxxxxx/"',
-      '$ halo replica split --project proj_drama_01',
+      '$ halo replica split --video import_vid_01 --shots 6',
       '$ halo voice synth --text "雨夜霓虹映在车窗上" --voice narrator_01',
-      '$ halo tool call ffmpeg.compose --args \'{"fit":"audio","bgmDuck":0.2}\'',
+      '$ halo tool call canvas_compose_video --input \'{"segments":[{"videoNodeId":"v1","voiceNodeId":"a1"}],"fit":"audio","musicVolume":0.2}\'',
     ],
   },
   {

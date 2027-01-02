@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -102,9 +102,44 @@ export class FfmpegStudioService {
     return this.cachedBins;
   }
 
+  isPathConfinedToWorkspace(candidatePath: string): boolean {
+    const resolvedWorkspace = resolve(this.workspaceDir);
+    const workspacePrefix = resolvedWorkspace.endsWith(sep)
+      ? resolvedWorkspace
+      : `${resolvedWorkspace}${sep}`;
+    const resolvedCandidate = resolve(candidatePath);
+    const matchesPrefix = (target: string, prefix: string) =>
+      process.platform === 'win32'
+        ? target.toLowerCase().startsWith(prefix.toLowerCase())
+        : target.startsWith(prefix);
+
+    if (!matchesPrefix(resolvedCandidate, workspacePrefix)) {
+      return false;
+    }
+    if (existsSync(resolvedCandidate)) {
+      try {
+        const realCandidate = realpathSync(resolvedCandidate);
+        const realWorkspace = existsSync(resolvedWorkspace)
+          ? realpathSync(resolvedWorkspace)
+          : resolvedWorkspace;
+        const realPrefix = realWorkspace.endsWith(sep) ? realWorkspace : `${realWorkspace}${sep}`;
+        return matchesPrefix(realCandidate, realPrefix);
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
   resolveWorkspaceAssetPath(locator: MediaLocator): string | null {
-    if (locator.filePath && existsSync(locator.filePath)) {
-      return locator.filePath;
+    if (locator.filePath && locator.filePath.trim()) {
+      if (!this.isPathConfinedToWorkspace(locator.filePath)) {
+        throw new Error('拒绝访问工作区目录之外的本地文件路径');
+      }
+      const resolved = resolve(locator.filePath);
+      if (existsSync(resolved)) {
+        return resolved;
+      }
     }
     if (!locator.storageKey) return null;
     const base = safeAssetFilenameBase(locator.storageKey);
@@ -125,11 +160,13 @@ export class FfmpegStudioService {
     bytes: Buffer,
   ): Promise<string> {
     const key = `halo_${collection}_${Date.now()}_${randomUUID().slice(0, 8)}`;
+    const localToken = process.env.HALO_LOCAL_TOKEN?.trim();
     const resp = await fetch(`${this.getGatewayUrl()}/api/assets/${collection}/${key}`, {
       method: 'PUT',
       headers: {
         'Content-Type': mimeType,
         'x-canvas-client-id': 'halo-media-engine',
+        ...(localToken ? { 'x-halo-local-token': localToken } : {}),
       },
       body: new Uint8Array(bytes),
     });

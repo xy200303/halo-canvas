@@ -2,6 +2,7 @@ package dto
 
 import (
 	"strings"
+	"time"
 
 	"github.com/shopspring/decimal"
 )
@@ -114,4 +115,35 @@ func (r UpsertProviderRequest) Effective() (ProviderAccountPayload, string, bool
 		isActive = *acc.IsActive
 	}
 	return acc, key, isActive
+}
+
+// UserUsageLogView 是面向终端用户的模型用量明细只读视图，彻底剥离上游渠道、真实模型映射、路由重试与采购成本/毛利等内部商业敏感字段。
+type UserUsageLogView struct {
+	ID               string          `json:"id"`
+	UserID           string          `json:"user_id"`
+	HoldID           string          `json:"hold_id,omitempty"`
+	IdempotencyKey   string          `json:"idempotency_key"`
+	MediaType        string          `json:"media_type"`
+	ModelKey         string          `json:"model_key"`
+	CallMode         string          `json:"call_mode"`
+	Protocol         string          `json:"protocol"`
+	UpstreamTaskID   string          `json:"upstream_task_id,omitempty"`
+	PromptPreview    string          `json:"prompt"`
+	MediaURL         string          `json:"media_url,omitempty"`
+	PromptTokens     int             `json:"prompt_tokens"`
+	CompletionTokens int             `json:"completion_tokens"`
+	CachedTokens     int             `json:"cached_tokens"`
+	CharCount        int             `json:"char_count"`
+	UsageUnits       decimal.Decimal `json:"usage_units"`
+	LatencyMs        int             `json:"latency_ms"`
+	DiscountRate     string          `json:"discount_rate"`
+	PricingMode      string          `json:"pricing_mode"`
+	ReservedYuan     decimal.Decimal `json:"estimated_yuan"`
+	SettledYuan      decimal.Decimal `json:"charged_yuan"`
+	Status           string          `json:"status"`
+	BillingState     string          `json:"billing_state"`
+	ErrorCode        string          `json:"error_code,omitempty"`
+	ErrorMessage     string          `json:"error_message,omitempty"`
+	CreatedAt        time.Time       `json:"created_at"`
+	FinishedAt       *time.Time      `json:"finished_at,omitempty"`
 }

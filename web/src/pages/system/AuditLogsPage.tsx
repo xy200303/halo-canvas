@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useTranslation } from 'react-i18next';
-import { adminRequest, normalizePage } from '@/api/client';
+import { adminRequest, fetchAllAdminPages, normalizePage } from '@/api/client';
 import { DataTable } from '@/components/admin/data-table/DataTable';
 import { RecordDetails, RecordId } from '@/components/admin/data-table/RecordDetails';
 import { tablePage } from '@/components/admin/tablePage';
@@ -176,7 +176,16 @@ export function AuditLogsPage() {
       rowKey="id"
       columns={columns}
       urlPrefix="audit"
-      remotePage={{ total: auditQuery.data?.total ?? 0 }}
+      remotePage={{
+        total: auditQuery.data?.total ?? 0,
+        exportRows: () =>
+          fetchAllAdminPages<AuditLogDTO>('/admin/api/v1/audit-logs', {
+            actor: search.audit_actor,
+            actor_id: search.audit_actor,
+            action: search.audit_action,
+            target_type: search.audit_target_type,
+          }),
+      }}
       loading={auditQuery.isLoading}
       error={auditQuery.error instanceof Error ? auditQuery.error.message : null}
       onRefresh={() => void auditQuery.refetch()}

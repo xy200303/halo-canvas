@@ -4,7 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { Download, FileCheck2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { adminRequest, normalizePage, queryClient } from '@/api/client';
+import { adminRequest, fetchAllAdminPages, normalizePage, queryClient } from '@/api/client';
 import { DataTable } from '@/components/admin/data-table/DataTable';
 import { RecordDetails, RecordId } from '@/components/admin/data-table/RecordDetails';
 import { DeleteButton } from '@/components/admin/DeleteButton';
@@ -42,6 +42,8 @@ interface InvoiceRequestDTO {
   created_at: string;
   issued_at?: string;
 }
+
+const MAX_INVOICE_PDF_BYTES = 8 * 1024 * 1024;
 
 function downloadBase64Pdf(base64Raw: string, fileName: string) {
   const cleaned = base64Raw.replace(/^data:application\/pdf;base64,/, '');
@@ -274,7 +276,15 @@ export function InvoicesPage() {
         rowKey="id"
         columns={columns}
         urlPrefix="inv"
-        remotePage={{ total: invoicesQuery.data?.total ?? 0 }}
+        remotePage={{
+          total: invoicesQuery.data?.total ?? 0,
+          exportRows: () =>
+            fetchAllAdminPages<InvoiceRequestDTO>('/admin/api/v1/invoices', {
+              status: search.inv_status,
+              order_no: search.inv_order_no,
+              user_id: search.inv_user_id,
+            }),
+        }}
         loading={invoicesQuery.isLoading}
         error={invoicesQuery.error instanceof Error ? invoicesQuery.error.message : null}
         onRefresh={() => void invoicesQuery.refetch()}
@@ -354,6 +364,11 @@ export function InvoicesPage() {
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
+                if (file.size > MAX_INVOICE_PDF_BYTES) {
+                  e.target.value = '';
+                  toast.error('上传的 PDF 发票文件不能超过 8 MB');
+                  return;
+                }
                 const reader = new FileReader();
                 reader.onload = () => {
                   const res = typeof reader.result === 'string' ? reader.result : '';

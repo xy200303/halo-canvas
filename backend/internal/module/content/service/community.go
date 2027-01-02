@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -267,13 +268,38 @@ func asFloat(v any, fallback float64) float64 {
 }
 
 func matchesAuthor(authorID, authorPhone, viewerID, viewerPhone string) bool {
-	if viewerID != "" && (authorID == viewerID || authorPhone == viewerID) {
+	aid := strings.TrimSpace(authorID)
+	vid := strings.TrimSpace(viewerID)
+	if uuidv7.IsValid(aid) && uuidv7.IsValid(vid) {
+		return aid == vid
+	}
+	if uuidv7.IsValid(aid) {
+		return false
+	}
+	ap := strings.TrimSpace(authorPhone)
+	vp := strings.TrimSpace(viewerPhone)
+	if vid != "" && (aid == vid || (ap != "" && ap == vid)) {
 		return true
 	}
-	if viewerPhone != "" && (authorPhone == viewerPhone || authorID == viewerPhone) {
+	if vp != "" && ((ap != "" && ap == vp) || aid == vp) {
 		return true
 	}
 	return false
+}
+
+func validateCoverURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(trimmed, "/api/v1/files/") || strings.HasPrefix(trimmed, "/files/") {
+		return trimmed, nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Host) == "" {
+		return "", errs.BadRequest()
+	}
+	return trimmed, nil
 }
 
 func formatCanvasView(item CommunityCanvas, viewerID, viewerPhone string, likedMap map[string]bool, includeSnapshot, isAdmin bool) CommunityCanvas {
@@ -467,15 +493,18 @@ func (s *Service) PublishCommunityCanvas(ctx context.Context, authorID, authorPh
 	if visibility != "unlisted" {
 		visibility = "public"
 	}
-	coverURL := strings.TrimSpace(in.CoverURL)
-	if isLocalOrEphemeralString(coverURL) {
-		coverURL = ""
+	coverURL, err := validateCoverURL(in.CoverURL)
+	if err != nil {
+		return nil, err
 	}
 	now := time.Now()
 	srcProjID := strings.TrimSpace(in.SourceProjectID)
 
 	if srcProjID != "" {
 		if existing, fErr := s.store.FindCommunityCanvasBySource(ctx, resolvedID, resolvedPhone, srcProjID); fErr == nil && existing != nil {
+			if existing.Status == "hidden" {
+				return nil, errs.Forbidden(errs.CodeForbidden)
+			}
 			existing.AuthorID = resolvedID
 			existing.AuthorPhone = resolvedPhone
 			existing.AuthorName = displayAuthor

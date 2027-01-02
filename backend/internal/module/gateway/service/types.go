@@ -323,5 +323,6 @@ type Store interface {
 	FindCallByUpstreamID(ctx context.Context, userID, upstreamID string) (*ModelCallRecord, bool)
 	UpdateCall(ctx context.Context, rec ModelCallRecord) error
 	ListCalls(ctx context.Context, status, modality string, limit int) ([]ModelCallRecord, error)
+	ListCallsByUser(ctx context.Context, userID string, limit int) ([]ModelCallRecord, error)
 	DeleteCall(ctx context.Context, id string) error
 }

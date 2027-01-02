@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { builtinCallScripts } from '@infinite-canvas/model-runtime/call-scripts/builtin';
+import type { ServerModelChannel } from '@infinite-canvas/server';
 import type { SqliteCommercialStore } from '../commercial/SqliteCommercialStore';
 import type { FfmpegStudioService } from '../media/FfmpegStudioService';
 
@@ -76,6 +80,14 @@ function isAsrTranscriptionModel(modelName: string, scriptId?: string): boolean 
   return /(asr|whisper|paraformer|transcribe|sensevoice)/i.test(m);
 }
 
+function buildLocalGatewayHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const localToken = process.env.HALO_LOCAL_TOKEN?.trim();
+  return {
+    ...extra,
+    ...(localToken ? { 'x-halo-local-token': localToken } : {}),
+  };
+}
+
 export async function listGatewayModelsByCapability(
   gatewayUrl: string,
   capability: 'audio' | 'text' | 'image' | 'video',
@@ -83,7 +95,7 @@ export async function listGatewayModelsByCapability(
 ): Promise<AvailableChannelModelOption[]> {
   try {
     const resp = await fetch(`${gatewayUrl.replace(/\/+$/, '')}/api/channels`, {
-      headers: { 'x-canvas-client-id': 'halo-studio' },
+      headers: buildLocalGatewayHeaders({ 'x-canvas-client-id': 'halo-studio' }),
       signal: AbortSignal.timeout(5000),
     });
     if (!resp.ok) return [];
@@ -130,13 +142,28 @@ export async function invokeGatewayModelSse<T>(
   body: Record<string, unknown>,
   timeoutMs = 120000,
 ): Promise<T> {
+  const normalizedBody: Record<string, unknown> = { ...body };
+  if (normalizedBody.call && typeof normalizedBody.call === 'object') {
+    const rawCall = normalizedBody.call as Record<string, unknown>;
+    const scriptId = typeof rawCall.scriptId === 'string' ? rawCall.scriptId : '';
+    const resolvedScript =
+      typeof rawCall.script === 'string' && rawCall.script
+        ? rawCall.script
+        : (builtinCallScripts.find((s) => s.id === scriptId)?.source ?? '');
+    normalizedBody.call = {
+      systemPrompt: '',
+      reasoningEffort: 'auto',
+      ...rawCall,
+      script: resolvedScript,
+    };
+  }
   const resp = await fetch(`${gatewayUrl.replace(/\/+$/, '')}/api/models/execute`, {
     method: 'POST',
-    headers: {
+    headers: buildLocalGatewayHeaders({
       'Content-Type': 'application/json',
       'x-canvas-client-id': 'halo-studio',
-    },
-    body: JSON.stringify(body),
+    }),
+    body: JSON.stringify(normalizedBody),
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!resp.ok) {
@@ -175,11 +202,41 @@ export class VoiceCloneService {
   private readonly store: SqliteCommercialStore;
   private readonly getGatewayUrl: () => string;
   private readonly ffmpegSvc?: FfmpegStudioService;
+  private readonly readUnmaskedChannels?: () => Promise<ServerModelChannel[]>;
+  private readonly workspaceDir?: string;
 
-  constructor(store: SqliteCommercialStore, getGatewayUrl: () => string, ffmpegSvc?: FfmpegStudioService) {
+  constructor(
+    store: SqliteCommercialStore,
+    getGatewayUrl: () => string,
+    ffmpegSvc?: FfmpegStudioService,
+    readUnmaskedChannels?: () => Promise<ServerModelChannel[]>,
+    workspaceDir?: string,
+  ) {
     this.store = store;
     this.getGatewayUrl = getGatewayUrl;
     this.ffmpegSvc = ffmpegSvc;
+    this.readUnmaskedChannels = readUnmaskedChannels;
+    this.workspaceDir = workspaceDir;
+  }
+
+  private async resolveUnmaskedUserChannels(): Promise<ServerModelChannel[]> {
+    if (this.readUnmaskedChannels) {
+      return this.readUnmaskedChannels();
+    }
+    if (this.workspaceDir) {
+      const diskFile = join(this.workspaceDir, 'private', 'channels', 'channels.json');
+      if (existsSync(diskFile)) {
+        try {
+          const parsed = JSON.parse(readFileSync(diskFile, 'utf8')) as {
+            value?: ServerModelChannel[];
+          };
+          return Array.isArray(parsed?.value) ? parsed.value : [];
+        } catch {
+          return [];
+        }
+      }
+    }
+    return [];
   }
 
   private readVoices(): SavedVoiceProfile[] {
@@ -268,10 +325,10 @@ export class VoiceCloneService {
     const key = `voice_ref_${Date.now()}_${randomUUID().slice(0, 6)}`;
     const resp = await fetch(`${this.getGatewayUrl().replace(/\/+$/, '')}/api/assets/media/${key}`, {
       method: 'PUT',
-      headers: {
+      headers: buildLocalGatewayHeaders({
         'Content-Type': mime,
         'x-canvas-client-id': 'halo-voice-clone',
-      },
+      }),
       body: new Uint8Array(rawBytes),
     });
     if (!resp.ok) {
@@ -419,42 +476,36 @@ export class VoiceCloneService {
       };
     }
 
-    // 1. Check user's configured BYOK ASR channels (OpenAI Whisper / SiliconFlow SenseVoice / Groq)
+    // 1. Check user's configured BYOK ASR channels directly from storage (unmasked API keys)
     try {
-      const chResp = await fetch(`${this.getGatewayUrl().replace(/\/+$/, '')}/api/channels`, {
-        headers: { 'x-canvas-client-id': 'halo-asr' },
-        signal: AbortSignal.timeout(4000),
-      });
-      if (chResp.ok) {
-        const chPayload = (await chResp.json().catch(() => ({}))) as PublicChannelsPayload;
-        for (const ch of chPayload.channels ?? []) {
-          if (ch.id === 'halo-official' || !ch.baseUrl?.trim()) continue;
-          for (const grp of ch.groups ?? []) {
-            if (!grp.apiKey) continue;
-            const asrModel = (grp.models ?? []).find((m) => isAsrTranscriptionModel(m.name, m.scriptId));
-            if (!asrModel) continue;
-            const base = ch.baseUrl.replace(/\/+$/, '');
-            const endpoint = `${base.toLowerCase().endsWith('/v1') ? base : `${base}/v1`}/audio/transcriptions`;
-            const form = new FormData();
-            form.set('model', asrModel.name);
-            form.append('file', new Blob([new Uint8Array(audioTrack.bytes)], { type: 'audio/mpeg' }), 'audio.mp3');
-            const upResp = await fetch(endpoint, {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${grp.apiKey}` },
-              body: form,
-              signal: AbortSignal.timeout(45000),
-            });
-            if (upResp.ok) {
-              const parsed = (await upResp.json().catch(() => ({}))) as { text?: string };
-              if (parsed.text?.trim()) {
-                const txt = parsed.text.trim();
-                return {
-                  text: txt,
-                  engine: `${asrModel.name} (${ch.name})`,
-                  transcribed: true,
-                  segments: [{ startMs: 0, endMs: 5000, text: txt }],
-                };
-              }
+      const userChannels = await this.resolveUnmaskedUserChannels();
+      for (const ch of userChannels) {
+        if (ch.id === 'halo-official' || !ch.baseUrl?.trim()) continue;
+        for (const grp of ch.groups ?? []) {
+          if (!grp.apiKey?.trim()) continue;
+          const asrModel = (grp.models ?? []).find((m) => isAsrTranscriptionModel(m.name, m.scriptId));
+          if (!asrModel) continue;
+          const base = ch.baseUrl.replace(/\/+$/, '');
+          const endpoint = `${base.toLowerCase().endsWith('/v1') ? base : `${base}/v1`}/audio/transcriptions`;
+          const form = new FormData();
+          form.set('model', asrModel.name);
+          form.append('file', new Blob([new Uint8Array(audioTrack.bytes)], { type: 'audio/mpeg' }), 'audio.mp3');
+          const upResp = await fetch(endpoint, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${grp.apiKey.trim()}` },
+            body: form,
+            signal: AbortSignal.timeout(45000),
+          });
+          if (upResp.ok) {
+            const parsed = (await upResp.json().catch(() => ({}))) as { text?: string };
+            if (parsed.text?.trim()) {
+              const txt = parsed.text.trim();
+              return {
+                text: txt,
+                engine: `${asrModel.name} (${ch.name})`,
+                transcribed: true,
+                segments: [{ startMs: 0, endMs: 5000, text: txt }],
+              };
             }
           }
         }

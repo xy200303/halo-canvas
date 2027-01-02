@@ -67,7 +67,15 @@ const FALLBACK_PERMISSIONS: PermissionSpecDTO[] = [
   { code: 'system:write', domain: 'system', name: '系统管理写入与赋权' },
 ];
 
-const BUILTIN_ROLE_CODES = new Set(['super_admin', 'ops_admin', 'finance_admin', 'user']);
+const BUILTIN_ROLE_CODES = new Set(['admin', 'super_admin', 'ops_admin', 'finance_admin', 'user']);
+
+function isSuperAdminRole(code: string): boolean {
+  return code === 'admin' || code === 'super_admin';
+}
+
+function isProtectedMatrixRole(code: string): boolean {
+  return isSuperAdminRole(code) || code === 'user';
+}
 
 const DOMAIN_LABELS: Record<string, string> = {
   client: '桌面客户端域',
@@ -100,15 +108,19 @@ export function RolesPage() {
   const rolesQuery = useQuery({
     queryKey: ['admin-system-roles', sessionKey],
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/roles');
-      return normalizePage<RoleDefinitionDTO>(raw, 1, 100).items;
+      const raw = await adminRequest<unknown>('/admin/api/v1/roles', {
+        query: { page: 1, page_size: 200 },
+      });
+      return normalizePage<RoleDefinitionDTO>(raw, 1, 200).items;
     },
   });
 
   const permsQuery = useQuery({
     queryKey: ['admin-system-permissions', sessionKey],
     queryFn: async () => {
-      const raw = await adminRequest<unknown>('/admin/api/v1/permissions');
+      const raw = await adminRequest<unknown>('/admin/api/v1/permissions', {
+        query: { page: 1, page_size: 200 },
+      });
       const items = normalizePage<PermissionSpecDTO>(raw, 1, 200).items;
       return items.length > 0 ? items : FALLBACK_PERMISSIONS;
     },
@@ -188,7 +200,7 @@ export function RolesPage() {
         header: '已授权权限点',
         size: 145,
         cell: ({ row }) => {
-          if (row.original.code === 'super_admin') {
+          if (isSuperAdminRole(row.original.code)) {
             return <Badge tone="gold">全量特权 (All Ops)</Badge>;
           }
           const cnt = row.original.permissions?.length ?? 0;
@@ -236,9 +248,11 @@ export function RolesPage() {
                       setMatrixTarget({
                         role: r,
                         selected: new Set(
-                          r.code === 'super_admin'
+                          isSuperAdminRole(r.code)
                             ? (permsQuery.data ?? FALLBACK_PERMISSIONS).map((p) => p.code)
-                            : (r.permissions ?? []),
+                            : r.code === 'user'
+                              ? (r.permissions?.length ? r.permissions : ['client:workspace'])
+                              : (r.permissions ?? []),
                         ),
                       })
                     }
@@ -368,21 +382,29 @@ export function RolesPage() {
           title={`Casbin 角色权限勾选矩阵 · ${matrixTarget.role.name} (${matrixTarget.role.code})`}
           triggerId={`matrix-role-${matrixTarget.role.code}`}
           busy={saveMatrixMutation.isPending}
-          disabled={matrixTarget.role.code === 'super_admin'}
+          disabled={isProtectedMatrixRole(matrixTarget.role.code)}
           submitLabel="保存 Casbin 权限策略"
           onClose={() => setMatrixTarget(null)}
           onSubmit={(e) => {
             e.preventDefault();
+            if (isProtectedMatrixRole(matrixTarget.role.code)) return;
             saveMatrixMutation.mutate({
               code: matrixTarget.role.code,
               permissions: Array.from(matrixTarget.selected),
             });
           }}
         >
-          {matrixTarget.role.code === 'super_admin' && (
+          {isSuperAdminRole(matrixTarget.role.code) && (
             <div className="flex items-center gap-2 rounded-xl border border-solid border-warning/22 bg-warning/10 p-3 text-xs text-warning">
               <ShieldCheck className="size-4 shrink-0" />
-              超级管理员（super_admin）具备防自锁全量权限保护，无需也不允许移除基础系统权限。
+              超级管理员（{matrixTarget.role.code}）具备防自锁全量权限保护，无需也不允许移除基础系统权限。
+            </div>
+          )}
+
+          {matrixTarget.role.code === 'user' && (
+            <div className="flex items-center gap-2 rounded-xl border border-solid border-warning/22 bg-warning/10 p-3 text-xs text-warning">
+              <ShieldCheck className="size-4 shrink-0" />
+              内置普通用户角色（user）仅限客户端工作台权限（client:workspace），禁止授予运营管理台权限。
             </div>
           )}
 
@@ -390,7 +412,7 @@ export function RolesPage() {
             {groupedPermissions.map(([domain, items]) => {
               const allChecked = items.every((it) => matrixTarget.selected.has(it.code));
               const someChecked = !allChecked && items.some((it) => matrixTarget.selected.has(it.code));
-              const locked = matrixTarget.role.code === 'super_admin';
+              const locked = isProtectedMatrixRole(matrixTarget.role.code);
 
               return (
                 <div key={domain} className="rounded-xl border border-solid border-border bg-muted/20 p-4">

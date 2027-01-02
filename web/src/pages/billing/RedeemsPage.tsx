@@ -4,7 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { Copy, Gift, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { adminRequest, normalizePage, queryClient } from '@/api/client';
+import { adminRequest, fetchAllAdminPages, normalizePage, queryClient } from '@/api/client';
 import { DataTable } from '@/components/admin/data-table/DataTable';
 import { RecordDetails, RecordId } from '@/components/admin/data-table/RecordDetails';
 import { DeleteButton } from '@/components/admin/DeleteButton';
@@ -74,13 +74,22 @@ export function RedeemsPage() {
 
   const plansQuery = useQuery({
     queryKey: ['admin-billing-plans', sessionKey],
-    queryFn: async () => normalizePage<{ code: string; name: string }>(await adminRequest('/admin/api/v1/plans')).items,
+    queryFn: async () =>
+      normalizePage<{ code: string; name: string }>(
+        await adminRequest('/admin/api/v1/plans', { query: { page: 1, page_size: 200 } }),
+        1,
+        200,
+      ).items,
   });
 
   const packsQuery = useQuery({
     queryKey: ['admin-billing-packs', sessionKey],
     queryFn: async () =>
-      normalizePage<{ code: string; name: string }>(await adminRequest('/admin/api/v1/credit-packs')).items,
+      normalizePage<{ code: string; name: string }>(
+        await adminRequest('/admin/api/v1/credit-packs', { query: { page: 1, page_size: 200 } }),
+        1,
+        200,
+      ).items,
   });
 
   const redeemsQuery = useQuery({
@@ -197,7 +206,7 @@ export function RedeemsPage() {
         size: 165,
         cell: ({ row }) => (
           <span className="text-xs text-muted-foreground tabular-nums">
-            {formatBeijingDateTime(row.original.expires_at || row.original.created_at)}
+            {row.original.expires_at ? formatBeijingDateTime(row.original.expires_at) : '长期有效'}
           </span>
         ),
       },
@@ -222,6 +231,7 @@ export function RedeemsPage() {
                   ['当前状态', `${st} (${item.used_count ?? 0}/${item.max_uses ?? 1})`],
                   ['核销用户', item.redeemed_by || '—'],
                   ['核销时间', formatBeijingDateTime(item.redeemed_at)],
+                  ['有效期至', item.expires_at ? formatBeijingDateTime(item.expires_at) : '长期有效'],
                   ['创建时间', formatBeijingDateTime(item.created_at)],
                 ]}
               />
@@ -282,7 +292,15 @@ export function RedeemsPage() {
         rowKey="id"
         columns={columns}
         urlPrefix="redeems"
-        remotePage={{ total: redeemsQuery.data?.total ?? 0 }}
+        remotePage={{
+          total: redeemsQuery.data?.total ?? 0,
+          exportRows: () =>
+            fetchAllAdminPages<RedeemCodeDTO>('/admin/api/v1/redeem-codes', {
+              batch_no: search.redeems_batch_no,
+              target_type: search.redeems_target_type,
+              status: search.redeems_status,
+            }),
+        }}
         loading={redeemsQuery.isLoading}
         error={redeemsQuery.error instanceof Error ? redeemsQuery.error.message : null}
         onRefresh={() => void redeemsQuery.refetch()}

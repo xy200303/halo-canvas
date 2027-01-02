@@ -4,7 +4,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { adminRequest, normalizePage, queryClient } from '@/api/client';
+import { adminRequest, fetchAllAdminPages, normalizePage, queryClient } from '@/api/client';
 import { DataTable } from '@/components/admin/data-table/DataTable';
 import { RecordDetails, RecordId } from '@/components/admin/data-table/RecordDetails';
 import { DeleteButton } from '@/components/admin/DeleteButton';
@@ -216,7 +216,7 @@ export function OrdersPage() {
                   id={`refund-order-${o.order_no}`}
                   variant="link"
                   size="link"
-                  className="text-amber-600 dark:text-amber-400"
+                  className="text-warning"
                   onClick={() =>
                     setRefundTarget({
                       orderNos: [o.order_no],
@@ -256,7 +256,17 @@ export function OrdersPage() {
         rowKey="order_no"
         columns={columns}
         urlPrefix="orders"
-        remotePage={{ total: ordersQuery.data?.total ?? 0 }}
+        remotePage={{
+          total: ordersQuery.data?.total ?? 0,
+          exportRows: () =>
+            fetchAllAdminPages<PaymentOrderDTO>('/admin/api/v1/orders', {
+              order_no: search.orders_order_no,
+              user_id: search.orders_user_id,
+              status: search.orders_status,
+              order_type: search.orders_order_type,
+              pay_channel: search.orders_pay_channel,
+            }),
+        }}
         loading={ordersQuery.isLoading}
         error={ordersQuery.error instanceof Error ? ordersQuery.error.message : null}
         onRefresh={() => void ordersQuery.refetch()}
@@ -271,7 +281,7 @@ export function OrdersPage() {
               { value: 'paid', label: '已支付 (paid)' },
               { value: 'pending', label: '待支付 (pending)' },
               { value: 'refunded', label: '已退款 (refunded)' },
-              { value: 'closed', label: '已关闭 (closed)' },
+              { value: 'cancelled', label: '已取消 (cancelled)' },
             ],
           },
           {
@@ -286,10 +296,9 @@ export function OrdersPage() {
             name: 'pay_channel',
             label: '支付渠道',
             options: [
-              { value: 'alipay', label: '支付宝 (alipay)' },
-              { value: 'wxpay', label: '微信支付 (wxpay)' },
-              { value: 'zpay_alipay', label: 'ZPay 支付宝' },
-              { value: 'zpay_wxpay', label: 'ZPay 微信' },
+              { value: 'alipay_qr', label: '支付宝扫码 (alipay_qr)' },
+              { value: 'wechat_native', label: '微信支付 Native (wechat_native)' },
+              { value: 'proration_zero', label: '差价零元折抵 (proration_zero)' },
             ],
           },
         ]}

@@ -58,7 +58,17 @@ interface MatrixDraftRow {
   durationSec: string;
   costYuan: string;
   saleYuan: string;
+  minTierLevel?: number;
 }
+
+const STANDARD_TIER_LEVELS = [
+  { level: 0, labelKey: 'models.tierFreeAll' },
+  { level: 10, labelKey: 'models.tierTrial' },
+  { level: 20, labelKey: 'models.tierMonthly' },
+  { level: 30, labelKey: 'models.tierQuarterly' },
+  { level: 40, labelKey: 'models.tierYearly' },
+  { level: 99, labelKey: 'models.tierLifetime' },
+] as const;
 
 const VIDEO_RESOLUTIONS = ['480p', '720p', '1080p', '2k', '4k'] as const;
 const REASONING_EFFORTS: readonly ReasoningEffort[] = ['low', 'medium', 'high'];
@@ -71,7 +81,7 @@ const modelSchema = z.object({
   model_key: z.string().trim().min(1).max(128),
   display_name: z.string().trim().min(1).max(128),
   provider_code: z.string().trim().min(1),
-  min_tier_level: z.number().int().min(0).max(10),
+  min_tier_level: z.number().int().min(0).max(100),
   rpm_limit: z.number().int().min(1).max(5000),
   sort_order: z.number().int().min(0).max(9999),
   is_active: z.boolean(),
@@ -130,6 +140,7 @@ export function ModelEditorModal({
         durationSec: String(r.duration_sec || 5),
         costYuan: r.upstream_cost_yuan ?? '0.80',
         saleYuan: r.price_yuan ?? '1.60',
+        minTierLevel: r.min_tier_level ?? 0,
       }));
     }
     return [
@@ -139,6 +150,7 @@ export function ModelEditorModal({
         durationSec: '5',
         costYuan: '0.80',
         saleYuan: '1.60',
+        minTierLevel: 0,
       },
     ];
   });
@@ -272,7 +284,10 @@ export function ModelEditorModal({
     if (bmk.pricing_mode === 'token') {
       const inCost = String(bmk.upstream_input_cost_per_m_yuan || '2.00');
       const outCost = String(bmk.upstream_output_cost_per_m_yuan || '8.00');
-      const cacheCost = bmk.upstream_cached_cost_per_m_yuan ? String(bmk.upstream_cached_cost_per_m_yuan) : '';
+      const cacheCost =
+        bmk.upstream_cached_cost_per_m_yuan && toDecimal(bmk.upstream_cached_cost_per_m_yuan).gt(0)
+          ? String(bmk.upstream_cached_cost_per_m_yuan)
+          : '';
       setValue('input_cost', inCost, { shouldDirty: true });
       setValue('output_cost', outCost, { shouldDirty: true });
       setValue('cached_cost', cacheCost, { shouldDirty: true });
@@ -297,6 +312,7 @@ export function ModelEditorModal({
           durationSec: String(r.duration_sec),
           costYuan: String(r.upstream_cost_yuan),
           saleYuan: calcSalePriceFromMultiplier(String(r.upstream_cost_yuan), activeFactor),
+          minTierLevel: r.min_tier_level ?? 0,
         })),
       );
     }
@@ -371,7 +387,7 @@ export function ModelEditorModal({
           duration_sec: sec,
           upstream_cost_yuan: r.costYuan.trim(),
           price_yuan: locked ? r.saleYuan.trim() : calcSalePriceFromMultiplier(r.costYuan.trim(), activeFactor),
-          min_tier_level: 0,
+          min_tier_level: r.minTierLevel ?? 0,
         });
       }
     }
@@ -387,22 +403,24 @@ export function ModelEditorModal({
     };
 
     if (values.pricing_mode === 'token') {
+      const cachedCostTrim = values.cached_cost.trim();
+      const cachedSaleTrim = values.cached_sale.trim();
       pricingRule.upstream_input_cost_per_m_yuan = values.input_cost;
       pricingRule.upstream_output_cost_per_m_yuan = values.output_cost;
-      pricingRule.upstream_cached_cost_per_m_yuan = values.cached_cost || '0';
+      if (cachedCostTrim !== '') {
+        pricingRule.upstream_cached_cost_per_m_yuan = cachedCostTrim;
+      }
       pricingRule.input_price_per_m_yuan = locked
         ? values.input_sale
         : calcSalePriceFromMultiplier(values.input_cost, activeFactor);
       pricingRule.output_price_per_m_yuan = locked
         ? values.output_sale
         : calcSalePriceFromMultiplier(values.output_cost, activeFactor);
-      pricingRule.cached_price_per_m_yuan = values.cached_cost
-        ? locked && values.cached_sale
-          ? values.cached_sale
-          : calcSalePriceFromMultiplier(values.cached_cost, activeFactor)
-        : locked
-          ? values.cached_sale || '0'
-          : '0';
+      if (locked && cachedSaleTrim !== '') {
+        pricingRule.cached_price_per_m_yuan = cachedSaleTrim;
+      } else if (cachedCostTrim !== '') {
+        pricingRule.cached_price_per_m_yuan = calcSalePriceFromMultiplier(cachedCostTrim, activeFactor);
+      }
       pricingRule.fallback_price_yuan = '0.05';
     } else if (values.pricing_mode === 'fixed') {
       pricingRule.upstream_cost_yuan = values.fixed_cost;
@@ -417,6 +435,8 @@ export function ModelEditorModal({
       pricingRule.min_charge_yuan = validDecimalPrice(values.min_charge) ? values.min_charge : '0.01';
     } else if (values.pricing_mode === 'matrix') {
       pricingRule.rules = matrixRules;
+      pricingRule.upstream_cost_yuan = matrixRules?.[0]?.upstream_cost_yuan;
+      pricingRule.base_price_yuan = matrixRules?.[0]?.price_yuan;
       pricingRule.fallback_price_yuan = validDecimalPrice(values.fallback_sale)
         ? values.fallback_sale
         : matrixRules?.[0]?.price_yuan ?? '1.60';
@@ -436,6 +456,13 @@ export function ModelEditorModal({
           rpm_limit: values.rpm_limit,
           sort_order: values.sort_order,
           is_active: values.is_active,
+          ...(editing
+            ? {
+                allowed_plan_codes: editing.allowed_plan_codes,
+                custom_multiplier: editing.custom_multiplier,
+                script_id: editing.script_id,
+              }
+            : {}),
           ...(kind === 'text'
             ? {
                 context_window_tokens: values.context_window_tokens,
@@ -588,23 +615,43 @@ export function ModelEditorModal({
             )}
           />
         </Field>
-        <Field id="model-tier" label={t('models.minTierLabel')}>
+        <Field id="model-tier" label={t('models.minTierLabel')} invalid={Boolean(errors.min_tier_level)}>
           <Controller
             name="min_tier_level"
             control={control}
-            render={({ field }) => (
-              <Select
-                id="model-tier"
-                value={String(field.value ?? 0)}
-                options={[
-                  { value: '0', label: t('models.tierFreeAll') },
-                  { value: '1', label: 'Lv.1 Basic / Trial' },
-                  { value: '2', label: 'Lv.2 Pro' },
-                  { value: '3', label: 'Lv.3 Max / Lifetime' },
-                ]}
-                onValueChange={(v) => field.onChange(Number(v))}
-              />
-            )}
+            render={({ field }) => {
+              const standardSet = new Set<number>(STANDARD_TIER_LEVELS.map((item) => item.level));
+              const customLevels = new Set<number>();
+              if (typeof editing?.min_tier_level === 'number' && !standardSet.has(editing.min_tier_level)) {
+                customLevels.add(editing.min_tier_level);
+              }
+              if (typeof field.value === 'number' && Number.isFinite(field.value) && !standardSet.has(field.value)) {
+                customLevels.add(field.value);
+              }
+              const tierOptions = [
+                ...STANDARD_TIER_LEVELS.map((item) => ({
+                  num: item.level,
+                  value: String(item.level),
+                  label: t(item.labelKey),
+                })),
+                ...[...customLevels].map((num) => ({
+                  num,
+                  value: String(num),
+                  label: `Lv.${num}`,
+                })),
+              ]
+                .sort((a, b) => a.num - b.num)
+                .map(({ value, label }) => ({ value, label }));
+
+              return (
+                <Select
+                  id="model-tier"
+                  value={String(field.value ?? 0)}
+                  options={tierOptions}
+                  onValueChange={(v) => field.onChange(Number(v))}
+                />
+              );
+            }}
           />
         </Field>
         <Field id="model-rpm" label={t('models.rpmLimitLabel')} invalid={Boolean(errors.rpm_limit)}>
@@ -937,6 +984,7 @@ export function ModelEditorModal({
                     durationSec: '5',
                     costYuan: '1.00',
                     saleYuan: calcSalePriceFromMultiplier('1.00', activeFactor),
+                    minTierLevel: 0,
                   },
                 ])
               }
