@@ -3,6 +3,7 @@ node_modules/
 .astro/
 dist/
 !web/vendor/**
+web/vendor/**/node_modules/
 out/
 release/
 bin/
